@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -11,6 +12,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -141,10 +143,8 @@ func main() {
 			log.Printf("oauth: MCP clients can sign in at %s (access tokens %s, refresh tokens %s)", as.Resource(), cfg.accessTTL, cfg.refreshTTL)
 		}
 	}
-	mo.UploadBase = cfg.mcpURL
-	if v := strings.TrimSpace(os.Getenv("SPAREKEY_UPLOAD_URL")); v != "" {
-		mo.UploadBase = strings.TrimRight(v, "/")
-	}
+	mo.UploadBase = uploadBase(cmp.Or(strings.TrimSpace(os.Getenv("SPAREKEY_UPLOAD_URL")), cfg.mcpURL), os.Getenv("SPAREKEY_UPLOAD_ALLOW_HTTP") == "true")
+	e.P.Mem = mcpsrv.FileMemory()
 	mcpMux.Handle("/mcp", mcpsrv.Handler(e, mo))
 	mcpMux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 
@@ -180,6 +180,33 @@ func main() {
 		s.Shutdown(ctx)
 	}
 	st.DB.Close()
+}
+
+// uploadBase checks the address agents send files to. The upload URL is
+// its own credential, so over plain http anyone on the path could take it:
+// http is accepted only for loopback, or when explicitly allowed.
+func uploadBase(v string, allowHTTP bool) string {
+	v = strings.TrimRight(v, "/")
+	if v == "" {
+		return ""
+	}
+	u, err := url.Parse(v)
+	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") || u.RawQuery != "" || u.Fragment != "" {
+		log.Printf("WARNING: upload_url is off: SPAREKEY_UPLOAD_URL must be a base URL like https://sparekey-mcp.example.com")
+		return ""
+	}
+	if u.Scheme == "http" {
+		ip := net.ParseIP(u.Hostname())
+		switch {
+		case u.Hostname() == "localhost" || (ip != nil && ip.IsLoopback()):
+		case allowHTTP:
+			log.Printf("WARNING: upload URLs go out over plain http (%s); anyone who can see that traffic can take an upload URL. SPAREKEY_UPLOAD_ALLOW_HTTP=true allows it.", u.Host)
+		default:
+			log.Printf("WARNING: upload_url is off: %s is plain http, and an upload URL is a credential. Put the MCP port behind https, or set SPAREKEY_UPLOAD_ALLOW_HTTP=true on a trusted network.", u.Host)
+			return ""
+		}
+	}
+	return v
 }
 
 // mcpListener caps request bodies at 2 MB, except uploads, which carry
@@ -224,6 +251,9 @@ func fileConfig(e *core.Engine) error {
 	e.P.MaxFileBytes = int64(fileMB) << 20
 	mcpsrv.FileStoreBytes = int64(storeMB) << 20
 	mcpsrv.MaxImageBytes = imgKB << 10
+	if mcpsrv.MaxTransfers, err = num("SPAREKEY_MAX_TRANSFERS", 4, 1); err != nil {
+		return err
+	}
 	switch m := env("SPAREKEY_FILE_URLS", "public"); m {
 	case "public", "private", "off":
 		e.P.FetchMode = m

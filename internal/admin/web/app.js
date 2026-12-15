@@ -207,12 +207,13 @@ const AUTH = { bearer: ['token'], header: ['token'], query: ['token'], basic: ['
 async function viewService(id) {
   const isNew = id === 'new';
   const tree = isNew ? null : await api('GET', `/api/services/${id}/tree`);
-  const s = isNew ? { name: '', description: '', base_url: '', auth_type: 'bearer', auth_name: '', auth_prefix: '', extra_headers: [], max_resp_kb: 1024, timeout_s: 30, ca_pem: '', secrets_set: [] } : tree.service;
+  const s = isNew ? { name: '', description: '', base_url: '', auth_type: 'bearer', auth_name: '', auth_prefix: '', extra_headers: [], max_resp_kb: 1024, timeout_s: 30, ca_pem: '', file_urls: false, file_types: '', secrets_set: [] } : tree.service;
   const f = {};
   const inp = (k, attrs = {}) => (f[k] = h('input', { value: s[k] ?? '', ...attrs }));
   const chk = (k) => (f[k] = h('input', { type: 'checkbox', checked: s[k] }));
   f.auth_type = h('select', { onchange: () => syncAuth() }, ...Object.keys(AUTH).map((t) => h('option', { value: t, selected: t === s.auth_type || null }, t)));
   f.extra_headers = h('input', { value: (s.extra_headers || []).join(', '), placeholder: 'e.g. X-Request-Id' });
+  f.file_types = h('input', { value: s.file_types || '', placeholder: 'any type; or e.g. image/*, application/pdf', style: 'width:100%' });
   f.ca_pem = h('textarea', { placeholder: '-----BEGIN CERTIFICATE----- (only for a private CA)' }, s.ca_pem || '');
   const authNameRow = h('div', { style: 'display:contents' }, h('label', {}, 'Header / param name'), inp('auth_name', { placeholder: 'X-Api-Key or api_key' }),
     h('label', {}, 'Value prefix'), inp('auth_prefix', { placeholder: 'e.g. "token " (header auth only)' }));
@@ -224,6 +225,7 @@ async function viewService(id) {
     allow_private: f.allow_private.checked, allow_http: f.allow_http.checked, ca_pem: f.ca_pem.value,
     extra_headers: f.extra_headers.value.split(',').map((x) => x.trim()).filter(Boolean),
     max_resp_kb: +f.max_resp_kb.value, timeout_s: +f.timeout_s.value,
+    file_urls: f.file_urls.checked, file_types: f.file_types.value,
   });
   const save = async () => {
     const body = collect();
@@ -246,7 +248,7 @@ async function viewService(id) {
   };
   inp('name', { placeholder: 'firefly', oninput: () => touched.add('name') });
   inp('base_url', { class: 'mono', placeholder: 'https://api.example.com/v1', oninput: autoFill, style: 'width:100%' });
-  chk('allow_private'); chk('allow_http'); chk('case_insensitive');
+  chk('allow_private'); chk('allow_http'); chk('case_insensitive'); chk('file_urls');
   inp('description', { placeholder: isNew ? 'e.g. Gitea, our git server (optional, helps the agent)' : 'shown to the agent', style: 'width:100%' });
   f.allow_private.addEventListener('change', () => touched.add('allow_private'));
   f.allow_http.addEventListener('change', () => touched.add('allow_http'));
@@ -261,6 +263,9 @@ async function viewService(id) {
         h('label', { title: 'ASP.NET / Azure DevOps route case-insensitively' }, f.case_insensitive, ' case-insensitive paths')),
       h('label', {}, 'Limits'), h('div', { class: 'row' }, inp('max_resp_kb', { type: 'number', style: 'width:80px' }), 'KB response cap', inp('timeout_s', { type: 'number', style: 'width:70px' }), 's timeout'),
       h('label', {}, 'Extra headers'), f.extra_headers,
+      h('label', {}, 'Files'), h('div', {},
+        h('label', { title: 'agents may name a web address as the file to send; sparekey downloads it without credentials' }, f.file_urls, ' agents may send files from URLs'),
+        f.file_types),
       h('label', {}, 'Private CA'), f.ca_pem));
 
   const create = async () => {

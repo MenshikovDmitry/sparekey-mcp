@@ -81,6 +81,10 @@ var migrations = []string{
 	schema, // 1: 0.1.0 base schema
 	`ALTER TABLE audit ADD COLUMN out_bytes INTEGER NOT NULL DEFAULT 0`, // 2: bytes sent to the agent, for the usage view
 	usersAndOAuth, // 3: 0.2.0 multi-user, OIDC identities, OAuth clients and grants
+	// 4: per-service file settings: may agents send files fetched from URLs,
+	// and which file types the service accepts ('' = any)
+	`ALTER TABLE services ADD COLUMN file_urls INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE services ADD COLUMN file_types TEXT NOT NULL DEFAULT '';`,
 }
 
 // SchemaVersion is the schema this build writes.
@@ -165,6 +169,8 @@ type Service struct {
 	AllowHTTP       bool     `json:"allow_http"`
 	CAPEM           string   `json:"ca_pem"`
 	ExtraHeaders    []string `json:"extra_headers"`
+	FileURLs        bool     `json:"file_urls"`  // agents may send files sparekey fetched from URLs
+	FileTypes       string   `json:"file_types"` // accepted file types, comma separated ("" = any)
 	Ops             []Op     `json:"-"`
 	OpsCount        int      `json:"ops_count"`
 	MaxRespKB       int      `json:"max_resp_kb"`
@@ -173,13 +179,13 @@ type Service struct {
 	Secrets         []string `json:"secrets_set"`       // names of fields that hold a value; never the value
 }
 
-const svcCols = `id,owner_id,name,description,base_url,auth_type,auth_name,auth_prefix,case_insensitive,allow_private,allow_http,ca_pem,extra_headers,ops,max_resp_kb,timeout_s`
+const svcCols = `id,owner_id,name,description,base_url,auth_type,auth_name,auth_prefix,case_insensitive,allow_private,allow_http,ca_pem,extra_headers,ops,max_resp_kb,timeout_s,file_urls,file_types`
 
 func scanSvc(sc interface{ Scan(...any) error }) (*Service, error) {
 	v := &Service{}
 	var eh, ops string
 	if err := sc.Scan(&v.ID, &v.OwnerID, &v.Name, &v.Description, &v.BaseURL, &v.AuthType, &v.AuthName, &v.AuthPrefix,
-		&v.CaseInsensitive, &v.AllowPrivate, &v.AllowHTTP, &v.CAPEM, &eh, &ops, &v.MaxRespKB, &v.TimeoutS); err != nil {
+		&v.CaseInsensitive, &v.AllowPrivate, &v.AllowHTTP, &v.CAPEM, &eh, &ops, &v.MaxRespKB, &v.TimeoutS, &v.FileURLs, &v.FileTypes); err != nil {
 		return nil, err
 	}
 	json.Unmarshal([]byte(eh), &v.ExtraHeaders)
@@ -224,15 +230,15 @@ func (s *Store) SaveService(v *Service) error {
 	ops, _ := json.Marshal(v.Ops)
 	if v.ID == "" {
 		v.ID = NewID()
-		_, err := s.DB.Exec(`INSERT INTO services(`+svcCols+`,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		_, err := s.DB.Exec(`INSERT INTO services(`+svcCols+`,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			v.ID, v.OwnerID, v.Name, v.Description, v.BaseURL, v.AuthType, v.AuthName, v.AuthPrefix, v.CaseInsensitive,
-			v.AllowPrivate, v.AllowHTTP, v.CAPEM, string(eh), string(ops), v.MaxRespKB, v.TimeoutS, now(), now())
+			v.AllowPrivate, v.AllowHTTP, v.CAPEM, string(eh), string(ops), v.MaxRespKB, v.TimeoutS, v.FileURLs, v.FileTypes, now(), now())
 		return err
 	}
 	_, err := s.DB.Exec(`UPDATE services SET name=?,description=?,base_url=?,auth_type=?,auth_name=?,auth_prefix=?,case_insensitive=?,
-		allow_private=?,allow_http=?,ca_pem=?,extra_headers=?,ops=?,max_resp_kb=?,timeout_s=?,updated=? WHERE id=? AND owner_id=?`,
+		allow_private=?,allow_http=?,ca_pem=?,extra_headers=?,ops=?,max_resp_kb=?,timeout_s=?,file_urls=?,file_types=?,updated=? WHERE id=? AND owner_id=?`,
 		v.Name, v.Description, v.BaseURL, v.AuthType, v.AuthName, v.AuthPrefix, v.CaseInsensitive, v.AllowPrivate, v.AllowHTTP,
-		v.CAPEM, string(eh), string(ops), v.MaxRespKB, v.TimeoutS, now(), v.ID, v.OwnerID)
+		v.CAPEM, string(eh), string(ops), v.MaxRespKB, v.TimeoutS, v.FileURLs, v.FileTypes, now(), v.ID, v.OwnerID)
 	return err
 }
 

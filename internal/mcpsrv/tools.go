@@ -120,6 +120,9 @@ func search(ctx context.Context, e *core.Engine, in searchIn) (any, error) {
 	if len(hits) == 1 {
 		h := hits[0]
 		res = append(res, kv{"service", h.svc.Name}, kv{"base_url", h.svc.BaseURL}, kv{"allowed_total", len(h.all)})
+		if fs := fileSettings(h.svc); fs != "" {
+			res = append(res, kv{"files", fs})
+		}
 		if in.Path == "" && in.Keyword == "" && in.Method == "" {
 			if len(h.svc.Ops) > 0 {
 				if d := len(h.svc.Ops) - e.CountAllowedSpecOps(ctx, h.svc); d > 0 {
@@ -306,7 +309,9 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 		}
 		ci := core.CallInput{Service: in.Service, Method: in.Method, Path: in.Path, Query: in.Query, Headers: in.Headers, Body: in.Body}
 		if in.BodyFile != "" || len(in.Form) > 0 || len(in.FormFiles) > 0 {
-			if r := fileBody(ctx, e, req, in, &ci); r != nil {
+			release, r := fileBody(ctx, e, req, in, &ci)
+			defer release()
+			if r != nil {
 				return r
 			}
 		}

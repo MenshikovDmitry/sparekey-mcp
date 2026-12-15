@@ -6,7 +6,6 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
-	"io"
 	"mime"
 	"mime/multipart"
 	"net"
@@ -133,14 +132,24 @@ func (p *Proxy) FetchFile(ctx context.Context, raw string) (*File, error) {
 	if resp.StatusCode != 200 {
 		return nil, &RequestError{Kind: "bad_request", Hint: fmt.Sprintf("the file URL answered HTTP %d", resp.StatusCode)}
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, p.fileCap()+1))
+	if resp.ContentLength > p.fileCap() {
+		return nil, &RequestError{Kind: "too_large", Hint: fmt.Sprintf("file over the %d MB limit", p.fileCap()>>20)}
+	}
+	data, release, err := ReadBody(p.Mem, resp.Body, 0, p.fileCap()+1)
+	defer release() // the caller counts the file while it uses it
 	if err != nil {
+		if errors.Is(err, ErrBusy) {
+			return nil, err
+		}
 		return nil, fetchErr(err, c.Timeout)
 	}
 	if int64(len(data)) > p.fileCap() {
 		return nil, &RequestError{Kind: "too_large", Hint: fmt.Sprintf("file over the %d MB limit", p.fileCap()>>20)}
 	}
 	ct := resp.Header.Get("Content-Type")
+	if err := CheckContent(ct, data); err != nil {
+		return nil, err
+	}
 	if mt, _, err := mime.ParseMediaType(ct); err == nil {
 		ct = mt
 	} else {

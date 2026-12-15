@@ -89,6 +89,12 @@ const up5 = body(r.text).id;
 const got5 = up5 && await info(up5);
 check('uploaded file sent on as multipart', got5?.size === local.length && got5.name === 'local.stl', r.text);
 
+// An executable dressed as an image is refused at the upload.
+r = await tool('upload_url', {});
+const url2 = (r.text.match(/http:\/\/\S+\/upload\/u_[A-Za-z0-9_-]+\//) || [])[0];
+res = await fetch(url2 + 'photo.png', { method: 'PUT', body: Buffer.from('MZ\x90\x00\x03\x00\x00\x00', 'latin1') });
+check('upload whose bytes contradict its type refused', res.status === 415 && res.headers.get('cache-control') === 'no-store', `${res.status}`);
+
 // Rules still apply to the call that sends the file.
 r = await http({ method: 'PUT', path: '/files/1', body_file: stl });
 check('sending a file to a path the rules do not allow is denied', r.err && r.text.includes('not allowed'), r.text);

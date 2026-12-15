@@ -17,8 +17,15 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 - Images for `feat/*` branches, tagged with the branch name.
 - Docker Compose file (`deploy/compose/compose.yaml`) as an install option: non-root, read-only root, no capabilities, ports on localhost.
 - Tab icon for the admin UI.
+- File security settings. Per service: **agents may send files from URLs** (off by default) and a list of allowed file types. New env settings `SPAREKEY_MAX_TRANSFERS` (4) and `SPAREKEY_UPLOAD_ALLOW_HTTP` (off).
+- Every upload through an upload link is in the audit log (service `(upload)`: key, size, type, result), refused ones too.
 
 ### Changed
+- Files are refused when their first bytes contradict their type (an executable or HTML page as an image, a PDF that is really a zip): at upload, after a URL download and before sending.
+- Held files and files in transit share the `SPAREKEY_FILE_STORE_MB` budget, with at most `SPAREKEY_MAX_TRANSFERS` large transfers at once; past that the agent gets a retryable `busy` error instead of memory running out.
+- File URLs are fetched only for a service that allows them and a call its rules allow. `SPAREKEY_FILE_URLS` is now the ceiling for that switch.
+- `upload_url` stays off when `SPAREKEY_UPLOAD_URL` is plain http, unless it is localhost or `SPAREKEY_UPLOAD_ALLOW_HTTP=true`. Upload answers send `Referrer-Policy: no-referrer` as well as `Cache-Control: no-store`.
+- Database schema 4 adds the two per-service file settings. Back up `/data` before upgrading; to roll back, restore it.
 - `http_request`: an HTML error page (over 500 chars) is not shown; its title is in `error.message` and the page stays readable through the handle. A 201 with a `Location` and an empty body is no longer flagged as `empty_body`.
 - `http_request`: binary answers no longer come back as base64 text (`body_encoding: base64`); they are a file id, or an image. An `application/octet-stream` answer that is plain text is shown as text.
 - **Breaking:** database schema 3 (users, OAuth, per-key limits). 0.1 data is kept and goes to the admin. Back up `/data` before upgrading and roll back by restoring it: 0.1.0 doesn't check the schema version and would read per-key rules as service rules.

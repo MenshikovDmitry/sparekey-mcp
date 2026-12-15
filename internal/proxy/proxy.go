@@ -110,6 +110,7 @@ type Proxy struct {
 	AllowLoopback bool           // dev only
 	MaxFileBytes  int64          // largest binary body, either way (SPAREKEY_MAX_FILE_MB)
 	FetchMode     string         // file URL fetches: "public" (default), "private" (LAN too) or "off"
+	Mem           Memory         // budget for file bytes in memory; nil = none
 	fetchRoots    *x509.CertPool // tests only
 	mu            sync.Mutex
 	clients       map[string]*http.Client
@@ -459,8 +460,14 @@ func (p *Proxy) Do(ctx context.Context, svc *store.Service, sec Secrets, r Reque
 	}
 	// Read past the cap by the longest form a secret can take, so a secret
 	// that straddles the cap is redacted whole before the body is cut.
-	data, err := io.ReadAll(io.LimitReader(resp.Body, readCap+int64(red.MaxMatch())+1))
+	// A large body (a file) counts against the file memory budget while
+	// sparekey holds it; the caller's file store counts it after.
+	data, release, err := ReadBody(p.Mem, resp.Body, limit, readCap+int64(red.MaxMatch())+1)
+	defer release()
 	if err != nil {
+		if errors.Is(err, ErrBusy) {
+			return nil, err
+		}
 		ue := classify(err, c.Timeout, red)
 		if ue.Kind == "connection_reset" || ue.Kind == "network" {
 			ue.Kind, ue.Hint = "truncated_upstream", "The API started answering but the connection broke mid-body. Retrying may help."

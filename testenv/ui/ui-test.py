@@ -52,6 +52,13 @@ with sync_playwright() as p:
     shot("2a-connected")
     pg.click(".probe button:has-text('Import it')"); pg.wait_for_timeout(1200)
     ok("found spec imported", len(pg.request.get(B + "/api/services/" + pg.url.split("/service/")[1] + "/tree").json().get("ops") or []) >= 8)
+    sid = pg.url.split("/service/")[1]
+    pg.click("summary:has-text('Settings')")
+    pg.check("label:has-text('agents may send files from URLs') input")
+    pg.fill("input[placeholder^='any type']", "image/*, model/stl")
+    pg.click("button:has-text('Save settings')"); pg.wait_for_timeout(800)
+    sv = pg.request.get(B + "/api/services/" + sid + "/tree").json()["service"]
+    ok("file settings saved from the service form", sv["file_urls"] is True and sv["file_types"] == "image/*, model/stl", sv)
     # a base URL missing the version: one click fixes it
     for sv in pg.request.get(B + "/api/services").json():
         if sv["name"] == "notes-api-base": pg.request.delete(B + "/api/services/" + sv["id"])

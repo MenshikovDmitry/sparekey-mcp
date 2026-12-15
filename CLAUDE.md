@@ -26,7 +26,7 @@ browser ─▶ admin (API + embedded web UI) ─▶ core / store
 | `internal/store` | SQLite schema and queries: services, credentials, rules (service and per-key), suggestions, declined, discovered (tried) paths, audit, agent keys and their service lists, users, OAuth clients, grants and tokens |
 | `internal/rules` | `Canonical` (path check), `NormMethod`, `ValidatePattern`, `Decide` (most specific rule wins, default deny) |
 | `internal/spec` | OpenAPI 3 / Swagger 2 import into operations with param and body summaries |
-| `internal/proxy` | the upstream call: URL building, header allowlists, `_method` refusal, address guard (dial-time IP check), size cap, `Redactor`, error classification (`UpstreamError`, `RequestError`); `files.go`: binary bodies, file URL fetch, multipart building |
+| `internal/proxy` | the upstream call: URL building, header allowlists, `_method` refusal, address guard (dial-time IP check), size cap, `Redactor`, error classification (`UpstreamError`, `RequestError`); `files.go`: binary bodies, file URL fetch, multipart building; `memory.go`: the file memory budget; `content.go`: content checks and allowed types |
 | `internal/core` | `Engine`: `Call` (rules, secrets, proxy, audit), `AllowedOps`, `Suggest`, connection probe |
 | `internal/mcpsrv` | the five MCP tools, compact output (`shape.go`), handles for big results, files and upload links (`files.go`), agent-facing errors (`errs.go`) |
 | `internal/admin` | admin HTTP API, login and sessions, users and connected apps, per-key limits, embedded UI in `web/` (plain JS and CSS, no build step) |
@@ -62,8 +62,13 @@ browser ─▶ admin (API + embedded web UI) ─▶ core / store
    10 minutes, files 30); every read or use re-checks the rules for the call
    it came from. File bytes never go into an agent's answer, except images
    as MCP image content. Upload links are single-use and only create a file
-   for the key that asked. File URLs are fetched without credentials through
-   the same dial-time address guard (public only by default).
+   for the key that asked, and every upload is audited without its token.
+   File URLs are off unless the service allows them, are never fetched for a
+   call the rules deny, and go without credentials through the same
+   dial-time address guard (public only by default). Large bodies count
+   against one memory budget (`proxy.Memory`, implemented by the file store)
+   while sparekey holds them; never read an unbounded body outside it.
+   `proxy.CheckContent` refuses bytes that contradict the declared type.
 5. **The agent controls only method, path, query, allowlisted headers and the
    body.** Scheme, host, port, auth and the dial target come from the service
    config; `Authorization`, `Cookie`, `Host`, forwarding and method-override

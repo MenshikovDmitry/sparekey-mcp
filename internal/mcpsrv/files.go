@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"mime"
 	"net/http"
@@ -24,6 +23,7 @@ import (
 
 	"sparekey-mcp/internal/core"
 	"sparekey-mcp/internal/proxy"
+	"sparekey-mcp/internal/store"
 )
 
 // Files (binary bodies) stay inside sparekey: the agent gets an id and the
@@ -32,7 +32,8 @@ import (
 // memory only, and expires.
 var (
 	FileTTL        = 30 * time.Minute
-	FileStoreBytes = int64(128 << 20) // SPAREKEY_FILE_STORE_MB
+	FileStoreBytes = int64(128 << 20) // SPAREKEY_FILE_STORE_MB: files kept plus files in transit
+	MaxTransfers   = 4                // SPAREKEY_MAX_TRANSFERS: large downloads, uploads and URL fetches at once
 	MaxImageBytes  = 1 << 20          // images up to this size are also shown inline (SPAREKEY_MAX_IMAGE_KB)
 )
 
@@ -48,16 +49,41 @@ type fileEntry struct {
 	exp                   time.Time
 }
 
+// fileStore keeps files for agents and is also the memory budget
+// (proxy.Memory) for files in transit: kept bytes plus reserved bytes stay
+// under FileStoreBytes, and the oldest kept files make room first.
 type fileStore struct {
-	mu    sync.Mutex
-	m     map[string]*fileEntry
-	order []string
-	bytes int64
+	mu       sync.Mutex
+	m        map[string]*fileEntry
+	order    []string
+	bytes    int64 // kept
+	inflight int64 // reserved by transfers in progress
+	active   int
 }
 
 var files = &fileStore{m: map[string]*fileEntry{}}
 
 var errStoreFull = errors.New("file too big for sparekey's file store")
+
+// evict drops expired files, then the oldest, until n more bytes fit.
+// Called with mu held.
+func (s *fileStore) evict(n int64) {
+	now := time.Now()
+	keep := s.order[:0]
+	for _, k := range s.order {
+		f := s.m[k]
+		if f == nil {
+			continue
+		}
+		if now.After(f.exp) || s.bytes+s.inflight+n > FileStoreBytes {
+			s.bytes -= int64(len(f.file.Data))
+			delete(s.m, k)
+			continue
+		}
+		keep = append(keep, k)
+	}
+	s.order = keep
+}
 
 func (s *fileStore) put(e *fileEntry) (string, error) {
 	n := int64(len(e.file.Data))
@@ -71,27 +97,54 @@ func (s *fileStore) put(e *fileEntry) (string, error) {
 	e.sum = hex.EncodeToString(sum[:])
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := time.Now()
-	keep := s.order[:0]
-	for _, k := range s.order {
-		f := s.m[k]
-		if f == nil {
-			continue
-		}
-		if now.After(f.exp) || s.bytes+n > FileStoreBytes {
-			s.bytes -= int64(len(f.file.Data))
-			delete(s.m, k)
-			continue
-		}
-		keep = append(keep, k)
+	s.evict(n)
+	if s.bytes+s.inflight+n > FileStoreBytes {
+		return "", proxy.ErrBusy // transfers in progress hold the rest
 	}
-	s.order = keep
-	e.exp = now.Add(FileTTL)
+	e.exp = time.Now().Add(FileTTL)
 	s.m[id] = e
 	s.order = append(s.order, id)
 	s.bytes += n
 	return id, nil
 }
+
+// Begin, Reserve and Release make the store the proxy's memory budget.
+func (s *fileStore) Begin() (func(), error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.active >= MaxTransfers {
+		return nil, proxy.ErrBusy
+	}
+	s.active++
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			s.mu.Lock()
+			s.active--
+			s.mu.Unlock()
+		})
+	}, nil
+}
+
+func (s *fileStore) Reserve(n int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.evict(n)
+	if s.bytes+s.inflight+n > FileStoreBytes {
+		return proxy.ErrBusy
+	}
+	s.inflight += n
+	return nil
+}
+
+func (s *fileStore) Release(n int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.inflight = max(0, s.inflight-n)
+}
+
+// FileMemory is the budget the proxy counts large bodies against.
+func FileMemory() proxy.Memory { return files }
 
 func (s *fileStore) get(id, keyID string) *fileEntry {
 	s.mu.Lock()
@@ -127,8 +180,8 @@ func humanSize(n int) string {
 // Upload slots: one-time URLs that an agent with a shell sends a local file
 // to. The URL is the only credential, so it is long, single-use and short-lived.
 type uploadSlot struct {
-	keyID, owner string
-	exp          time.Time
+	keyID, owner, agent string
+	exp                 time.Time
 }
 
 type uploadStore struct {
@@ -140,7 +193,7 @@ var uploads = &uploadStore{m: map[string]*uploadSlot{}}
 
 const maxSlots = 256
 
-func (s *uploadStore) open(keyID, owner string) (string, error) {
+func (s *uploadStore) open(keyID, owner, agent string) (string, error) {
 	b := make([]byte, 32)
 	rand.Read(b)
 	tok := "u_" + base64.RawURLEncoding.EncodeToString(b)
@@ -155,7 +208,7 @@ func (s *uploadStore) open(keyID, owner string) (string, error) {
 	if len(s.m) >= maxSlots {
 		return "", errors.New("too many open upload URLs; use or let some expire first")
 	}
-	s.m[tok] = &uploadSlot{keyID: keyID, owner: owner, exp: now.Add(uploadTTL)}
+	s.m[tok] = &uploadSlot{keyID: keyID, owner: owner, agent: agent, exp: now.Add(uploadTTL)}
 	return tok, nil
 }
 
@@ -171,13 +224,15 @@ func (s *uploadStore) take(tok string) *uploadSlot {
 }
 
 // UploadHandler serves /upload/{token} and /upload/{token}/{name}: the
-// request body becomes a file for the key that asked for the URL.
+// request body becomes a file for the key that asked for the URL. Every
+// upload to a live token is audited, refused ones too; the token never is.
 func UploadHandler(e *core.Engine) http.Handler {
 	mux := http.NewServeMux()
 	h := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
 		reply := func(code int, v any) {
 			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("Cache-Control", "no-store")
 			w.WriteHeader(code)
 			json.NewEncoder(w).Encode(v)
 		}
@@ -186,36 +241,62 @@ func UploadHandler(e *core.Engine) http.Handler {
 			reply(404, map[string]string{"error": "unknown, used or expired upload URL; ask for a new one with upload_url"})
 			return
 		}
-		max := e.P.MaxFileBytes
-		if max <= 0 {
-			max = 1 << 20
-		}
-		// Big files on slow links outlast the listener's read timeout.
-		http.NewResponseController(w).SetReadDeadline(time.Now().Add(10 * time.Minute))
-		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, max))
-		if err != nil {
-			var mbe *http.MaxBytesError
-			if errors.As(err, &mbe) {
-				reply(413, map[string]string{"error": fmt.Sprintf("file over the %d MB limit", max>>20)})
-				return
-			}
-			reply(400, map[string]string{"error": "upload broke off; ask for a new URL and try again"})
-			return
-		}
-		if len(data) == 0 {
-			reply(400, map[string]string{"error": "empty upload; ask for a new URL and send the file as the request body (curl -T file URL/)"})
-			return
-		}
+		start := time.Now()
 		name := r.PathValue("name")
 		if name == "" {
 			name = r.URL.Query().Get("name")
 		}
-		f := &proxy.File{Data: data, Name: proxy.CleanName(name), Type: uploadType(r.Header.Get("Content-Type"), name, data)}
-		id, err := files.put(&fileEntry{keyID: slot.keyID, file: f})
-		if err != nil {
-			reply(507, map[string]string{"error": err.Error()})
+		name = proxy.CleanName(name)
+		a := &store.Audit{OwnerID: slot.owner, Agent: slot.agent, Service: "(upload)", Method: r.Method, Path: "/upload/" + name}
+		fail := func(code int, msg string) {
+			a.Decision, a.Status, a.Error = "error", code, msg
+			a.DurationMS = time.Since(start).Milliseconds()
+			e.S.AddAudit(a)
+			reply(code, map[string]string{"error": msg})
+		}
+		max := e.P.MaxFileBytes
+		if max <= 0 {
+			max = 1 << 20
+		}
+		if r.ContentLength > max {
+			fail(413, fmt.Sprintf("file over the %d MB limit", max>>20))
 			return
 		}
+		// Big files on slow links outlast the listener's read timeout.
+		http.NewResponseController(w).SetReadDeadline(time.Now().Add(10 * time.Minute))
+		data, release, err := proxy.ReadBody(files, http.MaxBytesReader(w, r.Body, max), 0, max)
+		defer release()
+		if err != nil {
+			var mbe *http.MaxBytesError
+			switch {
+			case errors.As(err, &mbe):
+				fail(413, fmt.Sprintf("file over the %d MB limit", max>>20))
+			case errors.Is(err, proxy.ErrBusy):
+				fail(503, "sparekey is busy with other files; ask for a new upload URL in a minute")
+			default:
+				fail(400, "upload broke off; ask for a new URL and try again")
+			}
+			return
+		}
+		a.RespBytes = len(data)
+		if len(data) == 0 {
+			fail(400, "empty upload; ask for a new URL and send the file as the request body (curl -T file URL/)")
+			return
+		}
+		f := &proxy.File{Data: data, Name: name, Type: uploadType(r.Header.Get("Content-Type"), name, data)}
+		a.Query = "type=" + f.Type
+		if err := proxy.CheckContent(f.Type, data); err != nil {
+			fail(415, err.Error())
+			return
+		}
+		release() // the store counts the file from here
+		id, err := files.put(&fileEntry{keyID: slot.keyID, file: f})
+		if err != nil {
+			fail(507, "sparekey's file store is full; try again in a minute, or use a smaller file")
+			return
+		}
+		a.Decision, a.Status, a.DurationMS = "allow", 200, time.Since(start).Milliseconds()
+		e.S.AddAudit(a)
 		out := map[string]any{"file": id, "type": f.Type, "bytes": len(data)}
 		if f.Name != "" {
 			out["name"] = f.Name
@@ -243,78 +324,135 @@ func uploadType(ct, name string, data []byte) string {
 }
 
 // resolveFile turns a file id or a URL into a file the call may send.
-func resolveFile(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, src string) (*proxy.File, *mcp.CallToolResult) {
+// release frees the memory a fetched file holds.
+func resolveFile(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, svc *store.Service, src string) (*proxy.File, func(), *mcp.CallToolResult) {
+	nop := func() {}
 	src = strings.TrimSpace(src)
+	var f *proxy.File
+	release := nop
 	switch {
 	case strings.HasPrefix(src, "f_"):
-		f := files.get(src, keyID(req))
-		if f == nil {
-			return nil, errorResult("unknown_file", "Unknown or expired file id "+src+" (files last 30 minutes and only work for the key that made them). Get the file again.", false)
+		ent := files.get(src, keyID(req))
+		if ent == nil {
+			return nil, nop, errorResult("unknown_file", "Unknown or expired file id "+src+" (files last 30 minutes and only work for the key that made them). Get the file again.", false)
 		}
-		if f.service != "" && !e.StillAllowed(ctx, f.service, f.method, f.path) {
-			return nil, errorResult("denied", "The rules no longer allow the call file "+src+" came from.", false)
+		if ent.service != "" && !e.StillAllowed(ctx, ent.service, ent.method, ent.path) {
+			return nil, nop, errorResult("denied", "The rules no longer allow the call file "+src+" came from.", false)
 		}
-		return f.file, nil
+		f = ent.file
 	case strings.HasPrefix(src, "https://"), strings.HasPrefix(src, "http://"):
-		f, err := e.FetchFile(ctx, agentName(req), src)
-		if errors.Is(err, proxy.ErrFetchOff) {
-			return nil, errorResult("refused", "This server does not fetch files from URLs. Use a file id from an API answer or from upload_url.", false)
+		if !svc.FileURLs || e.P.FetchMode == "off" {
+			return nil, nop, errorResult("refused", "This service does not take files from URLs (the user can turn that on in the service settings). Use a file id from an API answer or from upload_url.", false)
 		}
+		var err error
+		f, err = e.FetchFile(ctx, agentName(req), src)
 		if err != nil {
-			return nil, callErr(err)
+			return nil, nop, callErr(err)
 		}
-		return f, nil
+		// Counted while the call uses it.
+		if err := files.Reserve(int64(len(f.Data))); err != nil {
+			return nil, nop, callErr(err)
+		}
+		n := int64(len(f.Data))
+		release = func() { files.Release(n) }
+	default:
+		return nil, nop, errorResult("bad_request", "A file is a file id (f_...) or an https URL.", false)
 	}
-	return nil, errorResult("bad_request", "A file is a file id (f_...) or an https URL.", false)
+	if err := proxy.CheckContent(f.Type, f.Data); err != nil {
+		release()
+		return nil, nop, callErr(err)
+	}
+	if !proxy.TypeAllowed(svc.FileTypes, f.Type) {
+		release()
+		return nil, nop, errorResult("file_type", fmt.Sprintf("This service takes only these file types: %s. The file is %s.", svc.FileTypes, f.Type), false)
+	}
+	return f, release, nil
+}
+
+// fileSettings tells the agent what files the service takes, when it
+// differs from the default (file ids only, any type).
+func fileSettings(svc *store.Service) string {
+	var p []string
+	if svc.FileURLs {
+		p = append(p, "file URLs allowed")
+	}
+	if svc.FileTypes != "" {
+		p = append(p, "types: "+svc.FileTypes)
+	}
+	return strings.Join(p, "; ")
 }
 
 // fileBody sets the call's body from body_file, or builds a multipart body
-// from form and form_files.
-func fileBody(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, in httpIn, ci *core.CallInput) *mcp.CallToolResult {
+// from form and form_files. A call the rules deny gets no body, so nothing
+// is fetched or built for it; the call itself then reports the denial.
+// release frees the memory the body holds once the call is done.
+func fileBody(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, in httpIn, ci *core.CallInput) (release func(), res *mcp.CallToolResult) {
+	release = func() {}
 	multi := len(in.Form) > 0 || len(in.FormFiles) > 0
 	if in.Body != nil || (in.BodyFile != "" && multi) {
-		return errorResult("bad_request", "Give one of body, body_file, or form/form_files.", false)
+		return release, errorResult("bad_request", "Give one of body, body_file, or form/form_files.", false)
+	}
+	svc, err := e.Service(ctx, in.Service)
+	if err != nil || svc == nil || !e.StillAllowed(ctx, in.Service, in.Method, in.Path) {
+		return release, nil
+	}
+	var frees []func()
+	release = func() {
+		for _, f := range frees {
+			f()
+		}
 	}
 	hdr := map[string]string{}
-	ctSet := false
+	ctSet := ""
 	for k, v := range in.Headers {
 		if strings.EqualFold(k, "Content-Type") {
 			if multi {
 				continue // the multipart boundary is ours
 			}
-			ctSet = true
+			ctSet = v
 		}
 		hdr[k] = v
 	}
 	if !multi {
-		f, r := resolveFile(ctx, e, req, in.BodyFile)
+		f, free, r := resolveFile(ctx, e, req, svc, in.BodyFile)
+		frees = append(frees, free)
 		if r != nil {
-			return r
+			return release, r
 		}
-		if !ctSet {
+		if ctSet == "" {
 			hdr["Content-Type"] = cmp.Or(f.Type, "application/octet-stream")
+		} else if err := proxy.CheckContent(ctSet, f.Data); err != nil {
+			return release, callErr(err)
 		}
 		ci.RawBody, ci.Headers = f.Data, hdr
-		return nil
+		return release, nil
 	}
 	var parts []proxy.Part
 	for _, k := range slices.Sorted(maps.Keys(in.Form)) {
 		parts = append(parts, proxy.Part{Name: k, Value: in.Form[k]})
 	}
+	size := int64(0)
 	for _, k := range slices.Sorted(maps.Keys(in.FormFiles)) {
-		f, r := resolveFile(ctx, e, req, in.FormFiles[k])
+		f, free, r := resolveFile(ctx, e, req, svc, in.FormFiles[k])
+		frees = append(frees, free)
 		if r != nil {
-			return r
+			return release, r
 		}
 		parts = append(parts, proxy.Part{Name: k, File: f})
+		size += int64(len(f.Data))
 	}
+	// The form body is a second copy of its files.
+	if err := files.Reserve(size); err != nil {
+		return release, callErr(err)
+	}
+	frees = append(frees, func() { files.Release(size) })
 	body, ct, err := proxy.Multipart(parts)
 	if err != nil {
-		return errorResult("bad_request", "Could not build the form body.", false)
+		return release, errorResult("bad_request", "Could not build the form body.", false)
 	}
 	hdr["Content-Type"] = ct
 	ci.RawBody, ci.Headers = body, hdr
-	return nil
+	return release, nil
 }
 
 // binaryResult answers a call whose body is binary: the file is kept and
@@ -339,6 +477,10 @@ func binaryResult(e *core.Engine, kid string, in httpIn, resp *proxy.Response, r
 	default:
 		ent := &fileEntry{keyID: kid, file: f, service: in.Service, method: in.Method, path: in.Path}
 		id, err := files.put(ent)
+		if errors.Is(err, proxy.ErrBusy) {
+			blk = kv{"problem", errBlock("busy", "sparekey's file store is busy with other files, so this one was not kept. Try the call again in a minute.", true)}
+			break
+		}
 		if err != nil {
 			blk = kv{"problem", errBlock("file_store_full", "The file is too big for sparekey's file store (SPAREKEY_FILE_STORE_MB), so it was not kept.", false)}
 			break
@@ -364,7 +506,7 @@ func uploadURL(e *core.Engine, req *mcp.CallToolRequest, o Options) *mcp.CallToo
 	if o.UploadBase == "" {
 		return errorResult("not_configured", "This server has no public address for uploads (the user can set SPAREKEY_UPLOAD_URL). Pass an https URL as body_file instead.", false)
 	}
-	tok, err := uploads.open(keyID(req), ownerOf(req))
+	tok, err := uploads.open(keyID(req), ownerOf(req), agentName(req))
 	if err != nil {
 		return errorResult("busy", err.Error(), true)
 	}

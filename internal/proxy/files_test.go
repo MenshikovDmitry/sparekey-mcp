@@ -137,6 +137,9 @@ func TestFetchFile(t *testing.T) {
 			}
 			w.Header().Set("Content-Type", "model/stl")
 			w.Write([]byte("solid part"))
+		case "/fake.png":
+			w.Header().Set("Content-Type", "image/png")
+			w.Write([]byte("<html><script>x()</script></html>"))
 		default:
 			http.NotFound(w, r)
 		}
@@ -162,6 +165,21 @@ func TestFetchFile(t *testing.T) {
 	if _, err := p.FetchFile(ctx, srv.URL+"/nope"); err == nil {
 		t.Fatal("404 accepted")
 	}
+	var ce *RequestError
+	if _, err := p.FetchFile(ctx, srv.URL+"/fake.png"); !errors.As(err, &ce) || ce.Kind != "content_mismatch" {
+		t.Fatalf("html served as png: %v", err)
+	}
+	// Counted against the memory budget, and refused when it is full.
+	m := &testMem{limit: 1 << 30, slots: 1}
+	p.Mem = m
+	if _, err := p.FetchFile(ctx, srv.URL+"/go"); err != nil || m.begins != 1 || m.held != 0 || m.active != 0 {
+		t.Fatalf("budget: %v begins=%d held=%d active=%d", err, m.begins, m.held, m.active)
+	}
+	m.slots = 0
+	if _, err := p.FetchFile(ctx, srv.URL+"/go"); !errors.Is(err, ErrBusy) {
+		t.Fatalf("busy budget: %v", err)
+	}
+	p.Mem = nil
 	p.MaxFileBytes = 4
 	if _, err := p.FetchFile(ctx, srv.URL+"/go"); err == nil {
 		t.Fatal("over the cap accepted")

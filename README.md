@@ -85,10 +85,12 @@ Files move between APIs without passing through the model:
 
 - **Images** (PNG, JPEG, GIF, WebP up to `SPAREKEY_MAX_IMAGE_KB`) come back as MCP image content, so the agent can see them.
 - **Other binary answers** stay in sparekey. The agent gets a file id with the name, type, size in bytes and the start of the SHA-256, not the bytes.
-- **Sending a file:** `body_file` sends a file id, or an https URL that sparekey downloads, as the raw request body. `form` and `form_files` send `multipart/form-data` with text fields and files.
-- **From the agent's machine:** an agent with a shell asks `upload_url` for a one-time link and uploads with `curl -T`. Chat-only agents can't send local files; they can still pass a URL or a file id.
+- **Sending a file:** `body_file` sends a file id as the raw request body, or an https URL that sparekey downloads, if the service allows file URLs (off by default; a switch in the service settings). `form` and `form_files` send `multipart/form-data` with text fields and files.
+- **From the agent's machine:** an agent with a shell asks `upload_url` for a one-time link and uploads with `curl -T`. Chat-only agents can't send local files; they can still pass a file id, or a URL where the service allows it.
 
 A file id works only for the agent key that made it, for 30 minutes, in memory only. Using a file checks the rules again for the call it came from, and the call that sends it is checked like any other. Binary answers go through redaction like everything else, so a file carrying the token is forwarded with `[REDACTED]` in its place.
+
+A service can also list the file types it takes (`image/*, model/stl`); other files are refused before they are sent. Whatever the list, a file whose first bytes contradict its type (an executable or a web page sent as an image, a PDF that is really a zip) is refused at upload, download and send.
 
 ## What you get (admin UI, port 8081)
 
@@ -196,10 +198,12 @@ A key sees every service unless you limit it (**Agent keys** → the key's servi
 | `SPAREKEY_AUDIT_DAYS` | `90` | audit log entries older than this are deleted daily |
 | `SPAREKEY_DEV_ALLOW_LOOPBACK` | off | `1` = allow upstreams on 127.0.0.0/8 (tests only) |
 | `SPAREKEY_MAX_FILE_MB` | `50` | largest file sparekey downloads, uploads or sends |
-| `SPAREKEY_FILE_STORE_MB` | `128` | memory for all held files; the oldest go first when it is full. Give the container at least this plus 3 × `SPAREKEY_MAX_FILE_MB` plus 64 MB. |
+| `SPAREKEY_FILE_STORE_MB` | `128` | memory for files, held and in transit; the oldest held files go first when it is full, and a transfer that still doesn't fit is refused as busy. Give the container about twice this plus 64 MB. |
+| `SPAREKEY_MAX_TRANSFERS` | `4` | large downloads, uploads and file URL fetches at once; more are refused as busy |
 | `SPAREKEY_MAX_IMAGE_KB` | `1024` | images up to this size are shown to the agent; `0` = never |
-| `SPAREKEY_FILE_URLS` | `public` | file URLs in `body_file`/`form_files`: `public` (https, public addresses only), `private` (also http and LAN addresses), `off` |
-| `SPAREKEY_UPLOAD_URL` | `SPAREKEY_MCP_PUBLIC_URL` | address of the MCP listener as the agent's shell reaches it, for `upload_url`. Unset: `upload_url` says uploads are not set up. |
+| `SPAREKEY_FILE_URLS` | `public` | the most a service's file URL switch allows: `public` (https, public addresses only), `private` (also http and LAN addresses), `off` (never, whatever the service says) |
+| `SPAREKEY_UPLOAD_URL` | `SPAREKEY_MCP_PUBLIC_URL` | address of the MCP listener as the agent's shell reaches it, for `upload_url`. Must be https unless it is localhost; otherwise `upload_url` stays off and the log says why. Unset: `upload_url` says uploads are not set up. |
+| `SPAREKEY_UPLOAD_ALLOW_HTTP` | off | `true` = allow a plain http `SPAREKEY_UPLOAD_URL` (trusted network only: anyone who sees the traffic can use an upload link) |
 
 Single sign-on and OAuth (all optional; see the section above):
 
@@ -232,7 +236,7 @@ Single sign-on and OAuth (all optional; see the section above):
 
 Known limits: rules cover the method and path only, so query-routed or GraphQL APIs need care; there is no per-agent-key rate limit yet; the login limit is per client address, so behind a reverse proxy it is shared by everyone; anyone who can write the database can point a service's token at another service.
 
-- **Files:** file URLs are not covered by the service rules: they are a separate, credential-free download, like the agent fetching the URL itself. A file URL is fetched without credentials, over https, at public addresses only (unless `SPAREKEY_FILE_URLS=private`), with every redirect checked again. Upload links are single-use, expire after 15 minutes and only create a file id for the key that asked; they reach no API.
+- **Files:** file URLs are off until a service turns them on, and only for a call its rules allow; a denied call fetches nothing. A file URL is fetched without credentials, over https, at public addresses only (unless `SPAREKEY_FILE_URLS=private`), with every redirect checked again, and each fetch is in the audit log. Upload links are single-use, expire after 15 minutes, only create a file id for the key that asked and reach no API; every upload to a live link is audited (key, size, type, result), refused ones too, and the link itself never is. The link is a credential, so it must be https unless it points to localhost. Held files and files in transit share one memory budget with a cap on parallel transfers, so many large files at once get a busy answer instead of exhausting memory. Content checks look at the first bytes only; they are not a malware scan.
 
 What sparekey does not do yet: rate limits or approval prompts, master-key rotation, downloading a held file to the agent's machine.
 

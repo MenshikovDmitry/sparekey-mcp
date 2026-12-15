@@ -118,9 +118,9 @@ type httpIn struct {
 	Tidy      bool              `json:"tidy,omitempty" jsonschema:"JSON only: shorten values: decimal strings become numbers without trailing zeros (\"5.500\" -> 5.5), midnight datetimes become dates"`
 	MaxChars  int               `json:"max_chars,omitempty" jsonschema:"body budget in characters (default 6000)"`
 	Offset    int               `json:"offset,omitempty" jsonschema:"non-JSON bodies: start reading here"`
-	BodyFile  string            `json:"body_file,omitempty" jsonschema:"send a file as the raw body: a file id (f_...) or an https URL sparekey downloads (no credentials sent). Content-Type is the file's type unless headers set one"`
+	BodyFile  string            `json:"body_file,omitempty" jsonschema:"send a file as the raw body: a file id (f_...), or an https URL where the service allows file URLs. Content-Type is the file's type unless headers set one"`
 	Form      map[string]string `json:"form,omitempty" jsonschema:"send multipart/form-data: text fields"`
-	FormFiles map[string]string `json:"form_files,omitempty" jsonschema:"multipart/form-data file fields: field name to file id or https URL"`
+	FormFiles map[string]string `json:"form_files,omitempty" jsonschema:"multipart/form-data file fields: field name to file id (or https URL where allowed)"`
 }
 
 type searchIn struct {
