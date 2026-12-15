@@ -22,6 +22,7 @@ import (
 	"sparekey-mcp/internal/admin"
 	"sparekey-mcp/internal/core"
 	"sparekey-mcp/internal/mcpsrv"
+	"sparekey-mcp/internal/oauth"
 	"sparekey-mcp/internal/seal"
 	"sparekey-mcp/internal/store"
 )
@@ -96,17 +97,48 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err := admin.Bootstrap(e, env("SPAREKEY_ADMIN_USER", "admin"), pw); err != nil {
+	cfg, err := loadAuth()
+	if err != nil {
+		log.Fatal(err)
+	}
+	adminUser := env("SPAREKEY_ADMIN_USER", "admin")
+	if _, err := admin.Bootstrap(e, adminUser, pw, cfg.local); err != nil {
 		log.Fatal(err)
 	}
 	adm := &admin.Server{E: e, RequireEncrypted: os.Getenv("SPAREKEY_REQUIRE_ENCRYPTED_SECRETS") == "1",
-		CookieSecure: env("SPAREKEY_COOKIE_SECURE", "auto")}
+		CookieSecure: env("SPAREKEY_COOKIE_SECURE", "auto"), LocalLogin: cfg.local, BootstrapUser: adminUser, PublicURL: cfg.publicURL}
 
 	mcpMux := http.NewServeMux()
 	if v, err := strconv.Atoi(os.Getenv("SPAREKEY_MAX_OUTPUT_CHARS")); err == nil && v >= 1000 {
 		mcpsrv.MaxOutputChars = v
 	}
-	mcpMux.Handle("/mcp", mcpsrv.Handler(e))
+	var mo mcpsrv.Options
+	if cfg.sso != nil {
+		go func() {
+			if err := cfg.sso.Check(context.Background()); err != nil {
+				log.Printf("sso: %v (will retry at the next sign-in)", err)
+			} else {
+				log.Printf("sso: using %s", cfg.sso.Cfg.Issuer)
+			}
+		}()
+		if cfg.publicURL != "" {
+			adm.SSO = cfg.sso
+		}
+		if cfg.mcpURL != "" {
+			as := &oauth.Server{S: st, SSO: cfg.sso, Issuer: cfg.mcpURL, AccessTTL: cfg.accessTTL, RefreshTTL: cfg.refreshTTL, BootstrapUser: adminUser}
+			as.Routes(mcpMux)
+			mo = mcpsrv.Options{OAuth: as.Verify, ResourceMetadataURL: as.MetadataURL()}
+			adm.OAuthEnabled, adm.MCPURL = true, as.Resource()
+			go func() {
+				for {
+					as.Prune()
+					time.Sleep(10 * time.Minute)
+				}
+			}()
+			log.Printf("oauth: MCP clients can sign in at %s (access tokens %s, refresh tokens %s)", as.Resource(), cfg.accessTTL, cfg.refreshTTL)
+		}
+	}
+	mcpMux.Handle("/mcp", mcpsrv.Handler(e, mo))
 	mcpMux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 
 	servers := []*http.Server{

@@ -1,0 +1,188 @@
+package admin
+
+import (
+	"errors"
+	"html/template"
+	"log"
+	"net/http"
+
+	"sparekey-mcp/internal/sso"
+	"sparekey-mcp/internal/store"
+)
+
+func (s *Server) authConfig(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, map[string]bool{"sso": s.SSO != nil, "local": s.LocalLogin})
+}
+
+const ssoCookie = "kh_sso"
+
+// ssoLogin sends the browser to the identity provider.
+func (s *Server) ssoLogin(w http.ResponseWriter, r *http.Request) {
+	if s.SSO == nil {
+		page(w, 404, "Single sign-on is not set up", "Set SPAREKEY_OIDC_ISSUER and the related settings to turn it on.")
+		return
+	}
+	u, binding, err := s.SSO.Start(r.Context(), s.PublicURL+"/auth/callback", nil)
+	if err != nil {
+		log.Printf("sso: %v", err)
+		page(w, 502, "Sign-in is unavailable", err.Error())
+		return
+	}
+	// Lax, so it comes back on the provider's redirect, which is a
+	// cross-site navigation.
+	http.SetCookie(w, &http.Cookie{Name: ssoCookie, Value: binding, Path: "/auth/", HttpOnly: true, Secure: s.secure(r),
+		SameSite: http.SameSiteLaxMode, MaxAge: 600})
+	http.Redirect(w, r, u, http.StatusFound)
+}
+
+func (s *Server) ssoCallback(w http.ResponseWriter, r *http.Request) {
+	if s.SSO == nil {
+		http.NotFound(w, r)
+		return
+	}
+	q := r.URL.Query()
+	http.SetCookie(w, &http.Cookie{Name: ssoCookie, Value: "", Path: "/auth/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	if e := q.Get("error"); e != "" {
+		page(w, 400, "Sign-in was not completed", "The identity provider said: "+e+" "+q.Get("error_description"))
+		return
+	}
+	c, _ := r.Cookie(ssoCookie)
+	binding := ""
+	if c != nil {
+		binding = c.Value
+	}
+	id, _, err := s.SSO.Finish(r.Context(), q.Get("state"), q.Get("code"), binding)
+	if err != nil {
+		log.Printf("sso: %v", err)
+		page(w, 400, "Sign-in failed", err.Error())
+		return
+	}
+	u, err := sso.Resolve(s.E.S, &s.SSO.Cfg, id, s.BootstrapUser)
+	if err != nil {
+		if errors.Is(err, sso.ErrNotAllowed) || errors.Is(err, sso.ErrDisabled) {
+			log.Printf("sso: refused %s (%s): %v", id.Email, id.Subject, err)
+			page(w, 403, "No access", err.Error()+". Ask the sparekey admin to let you in.")
+			return
+		}
+		log.Printf("sso: %v", err)
+		page(w, 500, "Sign-in failed", "sparekey could not save your account; see the server log.")
+		return
+	}
+	s.startSession(w, r, u.ID)
+	// The session cookie is SameSite=Strict, and browsers don't send it on
+	// a redirect chain that began on the provider's site. A page that moves
+	// on by itself starts a same-site navigation instead.
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Write([]byte(`<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/"><title>sparekey</title><p>Signed in. <a href="/">Continue</a></p>`))
+}
+
+var pageTmpl = template.Must(template.New("p").Parse(`<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>{{.Title}} · sparekey</title>
+<link rel="stylesheet" href="/app.css"><link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<main><div class="panel msg"><h1>{{.Title}}</h1><p>{{.Msg}}</p><p><a href="/">Back to sparekey</a></p></div></main></html>`))
+
+func page(w http.ResponseWriter, code int, title, msg string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(code)
+	pageTmpl.Execute(w, map[string]string{"Title": title, "Msg": msg})
+}
+
+func (s *Server) adminOnly(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if u := s.me(r); u == nil || u.Role != store.RoleAdmin {
+			fail(w, 403, errors.New("admins only"))
+			return
+		}
+		h(w, r)
+	}
+}
+
+func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
+	us, err := s.E.S.Users()
+	if err != nil {
+		fail(w, 500, err)
+		return
+	}
+	writeJSON(w, 200, us)
+}
+
+// target is the user named in the path; an admin can't lock themself out.
+func (s *Server) target(w http.ResponseWriter, r *http.Request) *store.User {
+	id := r.PathValue("id")
+	if id == s.me(r).ID {
+		fail(w, 400, errors.New("you can't do that to your own account"))
+		return nil
+	}
+	u, err := s.E.S.UserByID(id)
+	if err != nil || u == nil {
+		fail(w, 404, errors.New("no such user"))
+		return nil
+	}
+	return u
+}
+
+func (s *Server) disableUser(w http.ResponseWriter, r *http.Request) {
+	if u := s.target(w, r); u != nil {
+		if err := s.E.S.SetUserDisabled(u.ID, true); err != nil {
+			fail(w, 500, err)
+			return
+		}
+		s.dropSessions(u.ID)
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	}
+}
+
+func (s *Server) enableUser(w http.ResponseWriter, r *http.Request) {
+	if u := s.target(w, r); u != nil {
+		if err := s.E.S.SetUserDisabled(u.ID, false); err != nil {
+			fail(w, 500, err)
+			return
+		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	}
+}
+
+func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) {
+	u := s.target(w, r)
+	if u == nil {
+		return
+	}
+	svcs, _ := s.E.S.Services(u.ID)
+	if err := s.E.S.DeleteUser(u.ID); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	for _, v := range svcs {
+		s.E.P.Forget(v.ID)
+	}
+	s.dropSessions(u.ID)
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Server) dropSessions(user string) {
+	s.mu.Lock()
+	for k, x := range s.sessions {
+		if x.user == user {
+			delete(s.sessions, k)
+		}
+	}
+	s.mu.Unlock()
+}
+
+// listGrants shows the MCP clients the user connected with OAuth.
+func (s *Server) listGrants(w http.ResponseWriter, r *http.Request) {
+	g, err := s.E.S.Grants(s.owner(r))
+	if err != nil {
+		fail(w, 500, err)
+		return
+	}
+	writeJSON(w, 200, g)
+}
+
+func (s *Server) revokeGrant(w http.ResponseWriter, r *http.Request) {
+	if err := s.E.S.RevokeGrant(s.owner(r), r.PathValue("id")); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}

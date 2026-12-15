@@ -1,5 +1,5 @@
 // Package store is the SQLite persistence layer. Every user-owned table has
-// owner_id so the schema can grow to multi-user; the MVP has one user.
+// owner_id; services, rules and credentials belong to one user.
 package store
 
 import (
@@ -80,6 +80,7 @@ func Open(path string) (*Store, error) {
 var migrations = []string{
 	schema, // 1: 0.1.0 base schema
 	`ALTER TABLE audit ADD COLUMN out_bytes INTEGER NOT NULL DEFAULT 0`, // 2: bytes sent to the agent, for the usage view
+	usersAndOAuth, // 3: 0.2.0 multi-user, OIDC identities, OAuth clients and grants
 }
 
 // SchemaVersion is the schema this build writes.
@@ -139,33 +140,6 @@ func (s *Store) GetMeta(k string) (string, error) {
 func (s *Store) SetMeta(k, v string) error {
 	_, err := s.DB.Exec(`INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, k, v)
 	return err
-}
-
-// ---- users ----
-
-type User struct{ ID, Name, PwHash string }
-
-func (s *Store) UserByName(name string) (*User, error) {
-	u := &User{}
-	err := s.DB.QueryRow(`SELECT id,name,pw_hash FROM users WHERE name=?`, name).Scan(&u.ID, &u.Name, &u.PwHash)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	return u, err
-}
-func (s *Store) UpsertUser(name, hash string) (*User, error) {
-	u, err := s.UserByName(name)
-	if err != nil {
-		return nil, err
-	}
-	if u == nil {
-		u = &User{ID: NewID(), Name: name}
-		_, err = s.DB.Exec(`INSERT INTO users(id,name,pw_hash,created) VALUES(?,?,?,?)`, u.ID, name, hash, now())
-	} else {
-		_, err = s.DB.Exec(`UPDATE users SET pw_hash=? WHERE id=?`, hash, u.ID)
-	}
-	u.PwHash = hash
-	return u, err
 }
 
 // ---- services ----

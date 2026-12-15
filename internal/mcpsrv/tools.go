@@ -41,11 +41,11 @@ type searchRow struct {
 	core.AllowedOp
 }
 
-func search(e *core.Engine, in searchIn) (any, error) {
+func search(ctx context.Context, e *core.Engine, in searchIn) (any, error) {
 	if in.Path == "" && in.Keyword == "" && in.Service == "" && in.Method == "" {
 		return nil, errors.New("give at least one of service, path, keyword or method")
 	}
-	svcs, err := e.S.Services(e.Owner)
+	svcs, err := e.S.Services(core.Owner(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -222,7 +222,7 @@ func waitForReview(ctx context.Context, e *core.Engine, in searchIn) {
 	if in.Wait <= 0 || in.Service == "" || strings.Contains(in.Service, "*") {
 		return
 	}
-	svc, err := e.S.Service(e.Owner, in.Service)
+	svc, err := e.S.Service(core.Owner(ctx), in.Service)
 	if err != nil || svc == nil {
 		return
 	}
@@ -296,7 +296,7 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 		if h = handles.get(in.Handle, kid); h == nil {
 			return errResult("unknown or expired handle (handles last 10 minutes and only work for the key that made the call); call the endpoint again")
 		}
-		if !e.StillAllowed(h.service, h.method, h.path) {
+		if !e.StillAllowed(ctx, h.service, h.method, h.path) {
 			return errResult("the rules no longer allow the call this handle came from")
 		}
 		res = append(res, kv{"handle", in.Handle})

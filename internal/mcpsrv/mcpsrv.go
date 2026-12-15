@@ -21,6 +21,9 @@ import (
 	"sparekey-mcp/internal/store"
 )
 
+// Version is the server version MCP clients see. Bump it with each release.
+var Version = "0.2.0-dev"
+
 // NewAgentKey returns the plaintext key (shown once) and its stored record.
 func NewAgentKey(owner, name string) (string, *store.AgentKey) {
 	id := strings.ToLower(store.NewID())
@@ -31,14 +34,20 @@ func NewAgentKey(owner, name string) (string, *store.AgentKey) {
 	return plain, &store.AgentKey{ID: id, OwnerID: owner, Name: name, Hash: hex.EncodeToString(sum[:])}
 }
 
-func verifier(s *store.Store) auth.TokenVerifier {
-	return func(ctx context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
+// verifier accepts agent keys (kh_...) and, if oauth is set, OAuth access
+// tokens. TokenInfo.Extra carries key_id (what handles are bound to) and
+// owner (the user the call acts for).
+func verifier(s *store.Store, oauth auth.TokenVerifier) auth.TokenVerifier {
+	return func(ctx context.Context, token string, r *http.Request) (*auth.TokenInfo, error) {
 		parts := strings.SplitN(token, "_", 3)
 		if len(parts) != 3 || parts[0] != "kh" {
+			if oauth != nil {
+				return oauth(ctx, token, r)
+			}
 			return nil, auth.ErrInvalidToken
 		}
 		k, err := s.AgentKey(parts[1])
-		if err != nil || k == nil || k.Revoked {
+		if err != nil || k == nil || k.Revoked || !s.ActiveUser(k.OwnerID) {
 			return nil, auth.ErrInvalidToken
 		}
 		sum := sha256.Sum256([]byte(token))
@@ -47,7 +56,7 @@ func verifier(s *store.Store) auth.TokenVerifier {
 			return nil, auth.ErrInvalidToken
 		}
 		go s.TouchAgentKey(k.ID)
-		return &auth.TokenInfo{UserID: k.Name, Expiration: time.Now().Add(time.Hour), Extra: map[string]any{"key_id": k.ID}}, nil
+		return &auth.TokenInfo{UserID: k.Name, Expiration: time.Now().Add(time.Hour), Extra: map[string]any{"key_id": k.ID, "owner": k.OwnerID}}, nil
 	}
 }
 
@@ -68,6 +77,15 @@ func text(v any) *mcp.CallToolResult {
 
 func raw(s string) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: s}}}
+}
+
+func ownerOf(req *mcp.CallToolRequest) string {
+	if req != nil && req.Extra != nil && req.Extra.TokenInfo != nil {
+		if id, ok := req.Extra.TokenInfo.Extra["owner"].(string); ok {
+			return id
+		}
+	}
+	return ""
 }
 
 func keyID(req *mcp.CallToolRequest) string {
@@ -189,13 +207,13 @@ func browse(ops []core.AllowedOp, prefix, search string) (string, []core.Allowed
 }
 
 func newServer(e *core.Engine) *mcp.Server {
-	s := mcp.NewServer(&mcp.Implementation{Name: "sparekey", Version: "0.1.0"}, &mcp.ServerOptions{
+	s := mcp.NewServer(&mcp.Implementation{Name: "sparekey", Version: Version}, &mcp.ServerOptions{
 		Instructions: "sparekey calls HTTP APIs the user has set up, with credentials you never see. Start with list_services, find endpoints with search, call them with http_request. If an endpoint you need is not allowed, propose it with suggest_paths; the user approves it in the sparekey UI. Output is compact: lists are tab-separated tables with a header row; columns identical in every row are listed once above as 'same in every row'; strings that look like numbers are quoted. In operations, params read name(in,req) and body{a*,b} lists body fields (* = required); only what the API spec declares is shown.",
 	})
 	mcp.AddTool(s, &mcp.Tool{Name: "list_services", Description: "List the APIs you can call, with how many operations each allows.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
 		safe(func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
-			svcs, err := e.S.Services(e.Owner)
+			svcs, err := e.S.Services(core.Owner(ctx))
 			if err != nil {
 				return errResult(err.Error()), nil, nil
 			}
@@ -217,7 +235,7 @@ func newServer(e *core.Engine) *mcp.Server {
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
 		safe(func(ctx context.Context, req *mcp.CallToolRequest, in searchIn) (*mcp.CallToolResult, any, error) {
 			waitForReview(ctx, e, in)
-			res, err := search(e, in)
+			res, err := search(ctx, e, in)
 			if err != nil {
 				return errorResult("bad_request", err.Error(), false), nil, nil
 			}
@@ -230,7 +248,7 @@ func newServer(e *core.Engine) *mcp.Server {
 	mcp.AddTool(s, &mcp.Tool{Name: "suggest_paths", Description: "Propose endpoints the API has (from its docs, source or what you know) that are not allowed yet. This only adds them to the user's review list; each stays blocked until the user approves it (paths are reviewed one by one; check search for pending_user_review and declined_by_user).",
 		Annotations: &mcp.ToolAnnotations{IdempotentHint: true}},
 		safe(func(ctx context.Context, req *mcp.CallToolRequest, in core.SuggestInput) (*mcp.CallToolResult, any, error) {
-			res, err := e.Suggest(agentName(req), in)
+			res, err := e.Suggest(ctx, agentName(req), in)
 			if err != nil {
 				return callErr(err), nil, nil
 			}
@@ -239,10 +257,16 @@ func newServer(e *core.Engine) *mcp.Server {
 	return s
 }
 
-// Handler returns the /mcp handler with bearer agent-key auth.
-func Handler(e *core.Engine) http.Handler {
+// Options add OAuth to the /mcp handler. The zero value means agent keys only.
+type Options struct {
+	OAuth               auth.TokenVerifier // checks OAuth access tokens
+	ResourceMetadataURL string             // sent in WWW-Authenticate on a 401
+}
+
+// Handler returns the /mcp handler with bearer auth.
+func Handler(e *core.Engine, o Options) http.Handler {
 	srv := newServer(e)
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
-	return auth.RequireBearerToken(verifier(e.S), nil)(h)
+	return auth.RequireBearerToken(verifier(e.S, o.OAuth), &auth.RequireBearerTokenOptions{ResourceMetadataURL: o.ResourceMetadataURL})(h)
 }

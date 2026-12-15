@@ -30,6 +30,7 @@ import (
 	"sparekey-mcp/internal/rules"
 	"sparekey-mcp/internal/seal"
 	"sparekey-mcp/internal/spec"
+	"sparekey-mcp/internal/sso"
 	"sparekey-mcp/internal/store"
 )
 
@@ -40,10 +41,29 @@ type Server struct {
 	E                *core.Engine
 	RequireEncrypted bool   // reject plaintext secret submissions
 	CookieSecure     string // "auto" | "true" | "false"
+	SSO              *sso.Provider
+	PublicURL        string // where the admin UI is reached, for the sign-in callback
+	LocalLogin       bool   // allow user name and password sign-in
+	BootstrapUser    string // the local admin; the admin email's first SSO sign-in takes it over
+	OAuthEnabled     bool   // MCP clients can connect with OAuth (shows Connected apps)
+	MCPURL           string // public MCP endpoint, shown in the UI
 
 	mu       sync.Mutex
-	sessions map[string]time.Time
+	sessions map[string]session
 	fails    map[string][]time.Time // per client address, attempts in flight included
+}
+
+type session struct {
+	user string
+	exp  time.Time
+}
+
+type userKey struct{}
+
+func (s *Server) owner(r *http.Request) string { return core.Owner(r.Context()) }
+func (s *Server) me(r *http.Request) *store.User {
+	u, _ := r.Context().Value(userKey{}).(*store.User)
+	return u
 }
 
 const sessionTTL = 12 * time.Hour
@@ -104,19 +124,50 @@ func readJSON(r *http.Request, v any) error {
 	return dec.Decode(v)
 }
 
-func (s *Server) authed(r *http.Request) bool {
+// authed returns the signed-in user, or nil. A disabled or deleted user's
+// sessions stop working at once.
+func (s *Server) authed(r *http.Request) *store.User {
 	c, err := r.Cookie("kh_session")
 	if err != nil {
-		return false
+		return nil
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	exp, ok := s.sessions[c.Value]
-	if !ok || time.Now().After(exp) {
+	ss, ok := s.sessions[c.Value]
+	if ok && time.Now().After(ss.exp) {
 		delete(s.sessions, c.Value)
-		return false
+		ok = false
 	}
-	return true
+	s.mu.Unlock()
+	if !ok {
+		return nil
+	}
+	u, err := s.E.S.UserByID(ss.user)
+	if err != nil || u == nil || u.Disabled {
+		return nil
+	}
+	return u
+}
+
+// startSession signs user id in on this browser.
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request, id string) {
+	tok := rnd()
+	now := time.Now()
+	s.mu.Lock()
+	for k, x := range s.sessions {
+		if now.After(x.exp) {
+			delete(s.sessions, k)
+		}
+	}
+	s.sessions[tok] = session{user: id, exp: now.Add(sessionTTL)}
+	s.mu.Unlock()
+	http.SetCookie(w, &http.Cookie{Name: "kh_session", Value: tok, Path: "/", HttpOnly: true, Secure: s.secure(r),
+		SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
+}
+
+func rnd() string {
+	b := make([]byte, 32)
+	rand.Read(b)
+	return base64.RawURLEncoding.EncodeToString(b)
 }
 
 func (s *Server) secure(r *http.Request) bool {
@@ -132,11 +183,20 @@ func (s *Server) secure(r *http.Request) bool {
 // ---- handler ----
 
 func (s *Server) Handler() http.Handler {
-	s.sessions = map[string]time.Time{}
+	s.sessions = map[string]session{}
 	api := http.NewServeMux()
 	api.HandleFunc("POST /api/login", s.login)
 	api.HandleFunc("POST /api/logout", s.logout)
-	api.HandleFunc("GET /api/me", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]bool{"ok": true}) })
+	api.HandleFunc("GET /api/auth-config", s.authConfig)
+	api.HandleFunc("GET /api/me", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"ok": true, "user": s.me(r), "oauth": s.OAuthEnabled, "mcp_url": s.MCPURL})
+	})
+	api.HandleFunc("GET /api/users", s.adminOnly(s.listUsers))
+	api.HandleFunc("POST /api/users/{id}/disable", s.adminOnly(s.disableUser))
+	api.HandleFunc("POST /api/users/{id}/enable", s.adminOnly(s.enableUser))
+	api.HandleFunc("DELETE /api/users/{id}", s.adminOnly(s.deleteUser))
+	api.HandleFunc("GET /api/grants", s.listGrants)
+	api.HandleFunc("DELETE /api/grants/{id}", s.revokeGrant)
 	api.HandleFunc("GET /api/transport-key", s.transportKey)
 	api.HandleFunc("GET /api/services", s.listServices)
 	api.HandleFunc("POST /api/services", s.saveService)
@@ -165,17 +225,25 @@ func (s *Server) Handler() http.Handler {
 			fail(w, 415, errors.New("content-type must be application/json"))
 			return
 		}
-		if r.URL.Path != "/api/login" && !s.authed(r) {
+		if r.URL.Path == "/api/login" || r.URL.Path == "/api/auth-config" {
+			api.ServeHTTP(w, r)
+			return
+		}
+		u := s.authed(r)
+		if u == nil {
 			fail(w, 401, errors.New("login required"))
 			return
 		}
-		api.ServeHTTP(w, r)
+		ctx := context.WithValue(core.WithOwner(r.Context(), u.ID), userKey{}, u)
+		api.ServeHTTP(w, r.WithContext(ctx))
 	}))
 
 	sub, _ := fs.Sub(webFS, "web")
 	static := http.FileServerFS(sub)
 	root := http.NewServeMux()
 	root.Handle("/api/", apiH)
+	root.HandleFunc("GET /auth/login", s.ssoLogin)
+	root.HandleFunc("GET /auth/callback", s.ssoCallback)
 	root.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 	root.Handle("/", static)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -199,6 +267,10 @@ func clientAddr(r *http.Request) string {
 const maxLoginFails = 10 // per client address per minute
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	if !s.LocalLogin {
+		fail(w, 403, errors.New("password sign-in is turned off; use single sign-on"))
+		return
+	}
 	ip := clientAddr(r)
 	now := time.Now()
 	// Count this attempt before checking the password, so parallel guesses
@@ -261,7 +333,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	if u != nil {
 		hash = u.PwHash
 	}
-	ok := CheckPassword(hash, in.Password) && u != nil
+	ok := CheckPassword(hash, in.Password) && u != nil && !u.Disabled
 	<-argonSlots
 	if !ok {
 		time.Sleep(300 * time.Millisecond)
@@ -269,14 +341,8 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	undo()
-	b := make([]byte, 32)
-	rand.Read(b)
-	tok := base64.RawURLEncoding.EncodeToString(b)
-	s.mu.Lock()
-	s.sessions[tok] = time.Now().Add(sessionTTL)
-	s.mu.Unlock()
-	http.SetCookie(w, &http.Cookie{Name: "kh_session", Value: tok, Path: "/", HttpOnly: true, Secure: s.secure(r),
-		SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
+	s.E.S.TouchLogin(u.ID)
+	s.startSession(w, r, u.ID)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
@@ -297,7 +363,7 @@ func (s *Server) transportKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) svc(w http.ResponseWriter, r *http.Request) *store.Service {
-	v, err := s.E.S.Service(s.E.Owner, r.PathValue("id"))
+	v, err := s.E.S.Service(s.owner(r), r.PathValue("id"))
 	if err != nil {
 		fail(w, 500, err)
 		return nil
@@ -310,7 +376,7 @@ func (s *Server) svc(w http.ResponseWriter, r *http.Request) *store.Service {
 }
 
 func (s *Server) listServices(w http.ResponseWriter, r *http.Request) {
-	v, err := s.E.S.Services(s.E.Owner)
+	v, err := s.E.S.Services(s.owner(r))
 	if err != nil {
 		fail(w, 500, err)
 		return
@@ -368,7 +434,7 @@ func (s *Server) saveService(w http.ResponseWriter, r *http.Request) {
 	} else {
 		in.ID = ""
 	}
-	v.OwnerID = s.E.Owner
+	v.OwnerID = s.owner(r)
 	v.Name = strings.ToLower(strings.TrimSpace(v.Name))
 	if !validName(v.Name) {
 		fail(w, 400, errors.New("name: 1-40 chars of a-z, 0-9, - or _"))
@@ -411,7 +477,7 @@ func (s *Server) saveService(w http.ResponseWriter, r *http.Request) {
 		s.E.S.DB.Exec(`DELETE FROM credentials WHERE service_id=?`, v.ID)
 	}
 	s.E.P.Forget(v.ID)
-	out, _ := s.E.S.Service(s.E.Owner, v.ID)
+	out, _ := s.E.S.Service(s.owner(r), v.ID)
 	writeJSON(w, 200, out)
 }
 
@@ -420,7 +486,7 @@ func (s *Server) deleteService(w http.ResponseWriter, r *http.Request) {
 	if v == nil {
 		return
 	}
-	s.E.S.DeleteService(s.E.Owner, v.ID)
+	s.E.S.DeleteService(s.owner(r), v.ID)
 	s.E.P.Forget(v.ID)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
@@ -599,7 +665,7 @@ func (s *Server) clearDiscovered(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listKeys(w http.ResponseWriter, r *http.Request) {
-	k, err := s.E.S.AgentKeys(s.E.Owner)
+	k, err := s.E.S.AgentKeys(s.owner(r))
 	if err != nil {
 		fail(w, 500, err)
 		return
@@ -613,7 +679,7 @@ func (s *Server) createKey(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, errors.New("name required (max 60 chars)"))
 		return
 	}
-	plain, k := mcpsrv.NewAgentKey(s.E.Owner, strings.TrimSpace(in.Name))
+	plain, k := mcpsrv.NewAgentKey(s.owner(r), strings.TrimSpace(in.Name))
 	if err := s.E.S.AddAgentKey(k); err != nil {
 		fail(w, 500, err)
 		return
@@ -622,7 +688,7 @@ func (s *Server) createKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) revokeKey(w http.ResponseWriter, r *http.Request) {
-	s.E.S.RevokeAgentKey(s.E.Owner, r.PathValue("id"))
+	s.E.S.RevokeAgentKey(s.owner(r), r.PathValue("id"))
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
@@ -632,7 +698,7 @@ func (s *Server) audit(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 || limit > 1000 {
 		limit = 200
 	}
-	a, err := s.E.S.AuditList(s.E.Owner, q.Get("service"), q.Get("decision"), limit)
+	a, err := s.E.S.AuditList(s.owner(r), q.Get("service"), q.Get("decision"), limit)
 	if err != nil {
 		fail(w, 500, err)
 		return
@@ -651,7 +717,7 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 		bucket, n = int64(24*time.Hour/time.Millisecond), 30
 	}
 	to := (time.Now().UnixMilli()/bucket + 1) * bucket
-	u, err := s.E.S.Usage(s.E.Owner, to, bucket, n)
+	u, err := s.E.S.Usage(s.owner(r), to, bucket, n)
 	if err != nil {
 		fail(w, 500, err)
 		return
@@ -659,30 +725,27 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, u)
 }
 
-// Bootstrap makes sure the admin user exists. A password from the
-// environment always wins; otherwise one is generated and logged once.
-func Bootstrap(e *core.Engine, user, password string) error {
+// Bootstrap makes sure the local admin user exists. A password from the
+// environment always wins; otherwise one is generated and logged once, unless
+// password sign-in is off.
+func Bootstrap(e *core.Engine, user, password string, logPassword bool) (*store.User, error) {
 	u, err := e.S.UserByName(user)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	switch {
 	case password != "":
 		if u == nil || !CheckPassword(u.PwHash, password) {
-			u, err = e.S.UpsertUser(user, HashPassword(password))
+			u, err = e.S.UpsertUser(user, HashPassword(password), store.RoleAdmin)
 		}
 	case u == nil:
-		b := make([]byte, 15)
-		rand.Read(b)
-		pw := base64.RawURLEncoding.EncodeToString(b)
-		u, err = e.S.UpsertUser(user, HashPassword(pw))
-		log.Printf("created admin user %q with generated password: %s (set SPAREKEY_ADMIN_PASSWORD_FILE to manage it)", user, pw)
+		pw := rnd()[:20]
+		u, err = e.S.UpsertUser(user, HashPassword(pw), store.RoleAdmin)
+		if logPassword {
+			log.Printf("created admin user %q with generated password: %s (set SPAREKEY_ADMIN_PASSWORD_FILE to manage it)", user, pw)
+		}
 	}
-	if err != nil {
-		return err
-	}
-	e.Owner = u.ID
-	return nil
+	return u, err
 }
 
 type suggestedReq struct {

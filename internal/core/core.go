@@ -22,7 +22,20 @@ type Engine struct {
 	Box       *seal.Box
 	Transport *ecdh.PrivateKey
 	P         *proxy.Proxy
-	Owner     string // single-user MVP: the admin user's id
+}
+
+type ownerKey struct{}
+
+// WithOwner marks ctx as acting for user id: the admin session's user, or
+// the user an agent key or OAuth token belongs to.
+func WithOwner(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, ownerKey{}, id)
+}
+
+// Owner is the user ctx acts for, "" if none (which matches nothing).
+func Owner(ctx context.Context) string {
+	id, _ := ctx.Value(ownerKey{}).(string)
+	return id
 }
 
 const sentinel = "sparekey-sentinel"
@@ -65,8 +78,10 @@ var SecretFields = map[string][]string{
 	"bearer": {"token"}, "header": {"token"}, "query": {"token"}, "basic": {"username", "password"}, "none": {},
 }
 
-func (e *Engine) ctx(svcID, rowID, field string) seal.Ctx {
-	return seal.Ctx{Owner: e.Owner, Table: "credentials", Row: rowID, Col: field}
+// ctx binds a sealed credential to its owner, row and field, so a value
+// copied to another user's or service's row won't open.
+func (e *Engine) ctx(svc *store.Service, rowID, field string) seal.Ctx {
+	return seal.Ctx{Owner: svc.OwnerID, Table: "credentials", Row: rowID, Col: field}
 }
 
 // SetSecret seals and stores one credential field.
@@ -82,7 +97,7 @@ func (e *Engine) SetSecret(svc *store.Service, field string, plain []byte) error
 	if err != nil {
 		return err
 	}
-	return e.S.PutCredential(e.Owner, svc.ID, id, field, e.Box.Seal(e.ctx(svc.ID, id, field), plain))
+	return e.S.PutCredential(svc.OwnerID, svc.ID, id, field, e.Box.Seal(e.ctx(svc, id, field), plain))
 }
 
 func (e *Engine) secrets(svc *store.Service) (proxy.Secrets, error) {
@@ -92,7 +107,7 @@ func (e *Engine) secrets(svc *store.Service) (proxy.Secrets, error) {
 	}
 	out := proxy.Secrets{}
 	for _, c := range cs {
-		p, err := e.Box.Open(e.ctx(svc.ID, c.ID, c.Field), c.CT)
+		p, err := e.Box.Open(e.ctx(svc, c.ID, c.Field), c.CT)
 		if err != nil {
 			return nil, fmt.Errorf("credential %s: %w", c.Field, err)
 		}
@@ -175,13 +190,14 @@ func redactQuery(q map[string][]string) string {
 // Call runs one agent request: canonicalise, decide, audit, forward.
 func (e *Engine) Call(ctx context.Context, agent string, in CallInput) (*proxy.Response, error) {
 	start := time.Now()
-	a := &store.Audit{OwnerID: e.Owner, Agent: agent, Service: in.Service, Method: strings.ToUpper(in.Method), Path: in.Path}
+	owner := Owner(ctx)
+	a := &store.Audit{OwnerID: owner, Agent: agent, Service: in.Service, Method: strings.ToUpper(in.Method), Path: in.Path}
 	fail := func(decision string, err error) (*proxy.Response, error) {
 		a.Decision, a.Error, a.DurationMS = decision, err.Error(), time.Since(start).Milliseconds()
 		e.S.AddAudit(a)
 		return nil, err
 	}
-	svc, err := e.S.Service(e.Owner, in.Service)
+	svc, err := e.S.Service(owner, in.Service)
 	if err != nil {
 		return fail("error", err)
 	}
@@ -326,8 +342,8 @@ func (e *Engine) CountAllowedSpecOps(svc *store.Service) int {
 
 // StillAllowed re-checks a call against the current rules, e.g. before
 // serving a slice of an earlier result.
-func (e *Engine) StillAllowed(service, method, path string) bool {
-	svc, err := e.S.Service(e.Owner, service)
+func (e *Engine) StillAllowed(ctx context.Context, service, method, path string) bool {
+	svc, err := e.S.Service(Owner(ctx), service)
 	if err != nil || svc == nil {
 		return false
 	}

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"strings"
@@ -92,9 +93,9 @@ func suggestPath(p string) (string, error) {
 }
 
 // Suggest records proposed endpoints for review. It cannot create or change rules.
-func (e *Engine) Suggest(agent string, in SuggestInput) (*SuggestResult, error) {
-	a := &store.Audit{OwnerID: e.Owner, Agent: agent, Service: in.Service, Method: "SUGGEST", Decision: "suggest"}
-	svc, err := e.S.Service(e.Owner, in.Service)
+func (e *Engine) Suggest(ctx context.Context, agent string, in SuggestInput) (*SuggestResult, error) {
+	a := &store.Audit{OwnerID: Owner(ctx), Agent: agent, Service: in.Service, Method: "SUGGEST", Decision: "suggest"}
+	svc, err := e.S.Service(Owner(ctx), in.Service)
 	if err != nil {
 		return nil, err
 	}

@@ -62,7 +62,7 @@ func safe[In any](h func(ctx context.Context, req *mcp.CallToolRequest, in In) (
 				res, out, err = errorResult("internal", "sparekey hit an internal error on this call (logged for the user). Try a different request.", false), nil, nil
 			}
 		}()
-		return h(ctx, req, in)
+		return h(core.WithOwner(ctx, ownerOf(req)), req, in)
 	}
 }
 
