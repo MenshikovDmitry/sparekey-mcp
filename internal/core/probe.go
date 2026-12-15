@@ -21,11 +21,55 @@ type ProbeResult struct {
 	OK     bool   `json:"ok"`
 	Hint   string `json:"hint"`
 	Error  string `json:"error,omitempty"`
+	// Tried lists the paths that answered 404 or 405 before Path, when
+	// sparekey went on to common paths.
+	Tried []ProbeTry `json:"tried,omitempty"`
 }
 
-// Probe makes one GET to the service with the credential injected. It is an
-// admin action: it skips the agent rules but keeps every other proxy guard.
+// ProbeTry is one path the connection test tried without finding anything.
+type ProbeTry struct {
+	Path   string `json:"path"`
+	Status int    `json:"status"`
+}
+
+// probePaths are tried, in order, when the chosen path answers 404 or 405:
+// health, status and version endpoints first, the base URL itself last.
+var probePaths = []string{"/health", "/healthz", "/status", "/version", "/v1/about", "/api/v1/version", "/ping", "/"}
+
+// Probe tests the connection at path. If the server answers but has nothing
+// there (404 or 405), it tries the common paths above and reports the first
+// one that answers anything else, so a reachable server never looks broken.
 func (e *Engine) Probe(ctx context.Context, svc *store.Service, path string) *ProbeResult {
+	first := e.probeOnce(ctx, svc, path)
+	if !nothingThere(first) {
+		return first
+	}
+	tried := []ProbeTry{{first.Path, first.Status}}
+	for _, p := range probePaths {
+		if p == first.Path {
+			continue
+		}
+		r := e.probeOnce(ctx, svc, p)
+		if r.Status == 0 {
+			break // stopped answering; keep the first result
+		}
+		if !nothingThere(r) {
+			r.Tried = tried
+			r.Hint = fmt.Sprintf("Nothing at %s, but %s answered, so the server is reachable. %s Use %s as the check path.", first.Path, r.Path, r.Hint, r.Path)
+			return r
+		}
+		tried = append(tried, ProbeTry{r.Path, r.Status})
+	}
+	first.Tried = tried[1:]
+	first.Hint = "The server is reachable: it answered, but none of the common health or version paths exist below this base URL. " + first.Hint
+	return first
+}
+
+func nothingThere(r *ProbeResult) bool { return r.Status == 404 || r.Status == 405 }
+
+// probeOnce makes one GET to the service with the credential injected. It is
+// an admin action: it skips the agent rules but keeps every other proxy guard.
+func (e *Engine) probeOnce(ctx context.Context, svc *store.Service, path string) *ProbeResult {
 	if path == "" {
 		path = "/"
 	}
@@ -109,9 +153,9 @@ func statusHint(r *proxy.Response, missing bool, target string) string {
 		return "The API is reachable but rejected the credential. Check the token, its scopes, and the auth type (bearer, header, query or basic)."
 	case s == 404:
 		if strings.HasSuffix(target, "/") {
-			return fmt.Sprintf("The server answered, but there is nothing at %s. Many APIs have nothing at their root: try a path you know, such as /user or /health.", target)
+			return fmt.Sprintf("The server is reachable but has nothing at %s (404). Many APIs have nothing at their root: try a path you know, such as /user or /health.", target)
 		}
-		return fmt.Sprintf("The server answered, but there is nothing at %s. Check the path, or whether the base URL needs a prefix such as /api/v1.", target)
+		return fmt.Sprintf("The server is reachable but has nothing at %s (404). Check the path, or whether the base URL needs a prefix such as /api/v1.", target)
 	case s == 405:
 		return "The server answered, but GET is not allowed at this path. The connection itself works."
 	case s == 429:

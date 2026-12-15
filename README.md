@@ -134,7 +134,7 @@ docker run -d --name sparekey \
 
 See `deploy/kubernetes/sparekey-mcp.yaml` (namespace, PVC, Deployment, Service, NetworkPolicy): one replica (SQLite), `Recreate` strategy, non-root, read-only root filesystem, no capabilities, readiness and liveness probes, and a NetworkPolicy that lets only the gateway namespace reach port 8080 and only the ingress namespace reach 8081. Apply it, then create the `sparekey` secret as the file's header shows. The manifest pins a release tag (`0.1.0`); see Versioning. Put the admin port behind https and an auth layer of your choice (forward-auth/SSO); sparekey's own login is a second gate, not the only one.
 
-Then, whichever you chose: open the admin UI (http://localhost:8081 for Compose and docker run), log in as `admin`, add a service (base URL and token; sparekey tests the connection), then create an agent key under **Agent keys**. Ask your agent to propose the endpoints it needs with `suggest_paths` and allow them in the UI, or import an OpenAPI spec and set rules yourself.
+Then, whichever you chose: open the admin UI (http://localhost:8081 for Compose and docker run), log in as `admin`, add a service (base URL and token; sparekey tests the connection, trying common health and version paths if yours has nothing there), then create an agent key under **Agent keys**. Ask your agent to propose the endpoints it needs with `suggest_paths` and allow them in the UI, or import an OpenAPI spec and set rules yourself.
 
 **Back up the master key.** Without it the stored tokens cannot be decrypted, and sparekey refuses to start with a different key on an existing database.
 

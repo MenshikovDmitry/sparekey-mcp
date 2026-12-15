@@ -316,10 +316,13 @@ function probeRow(s) {
     out.replaceChildren(h('span', { class: 'mut' }, 'Testing…'));
     try {
       const r = await api('POST', `/api/services/${s.id}/probe`, { path: path.value || '/' });
+      // sparekey tried common paths and found one: keep it for next time.
+      if (r.tried?.length && r.status && r.status !== 404 && r.status !== 405) { path.value = r.path; localStorage.setItem(key, r.path); }
       out.replaceChildren(
         h('div', {}, h('span', { class: r.ok ? 'ok' : r.status ? 'warn' : 'bad' }, r.status ? `HTTP ${r.status}` : 'Failed'),
           h('span', { class: 'mut' }, ` · ${r.ms} ms · GET ${r.path}`),
-          h('div', {}, r.hint), r.error ? h('div', { class: 'mut mono' }, r.error) : null),
+          h('div', {}, r.hint), r.error ? h('div', { class: 'mut mono' }, r.error) : null,
+          r.tried?.length ? h('div', { class: 'mut mono' }, 'also tried: ' + r.tried.map((t) => `${t.path} ${t.status}`).join(', ')) : null),
         statusRing({ kind: 'probe', status: r.status, ms: r.ms, ts: Date.now() }, 58));
     } catch (e) { out.replaceChildren(h('span', { class: 'bad' }, e.message)); }
   };

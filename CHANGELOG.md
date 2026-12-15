@@ -7,6 +7,9 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 ### Added
 - Docker Compose file (`deploy/compose/compose.yaml`) as an install option: non-root, read-only root, no capabilities, ports on localhost.
 
+### Changed
+- Test connection: when the chosen path answers 404 or 405, sparekey tries common health and version paths (`/health`, `/healthz`, `/status`, `/version`, `/v1/about`, `/api/v1/version`, `/ping`, the base URL), reports the first that answers and says the server is reachable.
+
 ## [0.1.0] - 2026-12-15
 
 First release, licensed under AGPL-3.0-only. Single admin user, bearer agent keys.
