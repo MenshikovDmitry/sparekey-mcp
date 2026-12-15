@@ -213,7 +213,7 @@ func newServer(e *core.Engine) *mcp.Server {
 	mcp.AddTool(s, &mcp.Tool{Name: "list_services", Description: "List the APIs you can call, with how many operations each allows.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
 		safe(func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
-			svcs, err := e.S.Services(core.Owner(ctx))
+			svcs, err := e.Services(ctx)
 			if err != nil {
 				return errResult(err.Error()), nil, nil
 			}
@@ -226,7 +226,7 @@ func newServer(e *core.Engine) *mcp.Server {
 			}
 			out := []item{}
 			for _, v := range svcs {
-				ops, _ := e.AllowedOps(v, "", "")
+				ops, _ := e.AllowedOps(ctx, v, "", "")
 				out = append(out, item{v.Name, v.Description, v.BaseURL, len(ops), len(v.Ops) > 0})
 			}
 			return text(out), nil, nil

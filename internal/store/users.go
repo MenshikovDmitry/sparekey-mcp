@@ -30,6 +30,13 @@ CREATE TABLE oauth_tokens (
   hash TEXT PRIMARY KEY, grant_id TEXT NOT NULL REFERENCES oauth_grants(id) ON DELETE CASCADE,
   kind TEXT NOT NULL, expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX oauth_tokens_grant ON oauth_tokens(grant_id);
+ALTER TABLE agent_keys ADD COLUMN all_services INTEGER NOT NULL DEFAULT 1;
+CREATE TABLE key_services (
+  key_id TEXT NOT NULL REFERENCES agent_keys(id) ON DELETE CASCADE,
+  service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+  PRIMARY KEY(key_id, service_id));
+CREATE INDEX rules_key ON rules(service_id, agent_key_id) WHERE agent_key_id IS NOT NULL;
+ALTER TABLE suggested ADD COLUMN key_id TEXT NOT NULL DEFAULT '';
 `
 
 const (

@@ -38,6 +38,104 @@ func Owner(ctx context.Context) string {
 	return id
 }
 
+type keyKey struct{}
+
+// WithKey marks ctx as a call made with agent key id, whose own limits then
+// apply. OAuth grants and admin actions carry no key and see every service.
+func WithKey(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, keyKey{}, id)
+}
+
+// KeyID is the agent key ctx acts with, "" for none.
+func KeyID(ctx context.Context) string {
+	id, _ := ctx.Value(keyKey{}).(string)
+	return id
+}
+
+// Service finds a service of ctx's owner by name or id, as the agent key on
+// ctx sees it: a service outside the key's list does not exist for it.
+func (e *Engine) Service(ctx context.Context, nameOrID string) (*store.Service, error) {
+	svc, err := e.S.Service(Owner(ctx), nameOrID)
+	if err != nil || svc == nil {
+		return nil, err
+	}
+	if ok, err := e.Visible(ctx, svc); !ok || err != nil {
+		return nil, err
+	}
+	return svc, nil
+}
+
+// Visible reports whether the agent key on ctx may see svc.
+func (e *Engine) Visible(ctx context.Context, svc *store.Service) (bool, error) {
+	k := KeyID(ctx)
+	if k == "" {
+		return true, nil
+	}
+	return e.S.KeySees(k, svc.ID)
+}
+
+// Services lists ctx's owner's services the agent key on ctx may see.
+func (e *Engine) Services(ctx context.Context) ([]*store.Service, error) {
+	all, err := e.S.Services(Owner(ctx))
+	if err != nil || KeyID(ctx) == "" {
+		return all, err
+	}
+	var out []*store.Service
+	for _, v := range all {
+		if ok, _ := e.Visible(ctx, v); ok {
+			out = append(out, v)
+		}
+	}
+	return out, nil
+}
+
+// decider decides calls on one service for ctx: the user's service rules
+// are the ceiling, and the agent key's own rules, if any, only narrow them.
+type decider struct {
+	svc, key []rules.Rule
+	keyAllow bool // the key has allow rules here: anything else is denied for it
+	fold     bool
+}
+
+func (e *Engine) decider(ctx context.Context, svc *store.Service) (*decider, error) {
+	rs, err := e.S.Rules(svc.ID)
+	if err != nil {
+		return nil, err
+	}
+	d := &decider{svc: rs, fold: svc.CaseInsensitive}
+	if k := KeyID(ctx); k != "" {
+		if d.key, err = e.S.KeyRules(svc.ID, k); err != nil {
+			return nil, err
+		}
+		for _, r := range d.key {
+			if r.Effect == rules.Allow {
+				d.keyAllow = true
+			}
+		}
+	}
+	return d, nil
+}
+
+// decide returns the deciding rule (nil: default deny) and whether the
+// key's own rules are what denied it.
+func (d *decider) decide(m, p string) (*rules.Rule, bool) {
+	if len(d.key) > 0 {
+		r := rules.Decide(d.key, m, p, d.fold)
+		if r != nil && r.Effect == rules.Deny {
+			return r, true
+		}
+		if r == nil && d.keyAllow {
+			return nil, true
+		}
+	}
+	return rules.Decide(d.svc, m, p, d.fold), false
+}
+
+func (d *decider) allowed(m, p string) bool {
+	r, _ := d.decide(m, p)
+	return r != nil && r.Effect == rules.Allow
+}
+
 const sentinel = "sparekey-sentinel"
 
 // New loads (or creates on first run) the data key and checks the master key.
@@ -197,7 +295,7 @@ func (e *Engine) Call(ctx context.Context, agent string, in CallInput) (*proxy.R
 		e.S.AddAudit(a)
 		return nil, err
 	}
-	svc, err := e.S.Service(owner, in.Service)
+	svc, err := e.Service(ctx, in.Service)
 	if err != nil {
 		return fail("error", err)
 	}
@@ -217,15 +315,25 @@ func (e *Engine) Call(ctx context.Context, agent string, in CallInput) (*proxy.R
 		return fail("deny", &Denied{err.Error()})
 	}
 	a.Query = redactQuery(q)
-	rs, err := e.S.Rules(svc.ID)
+	dc, err := e.decider(ctx, svc)
 	if err != nil {
 		return fail("error", err)
 	}
-	r := rules.Decide(rs, m, p, svc.CaseInsensitive)
+	r, byKey := dc.decide(m, p)
 	if r == nil || r.Effect != rules.Allow {
 		e.S.Discover(svc.ID, m, p)
 		if r != nil {
 			a.Rule = r.Method + " " + r.Pattern
+		}
+		if byKey {
+			a.Rule = "key: " + a.Rule
+			if ExplicitDeny(r) {
+				return fail("deny", &Denied{fmt.Sprintf("sparekey: %s %s on %s is blocked for this agent key: the user denied %s %s for it. Do not propose it with suggest_paths; if the task really needs it, tell the user why and let them decide.", strings.ToUpper(in.Method), p, svc.Name, r.Method, r.Pattern)})
+			}
+			if pend := e.pendingFor(svc, m, p); pend != "" {
+				return fail("deny", &Denied{fmt.Sprintf("sparekey: %s %s on %s is not allowed for this agent key yet: it is already waiting for the user's review (suggested as %s). Ask the user to approve it in the sparekey UI.", strings.ToUpper(in.Method), p, svc.Name, pend)})
+			}
+			return fail("deny", &Denied{fmt.Sprintf("sparekey: %s %s on %s is not allowed for this agent key: the user limited this key to some endpoints. If you need it, propose it with suggest_paths (with a short note) and ask the user to approve it in the sparekey UI.", strings.ToUpper(in.Method), p, svc.Name)})
 		}
 		if ExplicitDeny(r) {
 			return fail("deny", &Denied{fmt.Sprintf("sparekey: %s %s on %s is blocked: the user explicitly denied %s %s. Do not propose it with suggest_paths; if the task really needs it, tell the user why and let them decide.", strings.ToUpper(in.Method), p, svc.Name, r.Method, r.Pattern)})
@@ -272,11 +380,12 @@ type AllowedOp struct {
 }
 
 // AllowedOps lists spec operations the rules allow; with no spec, the allow rules.
-func (e *Engine) AllowedOps(svc *store.Service, prefix, method string) ([]AllowedOp, error) {
-	rs, err := e.S.Rules(svc.ID)
+func (e *Engine) AllowedOps(ctx context.Context, svc *store.Service, prefix, method string) ([]AllowedOp, error) {
+	dc, err := e.decider(ctx, svc)
 	if err != nil {
 		return nil, err
 	}
+	rs := dc.svc
 	method = strings.ToUpper(method)
 	var out []AllowedOp
 	keep := func(m, p string) bool {
@@ -287,7 +396,7 @@ func (e *Engine) AllowedOps(svc *store.Service, prefix, method string) ([]Allowe
 			if !keep(op.Method, op.Path) {
 				continue
 			}
-			if r := rules.Decide(rs, op.Method, op.Path, svc.CaseInsensitive); r != nil && r.Effect == rules.Allow {
+			if dc.allowed(op.Method, op.Path) {
 				out = append(out, AllowedOp{op.Method, op.Path, op.Summary, op.Params})
 			}
 		}
@@ -300,18 +409,47 @@ func (e *Engine) AllowedOps(svc *store.Service, prefix, method string) ([]Allowe
 			if r.Effect != rules.Allow || r.Method == "*" || inSpec[r.Method+" "+r.Pattern] || strings.Contains(r.Pattern, "*") || !keep(r.Method, r.Pattern) {
 				continue
 			}
-			if d := rules.Decide(rs, r.Method, r.Pattern, svc.CaseInsensitive); d != nil && d.Effect == rules.Allow {
+			if dc.allowed(r.Method, r.Pattern) {
 				out = append(out, AllowedOp{Method: r.Method, Path: r.Pattern, Summary: "allowed by rule (not in the API spec)"})
 			}
 		}
 		return out, nil
 	}
 	for _, r := range rs {
-		if r.Effect == rules.Allow && keep(r.Method, r.Pattern) {
+		if r.Effect == rules.Allow && keep(r.Method, r.Pattern) && keyCovers(dc, r) {
 			out = append(out, AllowedOp{Method: r.Method, Path: r.Pattern, Summary: "allowed by rule (no API spec imported)"})
 		}
 	}
+	// With no spec, a key's own allow rules that sit inside a broader
+	// service rule are what the key may call.
+	for _, r := range dc.key {
+		if r.Effect == rules.Allow && keep(r.Method, r.Pattern) && dc.allowed(r.Method, strings.ReplaceAll(r.Pattern, "*", "x")) && !hasRule(rs, r) {
+			out = append(out, AllowedOp{Method: r.Method, Path: r.Pattern, Summary: "allowed for this key (no API spec imported)"})
+		}
+	}
 	return out, nil
+}
+
+// keyCovers reports whether a service allow rule survives the key's limits:
+// as written, with wildcards read as any one segment.
+func keyCovers(dc *decider, r rules.Rule) bool {
+	if len(dc.key) == 0 {
+		return true
+	}
+	m := r.Method
+	if m == "*" {
+		m = "GET"
+	}
+	return dc.allowed(m, strings.ReplaceAll(r.Pattern, "*", "x"))
+}
+
+func hasRule(rs []rules.Rule, r rules.Rule) bool {
+	for _, x := range rs {
+		if x.Method == r.Method && x.Pattern == r.Pattern {
+			return true
+		}
+	}
+	return false
 }
 
 // ExplicitDeny reports whether a deny comes from a rule aimed at this endpoint
@@ -329,11 +467,14 @@ func ExplicitDeny(r *rules.Rule) bool {
 }
 
 // CountAllowedSpecOps counts spec operations the rules allow.
-func (e *Engine) CountAllowedSpecOps(svc *store.Service) int {
-	rs, _ := e.S.Rules(svc.ID)
+func (e *Engine) CountAllowedSpecOps(ctx context.Context, svc *store.Service) int {
+	dc, err := e.decider(ctx, svc)
+	if err != nil {
+		return 0
+	}
 	n := 0
 	for _, op := range svc.Ops {
-		if r := rules.Decide(rs, op.Method, op.Path, svc.CaseInsensitive); r != nil && r.Effect == rules.Allow {
+		if dc.allowed(op.Method, op.Path) {
 			n++
 		}
 	}
@@ -343,7 +484,7 @@ func (e *Engine) CountAllowedSpecOps(svc *store.Service) int {
 // StillAllowed re-checks a call against the current rules, e.g. before
 // serving a slice of an earlier result.
 func (e *Engine) StillAllowed(ctx context.Context, service, method, path string) bool {
-	svc, err := e.S.Service(Owner(ctx), service)
+	svc, err := e.Service(ctx, service)
 	if err != nil || svc == nil {
 		return false
 	}
@@ -355,12 +496,8 @@ func (e *Engine) StillAllowed(ctx context.Context, service, method, path string)
 	if err != nil {
 		return false
 	}
-	rs, err := e.S.Rules(svc.ID)
-	if err != nil {
-		return false
-	}
-	r := rules.Decide(rs, m, p, svc.CaseInsensitive)
-	return r != nil && r.Effect == rules.Allow
+	dc, err := e.decider(ctx, svc)
+	return err == nil && dc.allowed(m, p)
 }
 
 // pendingFor returns the pending suggestion that covers method m on path p,

@@ -343,6 +343,9 @@ type AgentKey struct {
 	Created  int64  `json:"created"`
 	LastUsed *int64 `json:"last_used"`
 	Revoked  bool   `json:"revoked"`
+	// AllServices is true unless the key is limited to Services.
+	AllServices bool     `json:"all_services"`
+	Services    []string `json:"services"`
 }
 
 func (s *Store) AddAgentKey(k *AgentKey) error {
@@ -366,16 +369,19 @@ func (s *Store) TouchAgentKey(id string) {
 	s.DB.Exec(`UPDATE agent_keys SET last_used=? WHERE id=? AND (last_used IS NULL OR last_used < ?)`, t, id, t-60_000)
 }
 func (s *Store) AgentKeys(owner string) ([]AgentKey, error) {
-	rows, err := s.DB.Query(`SELECT id,name,created,last_used,revoked FROM agent_keys WHERE owner_id=? ORDER BY created DESC`, owner)
+	rows, err := s.DB.Query(`SELECT id,name,created,last_used,revoked,all_services FROM agent_keys WHERE owner_id=? ORDER BY created DESC`, owner)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := []AgentKey{}
 	for rows.Next() {
 		var k AgentKey
-		rows.Scan(&k.ID, &k.Name, &k.Created, &k.LastUsed, &k.Revoked)
+		rows.Scan(&k.ID, &k.Name, &k.Created, &k.LastUsed, &k.Revoked, &k.AllServices)
 		out = append(out, k)
+	}
+	rows.Close()
+	for i := range out {
+		out[i].Services, _ = s.keyServices(out[i].ID)
 	}
 	return out, nil
 }
@@ -511,13 +517,14 @@ type Suggested struct {
 	Path    string `json:"path"`
 	Note    string `json:"note"`
 	Agent   string `json:"agent"`
+	KeyID   string `json:"key_id,omitempty"` // the agent key that proposed it
 	Created int64  `json:"created"`
 }
 
 // AddSuggested inserts new suggestions, keeping existing ones as they are
 // (an agent cannot rewrite the note on a suggestion already waiting for review).
 // It returns how many were added and whether the per-service cap stopped it.
-func (s *Store) AddSuggested(svc, agent string, in []Suggested) (added int, full bool, err error) {
+func (s *Store) AddSuggested(svc, agent, keyID string, in []Suggested) (added int, full bool, err error) {
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return 0, false, err
@@ -532,8 +539,8 @@ func (s *Store) AddSuggested(svc, agent string, in []Suggested) (added int, full
 			full = true
 			break
 		}
-		r, err := tx.Exec(`INSERT INTO suggested(service_id,method,path,note,agent,created) VALUES(?,?,?,?,?,?)
-			ON CONFLICT(service_id,method,path) DO NOTHING`, svc, x.Method, x.Path, x.Note, agent, now())
+		r, err := tx.Exec(`INSERT INTO suggested(service_id,method,path,note,agent,key_id,created) VALUES(?,?,?,?,?,?,?)
+			ON CONFLICT(service_id,method,path) DO NOTHING`, svc, x.Method, x.Path, x.Note, agent, keyID, now())
 		if err != nil {
 			return 0, false, err
 		}
@@ -546,7 +553,7 @@ func (s *Store) AddSuggested(svc, agent string, in []Suggested) (added int, full
 }
 
 func (s *Store) SuggestedList(svc string) ([]Suggested, error) {
-	rows, err := s.DB.Query(`SELECT method,path,note,agent,created FROM suggested WHERE service_id=? ORDER BY path, method`, svc)
+	rows, err := s.DB.Query(`SELECT method,path,note,agent,key_id,created FROM suggested WHERE service_id=? ORDER BY path, method`, svc)
 	if err != nil {
 		return nil, err
 	}
@@ -554,7 +561,7 @@ func (s *Store) SuggestedList(svc string) ([]Suggested, error) {
 	out := []Suggested{}
 	for rows.Next() {
 		var x Suggested
-		rows.Scan(&x.Method, &x.Path, &x.Note, &x.Agent, &x.Created)
+		rows.Scan(&x.Method, &x.Path, &x.Note, &x.Agent, &x.KeyID, &x.Created)
 		out = append(out, x)
 	}
 	return out, nil

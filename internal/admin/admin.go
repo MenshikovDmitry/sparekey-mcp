@@ -217,6 +217,9 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/keys", s.listKeys)
 	api.HandleFunc("POST /api/keys", s.createKey)
 	api.HandleFunc("DELETE /api/keys/{id}", s.revokeKey)
+	api.HandleFunc("PUT /api/keys/{key}/services", s.putKeyServices)
+	api.HandleFunc("GET /api/services/{id}/keys", s.keyAccess)
+	api.HandleFunc("PUT /api/services/{id}/keys/{key}/rules", s.putKeyRules)
 	api.HandleFunc("GET /api/audit", s.audit)
 	api.HandleFunc("GET /api/usage", s.usage)
 
@@ -595,7 +598,55 @@ func (s *Server) tree(w http.ResponseWriter, r *http.Request) {
 	if ops == nil {
 		ops = []store.Op{}
 	}
-	writeJSON(w, 200, map[string]any{"service": v, "ops": ops, "rules": rs, "discovered": disc, "suggested": sug})
+	// Name the key behind each suggestion, and say whether it can be allowed
+	// for that key alone: only when the service rules already allow it.
+	keys := map[string]string{}
+	if ks, err := s.E.S.AgentKeys(s.owner(r)); err == nil {
+		for _, k := range ks {
+			keys[k.ID] = k.Name
+		}
+	}
+	type sugItem struct {
+		store.Suggested
+		KeyName string `json:"key_name,omitempty"`
+		KeyOnly bool   `json:"key_only,omitempty"`
+	}
+	sugs := make([]sugItem, 0, len(sug))
+	for _, x := range sug {
+		it := sugItem{Suggested: x, KeyName: keys[x.KeyID]}
+		if d := rules.Decide(rs, x.Method, x.Path, v.CaseInsensitive); x.KeyID != "" && d != nil && d.Effect == rules.Allow {
+			it.KeyOnly = true
+		}
+		sugs = append(sugs, it)
+	}
+	writeJSON(w, 200, map[string]any{"service": v, "ops": ops, "rules": rs, "discovered": disc, "suggested": sugs})
+}
+
+// cleanRules checks and de-duplicates a rule set sent by the UI.
+func cleanRules(in []rules.Rule) ([]rules.Rule, error) {
+	seen := map[string]bool{}
+	out := make([]rules.Rule, 0, len(in))
+	for _, x := range in {
+		x.Method = strings.ToUpper(strings.TrimSpace(x.Method))
+		if x.Method != "*" {
+			if _, err := rules.NormMethod(x.Method); err != nil || x.Method == "HEAD" {
+				return nil, fmt.Errorf("rule method %q", x.Method)
+			}
+		}
+		if err := rules.ValidatePattern(x.Pattern); err != nil {
+			return nil, fmt.Errorf("rule %s: %w", x.Pattern, err)
+		}
+		if x.Effect != rules.Allow && x.Effect != rules.Deny {
+			return nil, errors.New("effect must be allow or deny")
+		}
+		k := x.Method + " " + x.Pattern
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, rules.Rule{Method: x.Method, Pattern: x.Pattern, Effect: x.Effect})
+	}
+	return out, nil
 }
 
 func (s *Server) putRules(w http.ResponseWriter, r *http.Request) {
@@ -608,30 +659,10 @@ func (s *Server) putRules(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, err)
 		return
 	}
-	seen := map[string]bool{}
-	out := make([]rules.Rule, 0, len(in))
-	for _, x := range in {
-		x.Method = strings.ToUpper(strings.TrimSpace(x.Method))
-		if x.Method != "*" {
-			if _, err := rules.NormMethod(x.Method); err != nil || x.Method == "HEAD" {
-				fail(w, 400, fmt.Errorf("rule method %q", x.Method))
-				return
-			}
-		}
-		if err := rules.ValidatePattern(x.Pattern); err != nil {
-			fail(w, 400, fmt.Errorf("rule %s: %w", x.Pattern, err))
-			return
-		}
-		if x.Effect != rules.Allow && x.Effect != rules.Deny {
-			fail(w, 400, errors.New("effect must be allow or deny"))
-			return
-		}
-		k := x.Method + " " + x.Pattern
-		if seen[k] {
-			continue
-		}
-		seen[k] = true
-		out = append(out, rules.Rule{Method: x.Method, Pattern: x.Pattern, Effect: x.Effect})
+	out, err := cleanRules(in)
+	if err != nil {
+		fail(w, 400, err)
+		return
 	}
 	if err := s.E.S.ReplaceRules(r.Context(), v.ID, out); err != nil {
 		fail(w, 500, err)
@@ -639,6 +670,94 @@ func (s *Server) putRules(w http.ResponseWriter, r *http.Request) {
 	}
 	rs, _ := s.E.S.Rules(v.ID)
 	writeJSON(w, 200, rs)
+}
+
+// ownKey returns the caller's agent key named in the path, or writes 404.
+func (s *Server) ownKey(w http.ResponseWriter, r *http.Request) *store.AgentKey {
+	k, err := s.E.S.AgentKey(r.PathValue("key"))
+	if err != nil || k == nil || k.OwnerID != s.owner(r) {
+		fail(w, 404, errors.New("no such agent key"))
+		return nil
+	}
+	return k
+}
+
+// keyAccess lists the user's agent keys as one service sees them: whether
+// each may use it, and the key's own rules there.
+func (s *Server) keyAccess(w http.ResponseWriter, r *http.Request) {
+	v := s.svc(w, r)
+	if v == nil {
+		return
+	}
+	ks, err := s.E.S.AgentKeys(s.owner(r))
+	if err != nil {
+		fail(w, 500, err)
+		return
+	}
+	type item struct {
+		ID      string       `json:"id"`
+		Name    string       `json:"name"`
+		Revoked bool         `json:"revoked"`
+		Sees    bool         `json:"sees"`
+		Rules   []rules.Rule `json:"rules"`
+	}
+	out := []item{}
+	for _, k := range ks {
+		sees, _ := s.E.S.KeySees(k.ID, v.ID)
+		rs, _ := s.E.S.KeyRules(v.ID, k.ID)
+		out = append(out, item{k.ID, k.Name, k.Revoked, sees, rs})
+	}
+	writeJSON(w, 200, out)
+}
+
+// putKeyRules sets one key's own rules on a service. They can only narrow
+// what the service rules allow.
+func (s *Server) putKeyRules(w http.ResponseWriter, r *http.Request) {
+	v := s.svc(w, r)
+	if v == nil {
+		return
+	}
+	k := s.ownKey(w, r)
+	if k == nil {
+		return
+	}
+	var in []rules.Rule
+	if err := readJSON(r, &in); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	out, err := cleanRules(in)
+	if err != nil {
+		fail(w, 400, err)
+		return
+	}
+	if err := s.E.S.ReplaceKeyRules(r.Context(), v.ID, k.ID, out); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	rs, _ := s.E.S.KeyRules(v.ID, k.ID)
+	writeJSON(w, 200, rs)
+}
+
+// putKeyServices limits a key to some services, or lets it see all of them.
+func (s *Server) putKeyServices(w http.ResponseWriter, r *http.Request) {
+	k := s.ownKey(w, r)
+	if k == nil {
+		return
+	}
+	var in struct {
+		All      bool     `json:"all"`
+		Services []string `json:"services"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	if err := s.E.S.SetKeyServices(s.owner(r), k.ID, in.All, in.Services); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
 func (s *Server) check(w http.ResponseWriter, r *http.Request) {
@@ -764,6 +883,9 @@ func Bootstrap(e *core.Engine, user, password string, logPassword bool) (*store.
 type suggestedReq struct {
 	Items []store.Suggested `json:"items"`
 	All   bool              `json:"all"`
+	// KeyOnly allows each item only for the agent key that proposed it,
+	// which works when the service rules already allow it.
+	KeyOnly bool `json:"key_only"`
 }
 
 // approveSuggested turns the chosen suggestions into exact allow rules and
@@ -779,20 +901,34 @@ func (s *Server) approveSuggested(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pending, _ := s.E.S.SuggestedList(v.ID)
-	isPending := map[string]bool{}
+	byPath := map[string]store.Suggested{}
 	for _, x := range pending {
-		isPending[x.Method+" "+x.Path] = true
+		byPath[x.Method+" "+x.Path] = x
 	}
 	rs, err := s.E.S.Rules(v.ID)
 	if err != nil {
 		fail(w, 500, err)
 		return
 	}
+	// keyAdds collects, per agent key, paths to add to that key's own rules.
+	keyAdds := map[string][]store.Suggested{}
 	for _, x := range in.Items {
 		k := x.Method + " " + x.Path
-		if !isPending[k] {
+		p, ok := byPath[k]
+		if !ok {
 			fail(w, 400, fmt.Errorf("%s is not in the suggestion list", k))
 			return
+		}
+		if in.KeyOnly {
+			// Only for the proposing key, and only where the service rules
+			// already allow it: key rules never widen the service.
+			d := rules.Decide(rs, p.Method, p.Path, v.CaseInsensitive)
+			if p.KeyID == "" || d == nil || d.Effect != rules.Allow {
+				fail(w, 400, fmt.Errorf("%s can't be allowed for one key: the service rules don't allow it yet", k))
+				return
+			}
+			keyAdds[p.KeyID] = append(keyAdds[p.KeyID], p)
+			continue
 		}
 		replaced := false
 		for i := range rs {
@@ -803,10 +939,49 @@ func (s *Server) approveSuggested(w http.ResponseWriter, r *http.Request) {
 		if !replaced {
 			rs = append(rs, rules.Rule{Method: x.Method, Pattern: x.Path, Effect: rules.Allow})
 		}
+		// A key with its own allow list on this service would still be
+		// blocked, so the path goes on its list too.
+		if p.KeyID != "" {
+			keyAdds[p.KeyID] = append(keyAdds[p.KeyID], p)
+		}
 	}
-	if err := s.E.S.ReplaceRules(r.Context(), v.ID, rs); err != nil {
-		fail(w, 500, err)
-		return
+	if !in.KeyOnly {
+		if err := s.E.S.ReplaceRules(r.Context(), v.ID, rs); err != nil {
+			fail(w, 500, err)
+			return
+		}
+	}
+	for key, items := range keyAdds {
+		if kk, _ := s.E.S.AgentKey(key); kk == nil || kk.OwnerID != v.OwnerID {
+			continue
+		}
+		krs, err := s.E.S.KeyRules(v.ID, key)
+		if err != nil {
+			fail(w, 500, err)
+			return
+		}
+		hasAllow := false
+		for _, x := range krs {
+			hasAllow = hasAllow || x.Effect == rules.Allow
+		}
+		if !in.KeyOnly && !hasAllow {
+			continue
+		}
+		for _, x := range items {
+			replaced := false
+			for i := range krs {
+				if krs[i].Method == x.Method && krs[i].Pattern == x.Path {
+					krs[i].Effect, replaced = rules.Allow, true
+				}
+			}
+			if !replaced {
+				krs = append(krs, rules.Rule{Method: x.Method, Pattern: x.Path, Effect: rules.Allow})
+			}
+		}
+		if err := s.E.S.ReplaceKeyRules(r.Context(), v.ID, key, krs); err != nil {
+			fail(w, 500, err)
+			return
+		}
 	}
 	s.E.S.RemoveSuggested(v.ID, in.Items)
 	for _, x := range in.Items {
