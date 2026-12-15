@@ -8,6 +8,11 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 - Docker Compose file (`deploy/compose/compose.yaml`) as an install option: non-root, read-only root, no capabilities, ports on localhost.
 
 ### Changed
+- `http_request`: `*` in `pick` maps over a list and flattens, so nested lists give one row per element (`items.*.lines.*.{sku,qty}`); the description shows that an index after a mapped list applies inside each element.
+- `http_request`: optional `tidy` turns decimal strings into numbers without trailing zeros and midnight datetimes into dates.
+- `http_request`: a result that fits shows its size (`size: N of M chars`).
+- `search`: `wait` is capped at 25 s (many MCP clients time out at 30 s). With nothing allowed but suggestions pending, the hint says how many wait for review; a service without an API spec gets a hint to import one.
+- A denied call on a path that already waits for review says so, instead of asking the agent to propose it again.
 - Test connection: when the chosen path answers 404 or 405, sparekey tries common health and version paths (`/health`, `/healthz`, `/status`, `/version`, `/v1/about`, `/api/v1/version`, `/ping`, the base URL), reports the first that answers and says the server is reachable.
 
 ## [0.1.0] - 2026-12-15

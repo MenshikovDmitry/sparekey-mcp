@@ -35,8 +35,8 @@ Four MCP tools over Streamable HTTP (stateless, JSON responses):
 | tool | what it does |
 |---|---|
 | `list_services` | the services the agent can use, with how many operations are allowed |
-| `search` | the operations it is *allowed* to call. Optional `service`, `path` and `keyword` filters take `*` wildcards; a big service is browsed as a tree of path groups. Also shows what is waiting for your review and what you declined. `wait` (up to 60 s) waits for your review. |
-| `http_request` | `service`, `method`, `path`, optional `query`, `headers`, `body` → status, safe headers, body. `pick` returns part of a JSON body (`data.0:10.name`, or several fields as a table: `data.{id,attributes.name}`). |
+| `search` | the operations it is *allowed* to call. Optional `service`, `path` and `keyword` filters take `*` wildcards; a big service is browsed as a tree of path groups. Also shows what is waiting for your review and what you declined. `wait` (up to 25 s) waits for your review. |
+| `http_request` | `service`, `method`, `path`, optional `query`, `headers`, `body` → status, safe headers, body. `pick` returns part of a JSON body (`data.0:10.name`, or several fields as a table: `data.{id,attributes.name}`; `*` flattens nested lists into one row each: `items.*.lines.*.{sku,qty}`). `tidy` shortens decimal strings and midnight datetimes. |
 | `suggest_paths` | proposes endpoints the API has but you have not allowed yet. They land in the UI for you to allow or decline, one by one. |
 
 A denied call returns an error and shows up in the UI as an orange "tried" cell you can allow with one click.

@@ -210,3 +210,40 @@ func TestFitNoBrokenNextPointer(t *testing.T) {
 		}
 	}
 }
+
+func TestPickIndexInsideMappedList(t *testing.T) {
+	v := dec(t, `{"items":[{"id":1,"lines":[{"sku":"a","qty":1},{"sku":"b","qty":2}]},{"id":2,"lines":[{"sku":"c","qty":3}]}]}`)
+	got, err := pick(v, "items.lines.0.{sku,qty}")
+	if want := `[{"sku":"a","qty":1},{"sku":"c","qty":3}]`; err != nil || renderJSON(got) != want {
+		t.Fatalf("got %s, %v; want %s", renderJSON(got), err, want)
+	}
+}
+
+func TestPickStarFlattens(t *testing.T) {
+	v := dec(t, `{"items":[{"id":1,"lines":[{"sku":"a","qty":1},{"sku":"b","qty":2}]},{"id":2,"lines":[{"sku":"c","qty":3}]},{"id":3}]}`)
+	for p, want := range map[string]string{
+		"items.*.lines.*.{sku,qty}": `[{"sku":"a","qty":1},{"sku":"b","qty":2},{"sku":"c","qty":3}]`,
+		"items.lines.*.sku":         `["a","b","c"]`,
+		"items.0:2.lines.*.qty":     `[1,2,3]`,
+		"items.*.id":                `[1,2,3]`,
+		"items.*.lines":             `[[{"sku":"a","qty":1},{"sku":"b","qty":2}],[{"sku":"c","qty":3}]]`,
+	} {
+		got, err := pick(v, p)
+		if err != nil || renderJSON(got) != want {
+			t.Errorf("pick %q = %s, %v; want %s", p, renderJSON(got), err, want)
+		}
+	}
+	// One row per line, so the table has every line, not only the first.
+	got, _ := pick(v, "items.*.lines.*.{sku,qty}")
+	if out := renderCompact(got); !strings.Contains(out, "[3 rows]") {
+		t.Errorf("table: %s", out)
+	}
+}
+
+func TestTidy(t *testing.T) {
+	v := dec(t, `{"amount":"5.500000000000","neg":"-0.000","id":"007","big":"12345678901234567890","n":2.50,"day":"2026-12-14T00:00:00+10:00","at":"2026-12-14T09:30:00+10:00","utc":"2026-12-14T00:00:00Z","name":"1.0 release"}`)
+	want := `{"amount":5.5,"neg":0,"id":"007","big":"12345678901234567890","n":2.5,"day":"2026-12-14","at":"2026-12-14T09:30:00+10:00","utc":"2026-12-14","name":"1.0 release"}`
+	if got := renderJSON(tidy(v)); got != want {
+		t.Errorf("tidy:\n got %s\nwant %s", got, want)
+	}
+}

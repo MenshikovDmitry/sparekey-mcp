@@ -96,7 +96,8 @@ type httpIn struct {
 	Headers  map[string]string `json:"headers,omitempty" jsonschema:"optional headers such as Accept or If-Match; auth headers are ignored"`
 	Body     any               `json:"body,omitempty" jsonschema:"request body: a JSON value, or a string sent as-is"`
 	Handle   string            `json:"handle,omitempty" jsonschema:"read more of an earlier oversized result; other request fields are then ignored"`
-	Pick     string            `json:"pick,omitempty" jsonschema:"JSON only: return just this part. Dotted path: key, index (0, -1), slice (0:20); a key after a list maps over it (data.0:10.attributes.name); {a,b.c} at the end picks several fields and gives a table with short column names (data.{id,attributes.name})"`
+	Pick     string            `json:"pick,omitempty" jsonschema:"JSON only: return just this part. Dotted path: key, index (0, -1), slice (0:20); a key after a list maps over it (data.0:10.attributes.name); {a,b.c} at the end picks several fields and gives a table with short column names (data.{id,attributes.name}). After a mapped list, an index applies inside each element: items.lines.0.{sku,qty} is the first line of every item. * maps and flattens: items.*.lines.*.{sku,qty} gives one row per line"`
+	Tidy     bool              `json:"tidy,omitempty" jsonschema:"JSON only: shorten values: decimal strings become numbers without trailing zeros (\"5.500\" -> 5.5), midnight datetimes become dates"`
 	MaxChars int               `json:"max_chars,omitempty" jsonschema:"body budget in characters (default 6000)"`
 	Offset   int               `json:"offset,omitempty" jsonschema:"non-JSON bodies: start reading here"`
 }
@@ -107,7 +108,7 @@ type searchIn struct {
 	Keyword string `json:"keyword,omitempty" jsonschema:"words to find in path, summary and parameters, all must match; * wildcards allowed (issue* comment)"`
 	Method  string `json:"method,omitempty" jsonschema:"only this HTTP method"`
 	Cursor  int    `json:"cursor,omitempty" jsonschema:"next_cursor from the previous page"`
-	Wait    int    `json:"wait,omitempty" jsonschema:"seconds (max 60) to wait for the user to review pending suggestions on this service before answering"`
+	Wait    int    `json:"wait,omitempty" jsonschema:"seconds (max 25) to wait for the user to review pending suggestions on this service before answering"`
 }
 
 type group struct {

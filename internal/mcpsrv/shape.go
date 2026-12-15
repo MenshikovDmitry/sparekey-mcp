@@ -288,7 +288,19 @@ func pickSegs(v any, segs []string) (any, error) {
 				if err != nil {
 					return nil, err
 				}
-				out = append(out, r)
+				out = addRow(out, r, rest)
+			}
+			return out, nil
+		}
+		if seg == "*" {
+			// Every element, flattened: lists picked below become one row each.
+			out := make([]any, 0, len(x))
+			for _, it := range x {
+				r, err := pickSegs(it, rest)
+				if err != nil {
+					continue // this element lacks the path
+				}
+				out = addRow(out, r, rest)
 			}
 			return out, nil
 		}
@@ -307,9 +319,12 @@ func pickSegs(v any, segs []string) (any, error) {
 			r, err := pickSegs(it, segs)
 			if err != nil {
 				firstErr = cmpErr(firstErr, err)
+				if hasStar(segs) {
+					continue
+				}
 				r = nil // this item lacks the key
 			}
-			out = append(out, r)
+			out = addRow(out, r, segs)
 		}
 		for _, r := range out {
 			if r != nil {
@@ -334,6 +349,24 @@ func pickSegs(v any, segs []string) (any, error) {
 		return nil, fmt.Errorf("no key %q here; keys: %s", seg, strings.Join(keys, ", "))
 	}
 	return nil, fmt.Errorf("cannot apply %q to a plain value", seg)
+}
+
+// addRow appends r to out, or splices it in when a * further down the path
+// made it a flattened list, so nested lists come out as one flat table.
+func addRow(out []any, r any, below []string) []any {
+	if l, ok := r.([]any); ok && hasStar(below) {
+		return append(out, l...)
+	}
+	return append(out, r)
+}
+
+func hasStar(segs []string) bool {
+	for _, s := range segs {
+		if s == "*" {
+			return true
+		}
+	}
+	return false
 }
 
 func cmpErr(a, b error) error {
@@ -748,4 +781,53 @@ func pagingHint(h map[string]string, body any) string {
 		out = append(out, p)
 	}
 	return strings.Join(out, "; ")
+}
+
+// ---- tidy values ----
+
+var (
+	decimalStr  = regexp.MustCompile(`^-?(0|[1-9][0-9]*)\.[0-9]+$`)
+	midnightStr = regexp.MustCompile(`^([0-9]{4}-[0-9]{2}-[0-9]{2})T00:00(:00(\.0+)?)?(Z|[+-][0-9]{2}:?[0-9]{2})?$`)
+)
+
+// tidy shortens values that cost tokens without carrying information:
+// decimals sent as strings ("5.500000") become numbers (5.5) and midnight
+// datetimes become dates. Integer-looking strings stay strings: they are
+// often IDs, where "007" and 7 differ.
+func tidy(v any) any {
+	switch x := v.(type) {
+	case obj:
+		out := make(obj, len(x))
+		for i, e := range x {
+			out[i] = kv{e.K, tidy(e.V)}
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, it := range x {
+			out[i] = tidy(it)
+		}
+		return out
+	case string:
+		if decimalStr.MatchString(x) {
+			return json.Number(trimDecimal(x))
+		}
+		if m := midnightStr.FindStringSubmatch(x); m != nil {
+			return m[1]
+		}
+	case json.Number:
+		if decimalStr.MatchString(string(x)) {
+			return json.Number(trimDecimal(string(x)))
+		}
+	}
+	return v
+}
+
+func trimDecimal(s string) string {
+	s = strings.TrimRight(s, "0")
+	s = strings.TrimSuffix(s, ".")
+	if s == "-0" {
+		return "0"
+	}
+	return s
 }

@@ -218,6 +218,9 @@ func (e *Engine) Call(ctx context.Context, agent string, in CallInput) (*proxy.R
 		if r != nil {
 			why = fmt.Sprintf("only a broad rule (%s %s) covers it", r.Method, r.Pattern)
 		}
+		if pend := e.pendingFor(svc, m, p); pend != "" {
+			return fail("deny", &Denied{fmt.Sprintf("sparekey: %s %s on %s is not allowed yet: it is already waiting for the user's review (suggested as %s). Do not propose it again; ask the user to approve it in the sparekey UI.", strings.ToUpper(in.Method), p, svc.Name, pend)})
+		}
 		return fail("deny", &Denied{fmt.Sprintf("sparekey: %s %s on %s is not allowed yet: %s. If you need it, propose it with suggest_paths (with a short note) and ask the user to approve it in the sparekey UI.", strings.ToUpper(in.Method), p, svc.Name, why)})
 	}
 	a.Rule = r.Method + " " + r.Pattern
@@ -342,4 +345,20 @@ func (e *Engine) StillAllowed(service, method, path string) bool {
 	}
 	r := rules.Decide(rs, m, p, svc.CaseInsensitive)
 	return r != nil && r.Effect == rules.Allow
+}
+
+// pendingFor returns the pending suggestion that covers method m on path p,
+// as "METHOD /path", or "" if none does.
+func (e *Engine) pendingFor(svc *store.Service, m, p string) string {
+	pend, _ := e.S.SuggestedList(svc.ID)
+	for _, x := range pend {
+		r := rules.Rule{Method: x.Method, Pattern: x.Path, Effect: rules.Allow}
+		if rules.ValidatePattern(x.Path) != nil {
+			continue
+		}
+		if rules.Decide([]rules.Rule{r}, m, p, svc.CaseInsensitive) != nil {
+			return x.Method + " " + x.Path
+		}
+	}
+	return ""
 }

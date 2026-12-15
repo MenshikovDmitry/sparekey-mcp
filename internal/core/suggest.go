@@ -161,7 +161,7 @@ func (e *Engine) Suggest(agent string, in SuggestInput) (*SuggestResult, error) 
 	if full {
 		res.Skipped = append(res.Skipped, SuggestSkip{"", "", fmt.Sprintf("review queue for this service is full (%d); the user needs to review it first", store.MaxSuggested)})
 	}
-	res.Message = "Suggestions are not permissions. The user allows or declines each path separately in the sparekey UI; search shows what is still pending_user_review and what was declined_by_user (search with wait=60 to wait for the review). Do not retry a path with http_request until search lists it."
+	res.Message = "Suggestions are not permissions. The user allows or declines each path separately in the sparekey UI; search shows what is still pending_user_review and what was declined_by_user (search with wait=25 to wait for the review). Do not retry a path with http_request until search lists it."
 	first := ""
 	if len(ok) > 0 {
 		first = ok[0].Method + " " + ok[0].Path

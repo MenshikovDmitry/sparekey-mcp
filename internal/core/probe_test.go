@@ -89,3 +89,24 @@ func TestProbeNoFallbackWhenAnswered(t *testing.T) {
 		t.Fatalf("got %+v after %d calls", r, n)
 	}
 }
+
+// A denied call on a path that already waits for review says so, so the
+// agent asks the user instead of proposing it again.
+func TestDeniedPathPending(t *testing.T) {
+	e := testEngine(t)
+	svc := &store.Service{Name: "api", BaseURL: "https://api.example.invalid", AuthType: "none"}
+	if err := e.S.SaveService(svc); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.S.AddSuggested(svc.ID, "agent", []store.Suggested{{Method: "GET", Path: "/items/{id}"}}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := e.Call(context.Background(), "agent", CallInput{Service: "api", Method: "GET", Path: "/items/42"})
+	if err == nil || !strings.Contains(err.Error(), "already waiting for the user's review (suggested as GET /items/{id})") {
+		t.Fatalf("got %v", err)
+	}
+	_, err = e.Call(context.Background(), "agent", CallInput{Service: "api", Method: "POST", Path: "/items"})
+	if err == nil || strings.Contains(err.Error(), "already waiting") || !strings.Contains(err.Error(), "propose it with suggest_paths") {
+		t.Fatalf("got %v", err)
+	}
+}

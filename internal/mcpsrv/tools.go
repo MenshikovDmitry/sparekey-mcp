@@ -127,10 +127,17 @@ func search(e *core.Engine, in searchIn) (any, error) {
 				}
 			}
 		}
-		if len(h.all) == 0 {
+		pend, _ := e.S.SuggestedList(h.svc.ID)
+		switch {
+		case len(h.all) == 0 && len(pend) > 0:
+			res = append(res, kv{"hint", fmt.Sprintf("Nothing is allowed on this service yet, and %d suggested paths are waiting for the user's review. Ask the user to approve them in the sparekey UI (search with wait=25 returns as soon as they do); do not propose them again.", len(pend))})
+		case len(h.all) == 0:
 			res = append(res, kv{"hint", "Nothing is allowed on this service yet. Work out the endpoints you need (API docs, source code or what you know) and propose them with suggest_paths; the user approves them in the sparekey UI."})
 		}
-		if pend, _ := e.S.SuggestedList(h.svc.ID); len(pend) > 0 {
+		if len(h.svc.Ops) == 0 {
+			res = append(res, kv{"no_api_spec", "This service has no API spec, so search only shows allowed paths. If the API publishes an OpenAPI spec, ask the user to import it in the sparekey UI: search then shows every endpoint with its parameters."})
+		}
+		if len(pend) > 0 {
 			list := []string{}
 			for i, x := range pend {
 				if i == 30 {
@@ -208,6 +215,9 @@ func search(e *core.Engine, in searchIn) (any, error) {
 
 // waitForReview blocks up to in.Wait seconds while the named service has
 // pending suggestions, returning as soon as the user reviews any of them.
+// maxWait stays under the 30 s request timeout many MCP clients use.
+const maxWait = 25
+
 func waitForReview(ctx context.Context, e *core.Engine, in searchIn) {
 	if in.Wait <= 0 || in.Service == "" || strings.Contains(in.Service, "*") {
 		return
@@ -227,7 +237,7 @@ func waitForReview(ctx context.Context, e *core.Engine, in searchIn) {
 	if start == 0 {
 		return
 	}
-	t := time.NewTimer(time.Duration(min(in.Wait, 60)) * time.Second)
+	t := time.NewTimer(time.Duration(min(in.Wait, maxWait)) * time.Second)
 	defer t.Stop()
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
@@ -346,6 +356,7 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 	}
 	var bodyText string
 	var parsed any
+	overBudget := false // a note already gives the size
 	isJSON := h.isJSON
 	if isJSON {
 		var err error
@@ -361,6 +372,9 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 			res = append(res, kv{"paging", hint})
 		}
 		v, err := pick(parsed, in.Pick)
+		if err == nil && in.Tidy {
+			v = tidy(v)
+		}
 		base := in.Pick
 		if err != nil {
 			base = ""
@@ -374,6 +388,7 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 		bodyText = f.Text
 		switch {
 		case f.Shown != "":
+			overBudget = true
 			id := stash()
 			next := fmt.Sprintf("handle=%s pick=%s", id, f.More)
 			if f.More == "" {
@@ -381,6 +396,7 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 			}
 			res = append(res, kv{"note", fmt.Sprintf("Result is %d chars, over the %d budget. Showing %s. Next: %s; or pick only the fields you need ({a,b}); or ask the API for smaller pages.", len(render(v)), mc, f.Shown, next)})
 		case f.Outline:
+			overBudget = true
 			id := stash()
 			res = append(res, kv{"note", fmt.Sprintf("Result is %d chars, over the %d budget; this is its outline (first item of each list). Read parts with handle=%s and pick (e.g. a key, or a list slice like items.0:20), or raise max_chars (up to %d).", len(render(v)), mc, id, MaxOutputChars)})
 		}
@@ -391,9 +407,14 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 		t, end := cutText(h.body, in.Offset, mc)
 		bodyText = t
 		if end < len(h.body) {
+			overBudget = true
 			id := stash()
 			res = append(res, kv{"note", fmt.Sprintf("Body is %d chars; showing %d-%d. Next: handle=%s offset=%d.", len(h.body), in.Offset, end, id, end)})
 		}
+	}
+	if !overBudget {
+		// Fits the budget: say how big it is, so the next max_chars can be sized.
+		res = append(res, kv{"size", fmt.Sprintf("%d of %d chars", len(bodyText), mc)})
 	}
 	if truncated && problem == nil {
 		problem = errBlock("truncated", "The API sent more than this service's response size cap, so the body is cut and may not parse. Ask the API for less (paging or filters).", false)
