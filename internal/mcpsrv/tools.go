@@ -375,7 +375,11 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 		switch {
 		case f.Shown != "":
 			id := stash()
-			res = append(res, kv{"note", fmt.Sprintf("Result is %d chars, over the %d budget. Showing %s. Next: handle=%s pick=%s; or pick only the fields you need ({a,b}); or ask the API for smaller pages.", len(render(v)), mc, f.Shown, id, f.More)})
+			next := fmt.Sprintf("handle=%s pick=%s", id, f.More)
+			if f.More == "" {
+				next = fmt.Sprintf("handle=%s with a higher max_chars (up to %d)", id, MaxOutputChars)
+			}
+			res = append(res, kv{"note", fmt.Sprintf("Result is %d chars, over the %d budget. Showing %s. Next: %s; or pick only the fields you need ({a,b}); or ask the API for smaller pages.", len(render(v)), mc, f.Shown, next)})
 		case f.Outline:
 			id := stash()
 			res = append(res, kv{"note", fmt.Sprintf("Result is %d chars, over the %d budget; this is its outline (first item of each list). Read parts with handle=%s and pick (e.g. a key, or a list slice like items.0:20), or raise max_chars (up to %d).", len(render(v)), mc, id, MaxOutputChars)})

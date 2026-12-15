@@ -663,7 +663,9 @@ func fit(v any, render func(any) string, budget int, pickBase string) fitted {
 				label = "the list"
 			}
 			next := strings.Trim(where+"."+fmt.Sprintf("%d:%d", best, min(len(list), 2*best)), ".")
-			if pickBase != "" {
+			if _, err := pick(v, next); err != nil {
+				next = "" // a key pick syntax cannot name (empty, or with . | { } etc.)
+			} else if pickBase != "" {
 				next = pickBase + "|" + next
 			}
 			return fitted{Text: bestS, Shown: fmt.Sprintf("%s: items 0-%d of %d", label, best-1, len(list)), More: next}

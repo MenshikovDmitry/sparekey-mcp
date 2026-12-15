@@ -198,3 +198,15 @@ func TestWideTableIsCapped(t *testing.T) {
 		t.Errorf("wide table not capped or slow (%s)", time.Since(start))
 	}
 }
+
+// A list under a key that pick cannot name must not get a "next" pointer
+// that fails (found by FuzzShape in CI).
+func TestFitNoBrokenNextPointer(t *testing.T) {
+	v, _ := decodeOrdered([]byte(`{"":[{"a":"xxxxxxxxxx"},{"a":"yyyyyyyyyy"},{"a":"zzzzzzzzzz"}]}`))
+	f := fit(v, renderCompact, 40, "")
+	if f.More != "" {
+		if _, err := pick(v, f.More); err != nil {
+			t.Fatalf("next %q fails: %v", f.More, err)
+		}
+	}
+}
