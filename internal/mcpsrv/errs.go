@@ -87,7 +87,7 @@ func statusError(status int, headers map[string]string, parsed any, bodyText str
 	case status == 405:
 		kind, hint = "method_not_allowed", "The API does not support this method on this path."
 	case status == 406 || status == 415:
-		kind, hint = "unsupported_format", "The API rejects the request or response format. Check Content-Type and Accept."
+		kind, hint = "unsupported_format", "The API rejects the request or response format. Check Content-Type and Accept; search shows the types the API docs declare (accept, content_type)."
 	case status == 408:
 		kind, hint, retryable = "timeout", "The API timed out waiting for the request. Retrying may help.", true
 	case status == 409:

@@ -320,11 +320,16 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 		status = resp.Status
 		res = append(res, kv{"status", resp.Status})
 		errAt = len(res)
-		if strings.Contains(ct, "json") && resp.Body == "" && resp.Status != 204 && resp.Status != 205 && resp.Status != 304 && resp.Status < 400 {
+		if strings.Contains(ct, "json") && resp.Body == "" && resp.Headers["Location"] == "" && resp.Status != 204 && resp.Status != 205 && resp.Status != 304 && resp.Status < 400 {
 			problem = errBlock("empty_body", "The API declared JSON but sent an empty body. The call may still have worked; check with a GET.", false)
 		}
 		hdr := obj{}
 		for _, k := range []string{"Location", "ETag", "Last-Modified", "Retry-After"} {
+			if v := resp.Headers[k]; v != "" {
+				hdr = append(hdr, kv{k, v})
+			}
+		}
+		for _, k := range []string{"Upload-Offset", "Upload-Length", "Upload-Expires", "Tus-Max-Size"} { // tus uploads
 			if v := resp.Headers[k]; v != "" {
 				hdr = append(hdr, kv{k, v})
 			}
@@ -339,6 +344,10 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 		}
 		if len(hdr) > 0 {
 			res = append(res, kv{"headers", hdr})
+		}
+		if len(resp.Dropped) > 0 {
+			// Silent drops make failures (412, 400) look like API bugs.
+			res = append(res, kv{"dropped_headers", strings.Join(resp.Dropped, ", ") + " (not sent: only allowed headers pass; an admin can allow more per service, except auth, cookie and connection headers)"})
 		}
 		if resp.Redacted {
 			res = append(res, kv{"redacted", true})
@@ -412,7 +421,13 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 		}
 		t, end := cutText(h.body, in.Offset, mc)
 		bodyText = t
-		if end < len(h.body) {
+		if htmlErrorPage(status, h.headers, h.body) && in.Handle == "" && in.MaxChars <= 0 {
+			// Error pages are mostly CSS and markup; their title is in error.message.
+			overBudget = true
+			id := stash()
+			bodyText = ""
+			res = append(res, kv{"note", fmt.Sprintf("Body is a %d-char HTML error page, not shown; its title is in error.message. Read it with handle=%s offset=0.", len(h.body), id)})
+		} else if end < len(h.body) {
 			overBudget = true
 			id := stash()
 			res = append(res, kv{"note", fmt.Sprintf("Body is %d chars; showing %d-%d. Next: handle=%s offset=%d.", len(h.body), in.Offset, end, id, end)})
@@ -449,4 +464,9 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 		return errResult(out)
 	}
 	return raw(out)
+}
+
+// htmlErrorPage reports an error answer that is a whole HTML page.
+func htmlErrorPage(status int, headers map[string]string, body string) bool {
+	return status >= 400 && len(body) > 500 && strings.Contains(strings.ToLower(headers["Content-Type"]), "text/html")
 }

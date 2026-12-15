@@ -55,6 +55,14 @@ func fileRig(t *testing.T) (*core.Engine, *store.Service, *got) {
 			w.Header().Set("Content-Type", "model/stl")
 			w.Header().Set("Content-Disposition", `attachment; filename="cube.stl"`)
 			w.Write([]byte{0, 1, 2, 3, 's', 'o', 'l', 'i', 'd'})
+		case "/err.html":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(500)
+			w.Write([]byte("<html><head><title>Something broke (500)</title><style>" + strings.Repeat("body{margin:0}", 100) + "</style></head></html>"))
+		case "/created":
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Location", "/things/1")
+			w.WriteHeader(201)
 		case "/missing.bin":
 			w.Header().Set("Content-Type", "application/octet-stream")
 			w.WriteHeader(404)
@@ -136,9 +144,9 @@ func TestFileAsBody(t *testing.T) {
 	if r.IsError || g.ct != "model/stl" || string(g.body) != "\x00\x01\x02\x03solid" {
 		t.Fatalf("body_file: %s ct=%q body=%q", resultText(r), g.ct, g.body)
 	}
-	r = httpRequest(ctx, e, reqFor("k1"), httpIn{Service: "api", Method: "POST", Path: "/upload", Form: map[string]string{"name": "Cube"}, FormFiles: map[string]string{"file": id},
+	r = httpRequest(ctx, e, reqFor("k1"), httpIn{Service: "api", Method: "POST", Path: "/upload", Form: map[string]string{"name": "Cube"}, FormFiles: map[string]string{"file": id, "file2": id},
 		Headers: map[string]string{"Content-Type": "application/json"}})
-	if r.IsError || g.form["name"] != "Cube" || g.files["file"] != "cube.stl:model/stl:9" {
+	if r.IsError || g.form["name"] != "Cube" || g.files["file"] != "cube.stl:model/stl:9" || g.files["file2"] != "cube.stl:model/stl:9" {
 		t.Fatalf("form_files: %s form=%v files=%v", resultText(r), g.form, g.files)
 	}
 	// Bound to the key that made it.
@@ -208,5 +216,26 @@ func TestUploadURL(t *testing.T) {
 	}
 	if code, _ := put(srv.URL+"/upload/u_madeup/x", []byte("x")); code != 404 {
 		t.Fatalf("made-up token: %d", code)
+	}
+}
+
+func TestHTMLErrorAndCreated(t *testing.T) {
+	e, svc, _ := fileRig(t)
+	ctx := context.Background()
+	r := httpRequest(ctx, e, reqFor("k1"), httpIn{Service: "api", Method: "GET", Path: "/err.html"})
+	txt := resultText(r)
+	if !r.IsError || !strings.Contains(txt, "Something broke (500)") || strings.Contains(txt, "margin") || !strings.Contains(txt, "handle=") {
+		t.Fatalf("html error page: %s", txt)
+	}
+	h := regexp.MustCompile(`r_[0-9a-f]+`).FindString(txt)
+	if r := httpRequest(ctx, e, reqFor("k1"), httpIn{Handle: h}); !strings.Contains(resultText(r), "margin") {
+		t.Fatalf("handle read of the page: %s", resultText(r))
+	}
+	if err := e.S.ReplaceRules(ctx, svc.ID, []rules.Rule{{Method: "GET", Pattern: "/*", Effect: rules.Allow}, {Method: "POST", Pattern: "/created", Effect: rules.Allow}}); err != nil {
+		t.Fatal(err)
+	}
+	r = httpRequest(ctx, e, reqFor("k1"), httpIn{Service: "api", Method: "POST", Path: "/created", Body: "{}"})
+	if txt := resultText(r); r.IsError || strings.Contains(txt, "empty_body") || !strings.Contains(txt, "/things/1") {
+		t.Fatalf("201 with Location: %s", txt)
 	}
 }

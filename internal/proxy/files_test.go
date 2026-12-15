@@ -190,3 +190,30 @@ func TestFetchPrivateBlocked(t *testing.T) {
 		}
 	}
 }
+
+// tus uploads need their own headers both ways; anything else the agent
+// sends that is not allowed is reported back, never sent.
+func TestTusHeadersAndDropped(t *testing.T) {
+	var got http.Header
+	srv := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Clone()
+		w.Header().Set("Upload-Offset", "684")
+		w.Header().Set("Location", "/upload/abc")
+		w.WriteHeader(204)
+	})
+	hdr := map[string]string{"Tus-Resumable": "1.0.0", "Upload-Offset": "0", "Content-Type": "application/offset+octet-stream",
+		"X-Custom": "1", "Cookie": "a=b", "Content-Length": "3"}
+	resp, err := newP().Do(context.Background(), svcFor(srv.URL), nil, Request{Method: "PATCH", Path: "/upload/abc", Body: []byte{1, 2, 3}, Large: true, Headers: hdr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Get("Tus-Resumable") != "1.0.0" || got.Get("Upload-Offset") != "0" || got.Get("Cookie") != "" || got.Get("X-Custom") != "" {
+		t.Fatalf("sent headers: %v", got)
+	}
+	if resp.Headers["Upload-Offset"] != "684" {
+		t.Fatalf("Upload-Offset not passed back: %v", resp.Headers)
+	}
+	if strings.Join(resp.Dropped, ",") != "Cookie,X-Custom" {
+		t.Fatalf("dropped = %v", resp.Dropped)
+	}
+}

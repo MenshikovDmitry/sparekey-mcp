@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -28,7 +29,9 @@ import (
 )
 
 // Headers the agent may send. Everything else is dropped.
-var baseInHeaders = []string{"Accept", "Content-Type", "If-Match", "If-None-Match", "If-Modified-Since", "Prefer", "Accept-Language"}
+// The Tus-* and Upload-* ones are the tus resumable upload protocol.
+var baseInHeaders = []string{"Accept", "Content-Type", "If-Match", "If-None-Match", "If-Modified-Since", "Prefer", "Accept-Language",
+	"Tus-Resumable", "Upload-Length", "Upload-Offset", "Upload-Metadata", "Upload-Concat", "Upload-Defer-Length"}
 
 // Headers that may never be allowed via a service's extra list.
 var forbiddenIn = map[string]bool{
@@ -40,7 +43,8 @@ var forbiddenIn = map[string]bool{
 
 // Response headers passed back to the agent.
 var outHeaders = []string{"Content-Type", "Location", "ETag", "Last-Modified", "Link", "Retry-After", "X-Total-Count",
-	"X-Total", "X-Next-Page", "X-Page", "X-Per-Page", "X-Ms-Continuationtoken", "X-Continuation-Token"}
+	"X-Total", "X-Next-Page", "X-Page", "X-Per-Page", "X-Ms-Continuationtoken", "X-Continuation-Token",
+	"Tus-Resumable", "Tus-Version", "Tus-Extension", "Tus-Max-Size", "Upload-Offset", "Upload-Length", "Upload-Expires"}
 var outPrefixes = []string{"Ratelimit-", "X-Ratelimit-"}
 
 // ValidateExtraHeaders is called when a service is saved.
@@ -92,6 +96,7 @@ type Response struct {
 	Raw          []byte            `json:"-"`                       // binary body, redacted
 	Filename     string            `json:"filename,omitempty"`      // from Content-Disposition
 	Truncated    bool              `json:"truncated,omitempty"`
+	Dropped      []string          `json:"dropped_headers,omitempty"` // request headers not sent
 	Redacted     bool              `json:"redacted,omitempty"`
 	Redact       *Redactor         `json:"-"` // for every later view of this response
 	Bytes        int               `json:"-"`
@@ -406,12 +411,16 @@ func (p *Proxy) Do(ctx context.Context, svc *store.Service, sec Secrets, r Reque
 			allowed[l] = true
 		}
 	}
+	var dropped []string
 	for k, v := range r.Headers {
 		l := strings.ToLower(k)
 		if allowed[l] && !forbiddenIn[l] && !strings.ContainsAny(v, "\r\n") {
 			req.Header.Set(k, v)
+		} else if l != "content-length" { // set from the body anyway
+			dropped = append(dropped, k)
 		}
 	}
+	sort.Strings(dropped)
 	if req.Header.Get("Content-Type") == "" && len(r.Body) > 0 {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -458,7 +467,7 @@ func (p *Proxy) Do(ctx context.Context, svc *store.Service, sec Secrets, r Reque
 		}
 		return nil, ue
 	}
-	out := &Response{Status: resp.StatusCode, Headers: map[string]string{}, Bytes: len(data), Redact: red}
+	out := &Response{Status: resp.StatusCode, Headers: map[string]string{}, Bytes: len(data), Redact: red, Dropped: dropped}
 	for _, h := range outHeaders {
 		if v := resp.Header.Get(h); v != "" {
 			out.Headers[h] = v

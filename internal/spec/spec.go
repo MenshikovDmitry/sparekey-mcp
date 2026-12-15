@@ -89,15 +89,22 @@ func Parse(doc []byte) (*Result, error) {
 			ps := append(append([]string{}, shared...), params(m, opv["parameters"])...)
 			if rb := resolve(m, opv["requestBody"]); rb != nil {
 				var schema any
-				if content, ok := rb["content"].(map[string]any); ok {
-					for _, ct := range []string{"application/json", "application/x-www-form-urlencoded", "multipart/form-data"} {
-						if mt, ok := content[ct].(map[string]any); ok {
-							schema = mt["schema"]
-							break
-						}
-					}
+				content, _ := rb["content"].(map[string]any)
+				ct := pickType(content)
+				if mt, ok := content[ct].(map[string]any); ok {
+					schema = mt["schema"]
 				}
-				ps = append(ps, bodyFields(m, schema))
+				if sc := resolve(m, schema); sc != nil && sc["type"] == "string" && (sc["format"] == "binary" || sc["format"] == "byte") {
+					ps = append(ps, "body(file)")
+				} else {
+					ps = append(ps, bodyFields(m, schema))
+				}
+				if ct != "" && ct != "application/json" && ct != "*/*" {
+					ps = append(ps, "content_type("+ct+")")
+				}
+			}
+			if at := acceptType(m, opv); at != "" {
+				ps = append(ps, "accept("+at+")")
 			}
 			op.Params = strings.Join(ps, ", ")
 			r.Ops = append(r.Ops, op)
@@ -139,6 +146,70 @@ func resolve(root map[string]any, v any) map[string]any {
 	return out
 }
 
+// Header params sparekey sets itself, or that every client sends anyway.
+var skipHeader = map[string]bool{"authorization": true, "content-length": true, "content-type": true, "accept": true, "cookie": true, "user-agent": true, "host": true}
+
+// pickType chooses the request body media type to summarise: JSON first
+// (vendor +json types too), then forms, then whatever is declared.
+func pickType(content map[string]any) string {
+	if len(content) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(content))
+	for k := range content {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, want := range []func(string) bool{
+		func(k string) bool { return k == "application/json" },
+		func(k string) bool { return strings.Contains(k, "json") },
+		func(k string) bool { return k == "application/x-www-form-urlencoded" || k == "multipart/form-data" },
+	} {
+		for _, k := range keys {
+			if want(k) {
+				return k
+			}
+		}
+	}
+	return keys[0]
+}
+
+// acceptType names the response media type an agent must ask for, when the
+// API answers JSON only under a vendor type (plain application/json is the
+// default and needs no hint).
+func acceptType(root map[string]any, op map[string]any) string {
+	var types []string
+	if pr, ok := op["produces"].([]any); ok { // Swagger 2
+		for _, x := range pr {
+			if t, ok := x.(string); ok {
+				types = append(types, t)
+			}
+		}
+	}
+	if rs, ok := op["responses"].(map[string]any); ok {
+		for _, code := range []string{"200", "201", "202", "203", "206"} {
+			if r := resolve(root, rs[code]); r != nil {
+				if c, ok := r["content"].(map[string]any); ok {
+					for t := range c {
+						types = append(types, t)
+					}
+				}
+			}
+		}
+	}
+	sort.Strings(types)
+	vendor := ""
+	for _, t := range types {
+		switch {
+		case strings.HasPrefix(t, "application/json"):
+			return ""
+		case vendor == "" && strings.Contains(t, "json"):
+			vendor = t
+		}
+	}
+	return vendor
+}
+
 func params(root map[string]any, v any) []string {
 	arr, ok := v.([]any)
 	if !ok {
@@ -152,14 +223,14 @@ func params(root map[string]any, v any) []string {
 		}
 		name, _ := pm["name"].(string)
 		in, _ := pm["in"].(string)
-		if in == "header" || name == "" {
-			continue
+		req, _ := pm["required"].(bool)
+		if name == "" || in == "header" && (!req || skipHeader[strings.ToLower(name)]) {
+			continue // optional headers would be noise in every search
 		}
 		if in == "body" {
 			out = append(out, bodyFields(root, pm["schema"]))
 			continue
 		}
-		req, _ := pm["required"].(bool)
 		s := name + "(" + in
 		if req {
 			s += ",req"
