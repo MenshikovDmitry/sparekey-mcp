@@ -122,7 +122,7 @@ Open http://localhost:8081, log in as `admin`, add a service (base URL and token
 
 Add sparekey as a Streamable HTTP server:
 
-- URL: `http://sparekey-mcp.<namespace>.svc:8080/mcp`
+- URL: `http://sparekey.sparekey.svc:8080/mcp` (the Service in the example manifest)
 - Header: `Authorization: Bearer kh_…` (the agent key)
 
 Create one agent key per gateway namespace so the audit log tells them apart. sparekey is stateless on the MCP side, so restarting it does not break the gateway's sessions.
