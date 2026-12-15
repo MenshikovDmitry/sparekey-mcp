@@ -129,7 +129,7 @@ Create one agent key per gateway namespace so the audit log tells them apart. sp
 
 ### Kubernetes
 
-See `deploy/kubernetes/sparekey-mcp.yaml` (namespace, PVC, Deployment, Service, NetworkPolicy): one replica (SQLite), `Recreate` strategy, non-root, read-only root filesystem, no capabilities, readiness and liveness probes, and a NetworkPolicy that lets only the gateway namespace reach port 8080 and only the ingress namespace reach 8081. Apply it, then create the `sparekey` secret as the file's header shows. The manifest pins a release tag (`0.1.0`); `latest` follows main. Put the admin port behind https and an auth layer of your choice (forward-auth/SSO); sparekey's own login is a second gate, not the only one.
+See `deploy/kubernetes/sparekey-mcp.yaml` (namespace, PVC, Deployment, Service, NetworkPolicy): one replica (SQLite), `Recreate` strategy, non-root, read-only root filesystem, no capabilities, readiness and liveness probes, and a NetworkPolicy that lets only the gateway namespace reach port 8080 and only the ingress namespace reach 8081. Apply it, then create the `sparekey` secret as the file's header shows. The manifest pins a release tag (`0.1.0`); see Versioning. Put the admin port behind https and an auth layer of your choice (forward-auth/SSO); sparekey's own login is a second gate, not the only one.
 
 ## Configuration
 
@@ -160,6 +160,20 @@ See `deploy/kubernetes/sparekey-mcp.yaml` (namespace, PVC, Deployment, Service, 
 Known limits: rules cover the method and path only, so query-routed or GraphQL APIs need care; there is no per-agent-key rate limit yet; the login limit is per client address, so behind a reverse proxy it is shared by everyone; anyone who can write the database can point a service's token at another service.
 
 What sparekey does not do yet: OAuth for MCP clients, multiple users, per-agent rules in the UI, rate limits or approval prompts, master-key rotation.
+
+## Versioning
+
+[SemVer](https://semver.org). While the version is 0.x, a minor bump (0.1 → 0.2) may break things and a patch bump never does. Every change is listed in [CHANGELOG.md](CHANGELOG.md), breaking ones marked **Breaking**.
+
+Breaking means any of these changes in a way that needs you or your agent to act:
+- MCP tool names, arguments or the shape of answers and errors
+- environment variables and their meaning
+- the database schema in a way older releases can't read (see below)
+- the admin HTTP API (`/api/...`) and the Kubernetes manifest
+
+Images: a release tag `v1.2.3` publishes `1.2.3`, `1.2` and `latest`. Every push to main publishes `main` and `sha-<commit>`. Pin `x.y.z` (or a digest) in production.
+
+Database: the schema version is stored in the database and migrations run on start, forward-only. A release refuses to open a database written by a newer one, so roll back by restoring a backup, not by downgrading the image.
 
 ## Development
 

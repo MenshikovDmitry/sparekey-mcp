@@ -32,6 +32,7 @@ browser ─▶ admin (API + embedded web UI) ─▶ core / store
 | `internal/admin` | admin HTTP API, login and sessions, embedded UI in `web/` (plain JS and CSS, no build step) |
 | `testenv/` | docker compose test environment: sample API with nasty endpoints, MCP e2e, suggestion e2e, Playwright UI test |
 | `deploy/kubernetes/` | example manifest (tested on k3s: apply, then create the secret) |
+| `CHANGELOG.md` | add a line under Unreleased for every user-visible change; mark breaking ones (see README Versioning) |
 | `docs/screenshots/` | README screenshots (WebP), taken from a test instance with dummy tokens only |
 
 ## Invariants (do not break these)
@@ -104,6 +105,10 @@ token there is a dummy. Never use real credentials in tests or fixtures.
   keyboard usable and respect `prefers-reduced-motion`.
 - The usage view reads `GET /api/usage` (`store.Usage`). `audit.out_bytes`
   is what the agent was sent for a call, first result plus later handle reads.
+- Schema changes: append a migration to `migrations` in `internal/store/store.go`
+  (the schema version is SQLite's `user_version`). Never edit or reorder a
+  released one. A change older releases can't read is breaking: note it in
+  CHANGELOG.md.
 - Every security fix gets a regression test next to the code it fixes
   (`proxy_test.go`, `errs_test.go`, `shape_test.go`, `rules_test.go`).
 - Comments explain why, not what. Keep them short.

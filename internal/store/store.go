@@ -67,14 +67,65 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1) // SQLite: one writer; keeps things simple and safe
-	if _, err := db.Exec(schema); err != nil {
-		return nil, fmt.Errorf("migrate: %w", err)
-	}
-	// Added after the first release: what the agent was sent, for the usage view.
-	if _, err := db.Exec(`ALTER TABLE audit ADD COLUMN out_bytes INTEGER NOT NULL DEFAULT 0`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+	if err := migrate(db); err != nil {
+		db.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
 	return &Store{DB: db}, nil
+}
+
+// migrations are numbered by position: migrations[0] is schema version 1.
+// They are forward-only: never edit or reorder one that has been released;
+// append a new one instead. The version lives in SQLite's user_version.
+var migrations = []string{
+	schema, // 1: 0.1.0 base schema
+	`ALTER TABLE audit ADD COLUMN out_bytes INTEGER NOT NULL DEFAULT 0`, // 2: bytes sent to the agent, for the usage view
+}
+
+// SchemaVersion is the schema this build writes.
+var SchemaVersion = len(migrations)
+
+func migrate(db *sql.DB) error {
+	var v int
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil {
+		return err
+	}
+	if v == 0 { // databases made before versioning: find where they stand
+		var n int
+		db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name='audit'`).Scan(&n)
+		if n > 0 {
+			v = 1
+			var c int
+			db.QueryRow(`SELECT count(*) FROM pragma_table_info('audit') WHERE name='out_bytes'`).Scan(&c)
+			if c > 0 {
+				v = 2
+			}
+			if _, err := db.Exec(fmt.Sprintf(`PRAGMA user_version=%d`, v)); err != nil {
+				return err
+			}
+		}
+	}
+	if v > len(migrations) {
+		return fmt.Errorf("database schema %d is newer than this sparekey (knows up to %d); run a newer release or restore a backup", v, len(migrations))
+	}
+	for i := v; i < len(migrations); i++ {
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(migrations[i]); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("schema %d: %w", i+1, err)
+		}
+		if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version=%d`, i+1)); err != nil {
+			tx.Rollback()
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) GetMeta(k string) (string, error) {

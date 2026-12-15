@@ -1,0 +1,22 @@
+# Changelog
+
+All notable changes are listed here, newest first. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org) (see Versioning in the README). Breaking changes are marked **Breaking**.
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-15
+
+First release. Single admin user, bearer agent keys.
+
+### Added
+- MCP server (Streamable HTTP, stateless) with four tools: `list_services`, `search`, `http_request`, `suggest_paths`.
+- Token injection server-side; tokens encrypted at rest (AES-256-GCM, master key outside the database) and, in a secure context, encrypted in the browser before sending.
+- Allow/deny rules per method and path, default deny; agent suggestions that you approve or decline in the UI.
+- Compact output for agents, per-call budget, handles for paging through big responses, structured errors with `kind`, `hint` and `retryable`.
+- Redaction of token echoes in responses; SSRF guards for link-local, metadata and loopback addresses.
+- Admin UI: services with connection test, rules tree, suggestions, agent keys, audit log and usage page.
+- Docker image (amd64, arm64) and an example Kubernetes manifest.
+- Numbered, forward-only database migrations; a release refuses a database written by a newer one.
+
+[Unreleased]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/MenshikovDmitry/sparekey-mcp/releases/tag/v0.1.0
