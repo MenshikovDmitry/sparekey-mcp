@@ -1,0 +1,8 @@
+# Optional: a real Gitea to test Swagger 2.0 import and a real token. Dummy creds only.
+services:
+  gitea:
+    image: gitea/gitea:1.25
+    environment:
+      GITEA__security__INSTALL_LOCK: "true"
+      GITEA__database__DB_TYPE: sqlite3
+      GITEA__server__ROOT_URL: http://gitea:3000/

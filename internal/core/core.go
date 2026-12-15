@@ -1,0 +1,343 @@
+// Package core ties the store, encryption, rules and upstream proxy together.
+package core
+
+import (
+	"context"
+	"crypto/ecdh"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"sparekey-mcp/internal/proxy"
+	"sparekey-mcp/internal/rules"
+	"sparekey-mcp/internal/seal"
+	"sparekey-mcp/internal/store"
+)
+
+type Engine struct {
+	S         *store.Store
+	KEK       *seal.KEK
+	Box       *seal.Box
+	Transport *ecdh.PrivateKey
+	P         *proxy.Proxy
+	Owner     string // single-user MVP: the admin user's id
+}
+
+const sentinel = "sparekey-sentinel"
+
+// New loads (or creates on first run) the data key and checks the master key.
+func New(s *store.Store, kek *seal.KEK) (*Engine, error) {
+	dekID, _ := s.GetMeta("dek_id")
+	var dek []byte
+	if dekID == "" {
+		dekID = store.NewID()
+		wrapped, d := kek.NewDEK(dekID)
+		dek = d
+		box := seal.NewBox(dekID, dek)
+		for k, v := range map[string]string{"dek_id": dekID, "dek_wrapped": wrapped, "dek_kek_id": kek.ID,
+			"sentinel": box.Seal(seal.Ctx{Table: "meta", Row: "sentinel", Col: "v"}, []byte(sentinel))} {
+			if err := s.SetMeta(k, v); err != nil {
+				return nil, err
+			}
+		}
+	} else {
+		kekID, _ := s.GetMeta("dek_kek_id")
+		if kekID != kek.ID {
+			return nil, fmt.Errorf("master key mismatch: database was sealed with key %s, got %s", kekID, kek.ID)
+		}
+		wrapped, _ := s.GetMeta("dek_wrapped")
+		var err error
+		if dek, err = kek.UnwrapDEK(dekID, wrapped); err != nil {
+			return nil, err
+		}
+	}
+	box := seal.NewBox(dekID, dek)
+	sv, _ := s.GetMeta("sentinel")
+	if p, err := box.Open(seal.Ctx{Table: "meta", Row: "sentinel", Col: "v"}, sv); err != nil || string(p) != sentinel {
+		return nil, errors.New("sentinel check failed: wrong master key or tampered database")
+	}
+	return &Engine{S: s, KEK: kek, Box: box, Transport: kek.TransportKey(), P: proxy.New()}, nil
+}
+
+var SecretFields = map[string][]string{
+	"bearer": {"token"}, "header": {"token"}, "query": {"token"}, "basic": {"username", "password"}, "none": {},
+}
+
+func (e *Engine) ctx(svcID, rowID, field string) seal.Ctx {
+	return seal.Ctx{Owner: e.Owner, Table: "credentials", Row: rowID, Col: field}
+}
+
+// SetSecret seals and stores one credential field.
+func (e *Engine) SetSecret(svc *store.Service, field string, plain []byte) error {
+	ok := false
+	for _, f := range SecretFields[svc.AuthType] {
+		ok = ok || f == field
+	}
+	if !ok {
+		return fmt.Errorf("auth type %s has no field %q", svc.AuthType, field)
+	}
+	id, _, err := e.S.CredentialRowID(svc.ID, field)
+	if err != nil {
+		return err
+	}
+	return e.S.PutCredential(e.Owner, svc.ID, id, field, e.Box.Seal(e.ctx(svc.ID, id, field), plain))
+}
+
+func (e *Engine) secrets(svc *store.Service) (proxy.Secrets, error) {
+	cs, err := e.S.Credentials(svc.ID)
+	if err != nil {
+		return nil, err
+	}
+	out := proxy.Secrets{}
+	for _, c := range cs {
+		p, err := e.Box.Open(e.ctx(svc.ID, c.ID, c.Field), c.CT)
+		if err != nil {
+			return nil, fmt.Errorf("credential %s: %w", c.Field, err)
+		}
+		out[c.Field] = string(p)
+	}
+	for _, f := range SecretFields[svc.AuthType] {
+		if out[f] == "" {
+			return nil, fmt.Errorf("service %s has no %s set", svc.Name, f)
+		}
+	}
+	return out, nil
+}
+
+// CallInput is what the agent sends through the http_request tool.
+type CallInput struct {
+	Service string            `json:"service" jsonschema:"service name from list_services"`
+	Method  string            `json:"method" jsonschema:"GET, HEAD, POST, PUT, PATCH or DELETE"`
+	Path    string            `json:"path" jsonschema:"path relative to the service base URL, starting with /; percent-encode special characters; no query string"`
+	Query   map[string]any    `json:"query,omitempty" jsonschema:"query parameters; values are strings, numbers, booleans or arrays of them"`
+	Headers map[string]string `json:"headers,omitempty" jsonschema:"optional headers (Accept, Content-Type, If-Match and a few others); auth headers are ignored"`
+	Body    any               `json:"body,omitempty" jsonschema:"request body: a JSON value, or a string sent as-is"`
+}
+
+type Denied struct{ Msg string }
+
+func (d *Denied) Error() string { return d.Msg }
+
+func queryValues(q map[string]any) (map[string][]string, error) {
+	out := map[string][]string{}
+	for k, v := range q {
+		switch t := v.(type) {
+		case []any:
+			for _, x := range t {
+				s, err := scalar(x)
+				if err != nil {
+					return nil, fmt.Errorf("query %s: %w", k, err)
+				}
+				out[k] = append(out[k], s)
+			}
+		default:
+			s, err := scalar(t)
+			if err != nil {
+				return nil, fmt.Errorf("query %s: %w", k, err)
+			}
+			out[k] = []string{s}
+		}
+	}
+	return out, nil
+}
+
+func scalar(v any) (string, error) {
+	switch t := v.(type) {
+	case string:
+		return t, nil
+	case float64, bool, json.Number, int, int64:
+		return fmt.Sprint(t), nil
+	case nil:
+		return "", nil
+	}
+	return "", errors.New("values must be strings, numbers or booleans")
+}
+
+func redactQuery(q map[string][]string) string {
+	var parts []string
+	for k, vs := range q {
+		l := strings.ToLower(k)
+		for _, v := range vs {
+			if strings.Contains(l, "key") || strings.Contains(l, "token") || strings.Contains(l, "secret") || strings.Contains(l, "pass") || strings.Contains(l, "auth") || strings.Contains(l, "sig") {
+				v = "***"
+			}
+			if r := []rune(v); len(r) > 80 {
+				v = string(r[:80]) + "…"
+			}
+			parts = append(parts, k+"="+v)
+		}
+	}
+	return strings.Join(parts, "&")
+}
+
+// Call runs one agent request: canonicalise, decide, audit, forward.
+func (e *Engine) Call(ctx context.Context, agent string, in CallInput) (*proxy.Response, error) {
+	start := time.Now()
+	a := &store.Audit{OwnerID: e.Owner, Agent: agent, Service: in.Service, Method: strings.ToUpper(in.Method), Path: in.Path}
+	fail := func(decision string, err error) (*proxy.Response, error) {
+		a.Decision, a.Error, a.DurationMS = decision, err.Error(), time.Since(start).Milliseconds()
+		e.S.AddAudit(a)
+		return nil, err
+	}
+	svc, err := e.S.Service(e.Owner, in.Service)
+	if err != nil {
+		return fail("error", err)
+	}
+	if svc == nil {
+		return fail("deny", &Denied{fmt.Sprintf("unknown service %q (call list_services)", in.Service)})
+	}
+	m, err := rules.NormMethod(in.Method)
+	if err != nil {
+		return fail("deny", &Denied{err.Error()})
+	}
+	p, err := rules.Canonical(in.Path)
+	if err != nil {
+		return fail("deny", &Denied{"path rejected: " + err.Error()})
+	}
+	q, err := queryValues(in.Query)
+	if err != nil {
+		return fail("deny", &Denied{err.Error()})
+	}
+	a.Query = redactQuery(q)
+	rs, err := e.S.Rules(svc.ID)
+	if err != nil {
+		return fail("error", err)
+	}
+	r := rules.Decide(rs, m, p, svc.CaseInsensitive)
+	if r == nil || r.Effect != rules.Allow {
+		e.S.Discover(svc.ID, m, p)
+		if r != nil {
+			a.Rule = r.Method + " " + r.Pattern
+		}
+		if ExplicitDeny(r) {
+			return fail("deny", &Denied{fmt.Sprintf("sparekey: %s %s on %s is blocked: the user explicitly denied %s %s. Do not propose it with suggest_paths; if the task really needs it, tell the user why and let them decide.", strings.ToUpper(in.Method), p, svc.Name, r.Method, r.Pattern)})
+		}
+		why := "no rule allows it (default deny)"
+		if r != nil {
+			why = fmt.Sprintf("only a broad rule (%s %s) covers it", r.Method, r.Pattern)
+		}
+		return fail("deny", &Denied{fmt.Sprintf("sparekey: %s %s on %s is not allowed yet: %s. If you need it, propose it with suggest_paths (with a short note) and ask the user to approve it in the sparekey UI.", strings.ToUpper(in.Method), p, svc.Name, why)})
+	}
+	a.Rule = r.Method + " " + r.Pattern
+	sec, err := e.secrets(svc)
+	if err != nil {
+		return fail("error", err)
+	}
+	var body []byte
+	switch b := in.Body.(type) {
+	case nil:
+	case string:
+		body = []byte(b)
+	default:
+		body, _ = json.Marshal(b)
+	}
+	resp, err := e.P.Do(ctx, svc, sec, proxy.Request{Method: strings.ToUpper(in.Method), Path: p, Query: q, Headers: in.Headers, Body: body})
+	if err != nil {
+		return fail("error", fmt.Errorf("upstream: %w", err))
+	}
+	a.Decision, a.Status, a.RespBytes, a.DurationMS = "allow", resp.Status, resp.Bytes, time.Since(start).Milliseconds()
+	e.S.AddAudit(a)
+	return resp, nil
+}
+
+// AllowedOp is one allowed operation, as search returns it.
+type AllowedOp struct {
+	Method  string `json:"method"`
+	Path    string `json:"path"`
+	Summary string `json:"summary,omitempty"`
+	Params  string `json:"params,omitempty"`
+}
+
+// AllowedOps lists spec operations the rules allow; with no spec, the allow rules.
+func (e *Engine) AllowedOps(svc *store.Service, prefix, method string) ([]AllowedOp, error) {
+	rs, err := e.S.Rules(svc.ID)
+	if err != nil {
+		return nil, err
+	}
+	method = strings.ToUpper(method)
+	var out []AllowedOp
+	keep := func(m, p string) bool {
+		return (prefix == "" || strings.HasPrefix(p, prefix)) && (method == "" || method == m)
+	}
+	if len(svc.Ops) > 0 {
+		for _, op := range svc.Ops {
+			if !keep(op.Method, op.Path) {
+				continue
+			}
+			if r := rules.Decide(rs, op.Method, op.Path, svc.CaseInsensitive); r != nil && r.Effect == rules.Allow {
+				out = append(out, AllowedOp{op.Method, op.Path, op.Summary, op.Params})
+			}
+		}
+		// Exact allow rules for endpoints the spec does not list (e.g. approved suggestions).
+		inSpec := map[string]bool{}
+		for _, op := range svc.Ops {
+			inSpec[op.Method+" "+op.Path] = true
+		}
+		for _, r := range rs {
+			if r.Effect != rules.Allow || r.Method == "*" || inSpec[r.Method+" "+r.Pattern] || strings.Contains(r.Pattern, "*") || !keep(r.Method, r.Pattern) {
+				continue
+			}
+			if d := rules.Decide(rs, r.Method, r.Pattern, svc.CaseInsensitive); d != nil && d.Effect == rules.Allow {
+				out = append(out, AllowedOp{Method: r.Method, Path: r.Pattern, Summary: "allowed by rule (not in the API spec)"})
+			}
+		}
+		return out, nil
+	}
+	for _, r := range rs {
+		if r.Effect == rules.Allow && keep(r.Method, r.Pattern) {
+			out = append(out, AllowedOp{Method: r.Method, Path: r.Pattern, Summary: "allowed by rule (no API spec imported)"})
+		}
+	}
+	return out, nil
+}
+
+// ExplicitDeny reports whether a deny comes from a rule aimed at this endpoint
+// (no wildcards), as opposed to default deny or a broad "deny everything" rule.
+func ExplicitDeny(r *rules.Rule) bool {
+	if r == nil || r.Effect != rules.Deny {
+		return false
+	}
+	for _, s := range rules.Segments(r.Pattern) {
+		if s == "*" || s == "**" {
+			return false
+		}
+	}
+	return true
+}
+
+// CountAllowedSpecOps counts spec operations the rules allow.
+func (e *Engine) CountAllowedSpecOps(svc *store.Service) int {
+	rs, _ := e.S.Rules(svc.ID)
+	n := 0
+	for _, op := range svc.Ops {
+		if r := rules.Decide(rs, op.Method, op.Path, svc.CaseInsensitive); r != nil && r.Effect == rules.Allow {
+			n++
+		}
+	}
+	return n
+}
+
+// StillAllowed re-checks a call against the current rules, e.g. before
+// serving a slice of an earlier result.
+func (e *Engine) StillAllowed(service, method, path string) bool {
+	svc, err := e.S.Service(e.Owner, service)
+	if err != nil || svc == nil {
+		return false
+	}
+	m, err := rules.NormMethod(method)
+	if err != nil {
+		return false
+	}
+	p, err := rules.Canonical(path)
+	if err != nil {
+		return false
+	}
+	rs, err := e.S.Rules(svc.ID)
+	if err != nil {
+		return false
+	}
+	r := rules.Decide(rs, m, p, svc.CaseInsensitive)
+	return r != nil && r.Effect == rules.Allow
+}

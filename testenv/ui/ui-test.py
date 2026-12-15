@@ -1,0 +1,79 @@
+"""Browser test of the admin UI. Needs the stack up (testenv/setup.sh run) and
+an agent key in KEY for the suggestion step. Run with Playwright's image:
+  docker run --rm --network host -e KEY -v $PWD:/w -v $PWD/out:/out -w /w \\
+    mcr.microsoft.com/playwright/python:v1.58.0-noble \\
+    sh -c "pip install -q --break-system-packages playwright==1.58.0 && python -I ui-test.py"
+"""
+import json, os, urllib.request
+from playwright.sync_api import sync_playwright
+B = "http://127.0.0.1:8081"
+res = []
+def ok(name, cond, extra=""): res.append(("PASS " if cond else "FAIL ") + name + ("" if cond else "  " + str(extra)))
+
+def suggest(service, paths):
+    """Plays the agent: one suggest_paths call over MCP (stateless JSON mode)."""
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                       "params": {"name": "suggest_paths", "arguments": {"service": service, "paths": paths}}}).encode()
+    rq = urllib.request.Request("http://127.0.0.1:8080/mcp", body, {"Authorization": "Bearer " + os.environ["KEY"],
+        "Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
+    return urllib.request.urlopen(rq).read().decode()
+
+with sync_playwright() as p:
+    br = p.chromium.launch(); pg = br.new_page(viewport={"width": 1280, "height": 900})
+    errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
+    csp = []; pg.on("console", lambda m: csp.append(m.text) if "Content Security Policy" in m.text else None)
+    bodies = []; pg.on("request", lambda r: bodies.append(r.post_data or "") if "/secret/" in r.url else None)
+    pg.on("dialog", lambda d: d.accept())
+    pg.goto(B); pg.fill("input[placeholder=password]", "test-admin-pass-1"); pg.click("button:has-text('Log in')")
+    pg.wait_for_selector("text=notes", timeout=8000); pg.screenshot(path="/out/1-services.png")
+    ok("login + services list", pg.locator("text=notes").count() > 0)
+    for sv in pg.request.get(B + "/api/services").json():
+        if sv["name"] == "notes-ui": pg.request.delete(B + "/api/services/" + sv["id"])
+    # the dead-simple path: URL + token
+    pg.goto(B + "/#/service/new"); pg.wait_for_selector("input[placeholder='https://api.example.com/v1']")
+    pg.fill("input[placeholder='https://api.example.com/v1']", "http://notes-api:9000")
+    pg.fill("input[placeholder='API token']", "dummy-notes-token-123")
+    pg.fill("input[placeholder=firefly]", "notes-ui")
+    pg.click("button:has-text('Add service')")
+    pg.wait_for_selector(".probe span:has-text('HTTP')", timeout=8000)
+    ok("service created from URL + token", "/service/" in pg.url and not pg.url.endswith("/new"))
+    ok("token sent as envelope, not in clear", bodies and all("dummy-notes-token-123" not in b and "envelope" in b for b in bodies), bodies)
+    ok("connection tested on its own after create", pg.locator(".probe").inner_text().startswith("HTTP"), pg.locator(".probe").inner_text())
+    ok("next-step panel shown for an empty service", pg.locator("text=let your agent propose").count() > 0)
+    pg.screenshot(path="/out/2-new-service.png", full_page=True)
+    sid = pg.url.split("/service/")[1]
+    # the agent suggests; the page picks it up on its own
+    suggest("notes-ui", [{"method": "GET", "path": "/notes", "note": "list notes"},
+                         {"method": "POST", "path": "/notes", "note": "create a note"},
+                         {"method": "DELETE", "path": "/notes/{id}", "note": "delete a note"}])
+    pg.wait_for_selector("text=Suggested endpoints (3)", timeout=15000)
+    ok("suggestions appear without reload", True)
+    ok("{id} highlighted", pg.locator("span.param").count() == 1)
+    pg.screenshot(path="/out/3-suggested.png", full_page=True)
+    rows = pg.locator("tbody tr")
+    for i in range(rows.count()):
+        if rows.nth(i).locator("td").nth(1).inner_text() in ("GET", "POST"): rows.nth(i).locator("input").check()
+    pg.click("button:has-text('Allow selected')"); pg.wait_for_selector("text=Suggested endpoints (1)", timeout=8000)
+    for i in range(pg.locator("tbody tr").count()):
+        r = pg.locator("tbody tr").nth(i)
+        if r.locator("td").nth(1).inner_text() == "DELETE": r.locator("input").check()
+    pg.click("button:has-text('Decline selected')"); pg.wait_for_timeout(800)
+    t = pg.request.get(B + f"/api/services/{sid}/tree").json()
+    ok("GET and POST allowed", sorted((x["method"], x["pattern"]) for x in t["rules"] if x["effect"] == "allow") == [("GET", "/notes"), ("POST", "/notes")], t["rules"])
+    ok("DELETE declined, queue empty", not t["suggested"], t["suggested"])
+    out = suggest("notes-ui", [{"method": "DELETE", "path": "/notes/{id}"}])
+    ok("declined path refused when suggested again", "declined this recently" in out, out[:300])
+    # spec import + read-only preset
+    pg.goto(B + "/#/service/" + sid); pg.wait_for_timeout(800)
+    pg.click("summary:has-text('Import an API spec')")
+    pg.fill("input[placeholder*='openapi.json']", "http://notes-api:9000/openapi.json"); pg.get_by_role("button", name="Import", exact=True).click()
+    pg.wait_for_timeout(1500)
+    t = pg.request.get(B + f"/api/services/{sid}/tree").json()
+    ok("tree has spec ops", len(t.get("ops") or []) >= 8)
+    pg.screenshot(path="/out/4-rules-tree.png", full_page=True)
+    pg.goto(B + "/#/keys"); pg.wait_for_timeout(600); pg.screenshot(path="/out/5-keys.png")
+    pg.goto(B + "/#/audit"); pg.wait_for_timeout(800); pg.screenshot(path="/out/6-audit.png")
+    ok("audit page renders", pg.locator("table").count() > 0)
+    pg.request.delete(B + "/api/services/" + sid)
+    br.close()
+print("\n".join(res)); print("page errors:", errs); print("CSP violations:", csp)

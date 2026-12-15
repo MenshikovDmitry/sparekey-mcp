@@ -1,0 +1,706 @@
+// Package admin serves the web UI and its JSON API on a separate listener
+// from the MCP endpoint, so the two can be exposed differently.
+package admin
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"embed"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/crypto/argon2"
+
+	"sparekey-mcp/internal/core"
+	"sparekey-mcp/internal/mcpsrv"
+	"sparekey-mcp/internal/proxy"
+	"sparekey-mcp/internal/rules"
+	"sparekey-mcp/internal/seal"
+	"sparekey-mcp/internal/spec"
+	"sparekey-mcp/internal/store"
+)
+
+//go:embed web
+var webFS embed.FS
+
+type Server struct {
+	E                *core.Engine
+	RequireEncrypted bool   // reject plaintext secret submissions
+	CookieSecure     string // "auto" | "true" | "false"
+
+	mu       sync.Mutex
+	sessions map[string]time.Time
+	fails    []time.Time
+}
+
+const sessionTTL = 12 * time.Hour
+
+// ---- passwords (argon2id, PHC string with its own random salt) ----
+
+func HashPassword(pw string) string {
+	salt := make([]byte, 16)
+	rand.Read(salt)
+	h := argon2.IDKey([]byte(pw), salt, 3, 64*1024, 2, 32)
+	b := base64.RawStdEncoding
+	return fmt.Sprintf("$argon2id$v=19$m=65536,t=3,p=2$%s$%s", b.EncodeToString(salt), b.EncodeToString(h))
+}
+
+func CheckPassword(phc, pw string) bool {
+	parts := strings.Split(phc, "$")
+	if len(parts) != 6 || parts[1] != "argon2id" {
+		return false
+	}
+	var m, t uint32
+	var p uint8
+	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &m, &t, &p); err != nil {
+		return false
+	}
+	b := base64.RawStdEncoding
+	salt, err1 := b.DecodeString(parts[4])
+	want, err2 := b.DecodeString(parts[5])
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	got := argon2.IDKey([]byte(pw), salt, t, m, p, uint32(len(want)))
+	return subtle.ConstantTimeCompare(got, want) == 1
+}
+
+// ---- helpers ----
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+func fail(w http.ResponseWriter, code int, err error) {
+	writeJSON(w, code, map[string]string{"error": err.Error()})
+}
+
+func readJSON(r *http.Request, v any) error {
+	dec := json.NewDecoder(io.LimitReader(r.Body, 25<<20))
+	return dec.Decode(v)
+}
+
+func (s *Server) authed(r *http.Request) bool {
+	c, err := r.Cookie("kh_session")
+	if err != nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	exp, ok := s.sessions[c.Value]
+	if !ok || time.Now().After(exp) {
+		delete(s.sessions, c.Value)
+		return false
+	}
+	return true
+}
+
+func (s *Server) secure(r *http.Request) bool {
+	switch s.CookieSecure {
+	case "true":
+		return true
+	case "false":
+		return false
+	}
+	return r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
+}
+
+// ---- handler ----
+
+func (s *Server) Handler() http.Handler {
+	s.sessions = map[string]time.Time{}
+	api := http.NewServeMux()
+	api.HandleFunc("POST /api/login", s.login)
+	api.HandleFunc("POST /api/logout", s.logout)
+	api.HandleFunc("GET /api/me", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]bool{"ok": true}) })
+	api.HandleFunc("GET /api/transport-key", s.transportKey)
+	api.HandleFunc("GET /api/services", s.listServices)
+	api.HandleFunc("POST /api/services", s.saveService)
+	api.HandleFunc("GET /api/services/{id}", s.getService)
+	api.HandleFunc("PUT /api/services/{id}", s.saveService)
+	api.HandleFunc("DELETE /api/services/{id}", s.deleteService)
+	api.HandleFunc("PUT /api/services/{id}/secret/{field}", s.putSecret)
+	api.HandleFunc("POST /api/services/{id}/spec", s.importSpec)
+	api.HandleFunc("GET /api/services/{id}/tree", s.tree)
+	api.HandleFunc("PUT /api/services/{id}/rules", s.putRules)
+	api.HandleFunc("POST /api/services/{id}/check", s.check)
+	api.HandleFunc("DELETE /api/services/{id}/discovered", s.clearDiscovered)
+	api.HandleFunc("POST /api/services/{id}/probe", s.probe)
+	api.HandleFunc("POST /api/services/{id}/suggested/approve", s.approveSuggested)
+	api.HandleFunc("POST /api/services/{id}/suggested/dismiss", s.dismissSuggested)
+	api.HandleFunc("GET /api/keys", s.listKeys)
+	api.HandleFunc("POST /api/keys", s.createKey)
+	api.HandleFunc("DELETE /api/keys/{id}", s.revokeKey)
+	api.HandleFunc("GET /api/audit", s.audit)
+
+	cop := http.NewCrossOriginProtection()
+	apiH := cop.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if (r.Method == "POST" || r.Method == "PUT" || r.Method == "PATCH") && !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+			fail(w, 415, errors.New("content-type must be application/json"))
+			return
+		}
+		if r.URL.Path != "/api/login" && !s.authed(r) {
+			fail(w, 401, errors.New("login required"))
+			return
+		}
+		api.ServeHTTP(w, r)
+	}))
+
+	sub, _ := fs.Sub(webFS, "web")
+	static := http.FileServerFS(sub)
+	root := http.NewServeMux()
+	root.Handle("/api/", apiH)
+	root.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
+	root.Handle("/", static)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("X-Frame-Options", "DENY")
+		root.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	cut := time.Now().Add(-time.Minute)
+	recent := s.fails[:0]
+	for _, t := range s.fails {
+		if t.After(cut) {
+			recent = append(recent, t)
+		}
+	}
+	s.fails = recent
+	tooMany := len(s.fails) >= 10
+	s.mu.Unlock()
+	if tooMany {
+		fail(w, 429, errors.New("too many failed logins, wait a minute"))
+		return
+	}
+	var in struct{ User, Password string }
+	if err := readJSON(r, &in); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	u, _ := s.E.S.UserByName(in.User)
+	if u == nil || !CheckPassword(u.PwHash, in.Password) {
+		s.mu.Lock()
+		s.fails = append(s.fails, time.Now())
+		s.mu.Unlock()
+		time.Sleep(500 * time.Millisecond)
+		fail(w, 401, errors.New("wrong user or password"))
+		return
+	}
+	b := make([]byte, 32)
+	rand.Read(b)
+	tok := base64.RawURLEncoding.EncodeToString(b)
+	s.mu.Lock()
+	s.sessions[tok] = time.Now().Add(sessionTTL)
+	s.mu.Unlock()
+	http.SetCookie(w, &http.Cookie{Name: "kh_session", Value: tok, Path: "/", HttpOnly: true, Secure: s.secure(r),
+		SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie("kh_session"); err == nil {
+		s.mu.Lock()
+		delete(s.sessions, c.Value)
+		s.mu.Unlock()
+	}
+	http.SetCookie(w, &http.Cookie{Name: "kh_session", Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Server) transportKey(w http.ResponseWriter, r *http.Request) {
+	pub := s.E.Transport.PublicKey().Bytes()
+	writeJSON(w, 200, map[string]string{"alg": "ECDH-P256+HKDF-SHA256+A256GCM", "public_key": base64.RawURLEncoding.EncodeToString(pub),
+		"kid": s.E.KEK.ID})
+}
+
+func (s *Server) svc(w http.ResponseWriter, r *http.Request) *store.Service {
+	v, err := s.E.S.Service(s.E.Owner, r.PathValue("id"))
+	if err != nil {
+		fail(w, 500, err)
+		return nil
+	}
+	if v == nil {
+		fail(w, 404, errors.New("no such service"))
+		return nil
+	}
+	return v
+}
+
+func (s *Server) listServices(w http.ResponseWriter, r *http.Request) {
+	v, err := s.E.S.Services(s.E.Owner)
+	if err != nil {
+		fail(w, 500, err)
+		return
+	}
+	if v == nil {
+		v = []*store.Service{}
+	}
+	for _, x := range v {
+		if p, err := s.E.S.SuggestedList(x.ID); err == nil {
+			x.Pending = len(p)
+		}
+	}
+	writeJSON(w, 200, v)
+}
+
+func (s *Server) getService(w http.ResponseWriter, r *http.Request) {
+	if v := s.svc(w, r); v != nil {
+		writeJSON(w, 200, v)
+	}
+}
+
+func validName(n string) bool {
+	if n == "" || len(n) > 40 {
+		return false
+	}
+	for _, c := range n {
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Server) saveService(w http.ResponseWriter, r *http.Request) {
+	var in store.Service
+	if err := readJSON(r, &in); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	v := &in
+	if id := r.PathValue("id"); id != "" {
+		old := s.svc(w, r)
+		if old == nil {
+			return
+		}
+		in.ID, in.Ops = old.ID, old.Ops
+		if old.AuthType != in.AuthType || hostOf(old.BaseURL) != hostOf(in.BaseURL) {
+			// a new auth type or a new host invalidates stored secrets, so a
+			// typo or a misused session cannot send the token elsewhere
+			s.E.S.DB.Exec(`DELETE FROM credentials WHERE service_id=?`, old.ID)
+		}
+	} else {
+		in.ID = ""
+	}
+	v.OwnerID = s.E.Owner
+	v.Name = strings.ToLower(strings.TrimSpace(v.Name))
+	if !validName(v.Name) {
+		fail(w, 400, errors.New("name: 1-40 chars of a-z, 0-9, - or _"))
+		return
+	}
+	if _, ok := core.SecretFields[v.AuthType]; !ok {
+		fail(w, 400, errors.New("auth_type must be bearer, header, query, basic or none"))
+		return
+	}
+	if (v.AuthType == "header" || v.AuthType == "query") && strings.TrimSpace(v.AuthName) == "" {
+		fail(w, 400, errors.New("auth_name is required for header and query auth"))
+		return
+	}
+	if v.MaxRespKB <= 0 {
+		v.MaxRespKB = 1024
+	}
+	if v.MaxRespKB > 10240 {
+		v.MaxRespKB = 10240
+	}
+	if v.TimeoutS <= 0 || v.TimeoutS > 300 {
+		v.TimeoutS = 30
+	}
+	v.BaseURL = strings.TrimRight(strings.TrimSpace(v.BaseURL), "/")
+	if _, err := proxy.ValidateBaseURL(v); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	if err := proxy.ValidateExtraHeaders(v); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	if err := s.E.S.SaveService(v); err != nil {
+		if strings.Contains(err.Error(), "UNIQUE") {
+			err = errors.New("a service with that name exists")
+		}
+		fail(w, 400, err)
+		return
+	}
+	s.E.P.Forget(v.ID)
+	out, _ := s.E.S.Service(s.E.Owner, v.ID)
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) deleteService(w http.ResponseWriter, r *http.Request) {
+	v := s.svc(w, r)
+	if v == nil {
+		return
+	}
+	s.E.S.DeleteService(s.E.Owner, v.ID)
+	s.E.P.Forget(v.ID)
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// putSecret takes either {"envelope":{...}} (sealed in the browser) or {"value":"..."}.
+// Secrets are write-only: no endpoint ever returns them.
+func (s *Server) putSecret(w http.ResponseWriter, r *http.Request) {
+	v := s.svc(w, r)
+	if v == nil {
+		return
+	}
+	field := r.PathValue("field")
+	var in struct {
+		Envelope *seal.TransportEnvelope `json:"envelope"`
+		Value    *string                 `json:"value"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	var plain []byte
+	switch {
+	case in.Envelope != nil:
+		p, err := seal.OpenTransport(s.E.Transport, *in.Envelope, "credential:"+v.ID+":"+field)
+		if err != nil {
+			fail(w, 400, err)
+			return
+		}
+		plain = p
+	case in.Value != nil && !s.RequireEncrypted:
+		plain = []byte(*in.Value)
+	default:
+		fail(w, 400, errors.New("send an encrypted envelope (plaintext secrets are disabled)"))
+		return
+	}
+	if len(plain) == 0 || len(plain) > 16<<10 {
+		fail(w, 400, errors.New("secret must be 1 byte to 16 KB"))
+		return
+	}
+	if err := s.E.SetSecret(v, field, plain); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "encrypted_in_transit": in.Envelope != nil})
+}
+
+func (s *Server) importSpec(w http.ResponseWriter, r *http.Request) {
+	v := s.svc(w, r)
+	if v == nil {
+		return
+	}
+	var in struct {
+		Text string `json:"text"`
+		URL  string `json:"url"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	doc := []byte(in.Text)
+	if in.URL != "" {
+		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+		defer cancel()
+		d, err := s.E.P.Fetch(ctx, v, in.URL, 20<<20)
+		if err != nil {
+			fail(w, 400, err)
+			return
+		}
+		doc = d
+	}
+	res, err := spec.Parse(doc)
+	if err != nil {
+		fail(w, 400, err)
+		return
+	}
+	v.Ops = res.Ops
+	if err := s.E.S.SaveService(v); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"title": res.Title, "version": res.Version, "operations": len(res.Ops), "server": res.Server, "base_path": res.BasePath})
+}
+
+func (s *Server) tree(w http.ResponseWriter, r *http.Request) {
+	v := s.svc(w, r)
+	if v == nil {
+		return
+	}
+	rs, _ := s.E.S.Rules(v.ID)
+	disc, _ := s.E.S.DiscoveredList(v.ID)
+	sug, _ := s.E.S.SuggestedList(v.ID)
+	ops := v.Ops
+	if ops == nil {
+		ops = []store.Op{}
+	}
+	writeJSON(w, 200, map[string]any{"service": v, "ops": ops, "rules": rs, "discovered": disc, "suggested": sug})
+}
+
+func (s *Server) putRules(w http.ResponseWriter, r *http.Request) {
+	v := s.svc(w, r)
+	if v == nil {
+		return
+	}
+	var in []rules.Rule
+	if err := readJSON(r, &in); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	seen := map[string]bool{}
+	out := make([]rules.Rule, 0, len(in))
+	for _, x := range in {
+		x.Method = strings.ToUpper(strings.TrimSpace(x.Method))
+		if x.Method != "*" {
+			if _, err := rules.NormMethod(x.Method); err != nil || x.Method == "HEAD" {
+				fail(w, 400, fmt.Errorf("rule method %q", x.Method))
+				return
+			}
+		}
+		if err := rules.ValidatePattern(x.Pattern); err != nil {
+			fail(w, 400, fmt.Errorf("rule %s: %w", x.Pattern, err))
+			return
+		}
+		if x.Effect != rules.Allow && x.Effect != rules.Deny {
+			fail(w, 400, errors.New("effect must be allow or deny"))
+			return
+		}
+		k := x.Method + " " + x.Pattern
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, rules.Rule{Method: x.Method, Pattern: x.Pattern, Effect: x.Effect})
+	}
+	if err := s.E.S.ReplaceRules(r.Context(), v.ID, out); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	rs, _ := s.E.S.Rules(v.ID)
+	writeJSON(w, 200, rs)
+}
+
+func (s *Server) check(w http.ResponseWriter, r *http.Request) {
+	v := s.svc(w, r)
+	if v == nil {
+		return
+	}
+	var in struct{ Method, Path string }
+	if err := readJSON(r, &in); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	m, err := rules.NormMethod(in.Method)
+	if err != nil {
+		writeJSON(w, 200, map[string]string{"decision": "deny", "why": err.Error()})
+		return
+	}
+	p, err := rules.Canonical(in.Path)
+	if err != nil {
+		writeJSON(w, 200, map[string]string{"decision": "deny", "why": "path rejected: " + err.Error()})
+		return
+	}
+	rs, _ := s.E.S.Rules(v.ID)
+	x := rules.Decide(rs, m, p, v.CaseInsensitive)
+	if x == nil {
+		writeJSON(w, 200, map[string]string{"decision": "deny", "why": "no rule matches (default deny)"})
+		return
+	}
+	writeJSON(w, 200, map[string]string{"decision": string(x.Effect), "why": x.Method + " " + x.Pattern})
+}
+
+func (s *Server) clearDiscovered(w http.ResponseWriter, r *http.Request) {
+	if v := s.svc(w, r); v != nil {
+		s.E.S.ClearDiscovered(v.ID)
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	}
+}
+
+func (s *Server) listKeys(w http.ResponseWriter, r *http.Request) {
+	k, err := s.E.S.AgentKeys(s.E.Owner)
+	if err != nil {
+		fail(w, 500, err)
+		return
+	}
+	writeJSON(w, 200, k)
+}
+
+func (s *Server) createKey(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Name string }
+	if err := readJSON(r, &in); err != nil || strings.TrimSpace(in.Name) == "" || len(in.Name) > 60 {
+		fail(w, 400, errors.New("name required (max 60 chars)"))
+		return
+	}
+	plain, k := mcpsrv.NewAgentKey(s.E.Owner, strings.TrimSpace(in.Name))
+	if err := s.E.S.AddAgentKey(k); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	writeJSON(w, 200, map[string]string{"id": k.ID, "name": k.Name, "key": plain})
+}
+
+func (s *Server) revokeKey(w http.ResponseWriter, r *http.Request) {
+	s.E.S.RevokeAgentKey(s.E.Owner, r.PathValue("id"))
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Server) audit(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	if limit <= 0 || limit > 1000 {
+		limit = 200
+	}
+	a, err := s.E.S.AuditList(s.E.Owner, q.Get("service"), q.Get("decision"), limit)
+	if err != nil {
+		fail(w, 500, err)
+		return
+	}
+	writeJSON(w, 200, a)
+}
+
+// Bootstrap makes sure the admin user exists. A password from the
+// environment always wins; otherwise one is generated and logged once.
+func Bootstrap(e *core.Engine, user, password string) error {
+	u, err := e.S.UserByName(user)
+	if err != nil {
+		return err
+	}
+	switch {
+	case password != "":
+		if u == nil || !CheckPassword(u.PwHash, password) {
+			u, err = e.S.UpsertUser(user, HashPassword(password))
+		}
+	case u == nil:
+		b := make([]byte, 15)
+		rand.Read(b)
+		pw := base64.RawURLEncoding.EncodeToString(b)
+		u, err = e.S.UpsertUser(user, HashPassword(pw))
+		log.Printf("created admin user %q with generated password: %s (set SPAREKEY_ADMIN_PASSWORD_FILE to manage it)", user, pw)
+	}
+	if err != nil {
+		return err
+	}
+	e.Owner = u.ID
+	return nil
+}
+
+type suggestedReq struct {
+	Items []store.Suggested `json:"items"`
+	All   bool              `json:"all"`
+}
+
+// approveSuggested turns the chosen suggestions into exact allow rules and
+// removes them from the review list. Only reachable from the admin UI.
+func (s *Server) approveSuggested(w http.ResponseWriter, r *http.Request) {
+	v := s.svc(w, r)
+	if v == nil {
+		return
+	}
+	var in suggestedReq
+	if err := readJSON(r, &in); err != nil || len(in.Items) == 0 {
+		fail(w, 400, errors.New("items required"))
+		return
+	}
+	pending, _ := s.E.S.SuggestedList(v.ID)
+	isPending := map[string]bool{}
+	for _, x := range pending {
+		isPending[x.Method+" "+x.Path] = true
+	}
+	rs, err := s.E.S.Rules(v.ID)
+	if err != nil {
+		fail(w, 500, err)
+		return
+	}
+	for _, x := range in.Items {
+		k := x.Method + " " + x.Path
+		if !isPending[k] {
+			fail(w, 400, fmt.Errorf("%s is not in the suggestion list", k))
+			return
+		}
+		replaced := false
+		for i := range rs {
+			if rs[i].Method == x.Method && rs[i].Pattern == x.Path {
+				rs[i].Effect, replaced = rules.Allow, true
+			}
+		}
+		if !replaced {
+			rs = append(rs, rules.Rule{Method: x.Method, Pattern: x.Path, Effect: rules.Allow})
+		}
+	}
+	if err := s.E.S.ReplaceRules(r.Context(), v.ID, rs); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	s.E.S.RemoveSuggested(v.ID, in.Items)
+	for _, x := range in.Items {
+		s.E.S.Undecline(v.ID, x.Method, x.Path)
+	}
+	writeJSON(w, 200, map[string]int{"approved": len(in.Items)})
+}
+
+func (s *Server) dismissSuggested(w http.ResponseWriter, r *http.Request) {
+	v := s.svc(w, r)
+	if v == nil {
+		return
+	}
+	var in suggestedReq
+	if err := readJSON(r, &in); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	items := in.Items
+	if in.All {
+		items = nil
+	} else if len(items) == 0 {
+		fail(w, 400, errors.New("items or all required"))
+		return
+	}
+	if err := s.E.S.Decline(v.ID, items); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	if err := s.E.S.RemoveSuggested(v.ID, items); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// probe is "Test connection": one GET with the credential injected; returns
+// status, timing and a hint, never the body.
+func (s *Server) probe(w http.ResponseWriter, r *http.Request) {
+	v := s.svc(w, r)
+	if v == nil {
+		return
+	}
+	var in struct {
+		Path string `json:"path"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	writeJSON(w, 200, s.E.Probe(r.Context(), v, in.Path))
+}
+
+func hostOf(u string) string {
+	p, err := url.Parse(strings.TrimSpace(u))
+	if err != nil {
+		return u
+	}
+	return strings.ToLower(p.Host)
+}

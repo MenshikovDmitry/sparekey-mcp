@@ -1,0 +1,252 @@
+// Package mcpsrv exposes the engine as a stateless Streamable HTTP MCP server.
+package mcpsrv
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/auth"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"sparekey-mcp/internal/core"
+	"sparekey-mcp/internal/store"
+)
+
+// NewAgentKey returns the plaintext key (shown once) and its stored record.
+func NewAgentKey(owner, name string) (string, *store.AgentKey) {
+	id := strings.ToLower(store.NewID())
+	b := make([]byte, 32)
+	rand.Read(b)
+	plain := "kh_" + id + "_" + base64.RawURLEncoding.EncodeToString(b)
+	sum := sha256.Sum256([]byte(plain))
+	return plain, &store.AgentKey{ID: id, OwnerID: owner, Name: name, Hash: hex.EncodeToString(sum[:])}
+}
+
+func verifier(s *store.Store) auth.TokenVerifier {
+	return func(ctx context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
+		parts := strings.SplitN(token, "_", 3)
+		if len(parts) != 3 || parts[0] != "kh" {
+			return nil, auth.ErrInvalidToken
+		}
+		k, err := s.AgentKey(parts[1])
+		if err != nil || k == nil || k.Revoked {
+			return nil, auth.ErrInvalidToken
+		}
+		sum := sha256.Sum256([]byte(token))
+		want, _ := hex.DecodeString(k.Hash)
+		if subtle.ConstantTimeCompare(sum[:], want) != 1 {
+			return nil, auth.ErrInvalidToken
+		}
+		go s.TouchAgentKey(k.ID)
+		return &auth.TokenInfo{UserID: k.Name, Expiration: time.Now().Add(time.Hour), Extra: map[string]any{"key_id": k.ID}}, nil
+	}
+}
+
+func agentName(req *mcp.CallToolRequest) string {
+	if req.Extra != nil && req.Extra.TokenInfo != nil {
+		name := req.Extra.TokenInfo.UserID
+		if id, ok := req.Extra.TokenInfo.Extra["key_id"].(string); ok && len(id) > 6 {
+			name += " #" + id[len(id)-6:] // key names need not be unique
+		}
+		return name
+	}
+	return "unknown"
+}
+
+func text(v any) *mcp.CallToolResult {
+	return raw(renderCompact(toOrdered(v)))
+}
+
+func raw(s string) *mcp.CallToolResult {
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: s}}}
+}
+
+func keyID(req *mcp.CallToolRequest) string {
+	if req.Extra != nil && req.Extra.TokenInfo != nil {
+		if id, ok := req.Extra.TokenInfo.Extra["key_id"].(string); ok {
+			return id
+		}
+	}
+	return ""
+}
+
+func errResult(msg string) *mcp.CallToolResult {
+	return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: msg}}}
+}
+
+const (
+	pageSize  = 50 // operations per page
+	leafLimit = 25 // a group this small is listed as operations
+)
+
+type httpIn struct {
+	Service  string            `json:"service,omitempty" jsonschema:"service name from list_services"`
+	Method   string            `json:"method,omitempty" jsonschema:"GET, HEAD, POST, PUT, PATCH or DELETE"`
+	Path     string            `json:"path,omitempty" jsonschema:"path relative to the service base URL, starting with /; no query string"`
+	Query    map[string]any    `json:"query,omitempty" jsonschema:"query parameters"`
+	Headers  map[string]string `json:"headers,omitempty" jsonschema:"optional headers such as Accept or If-Match; auth headers are ignored"`
+	Body     any               `json:"body,omitempty" jsonschema:"request body: a JSON value, or a string sent as-is"`
+	Handle   string            `json:"handle,omitempty" jsonschema:"read more of an earlier oversized result; other request fields are then ignored"`
+	Pick     string            `json:"pick,omitempty" jsonschema:"JSON only: return just this part. Dotted path: key, index (0, -1), slice (0:20); a key after a list maps over it (data.0:10.attributes.name); {a,b.c} at the end picks several fields and gives a table with short column names (data.{id,attributes.name})"`
+	MaxChars int               `json:"max_chars,omitempty" jsonschema:"body budget in characters (default 6000)"`
+	Offset   int               `json:"offset,omitempty" jsonschema:"non-JSON bodies: start reading here"`
+}
+
+type searchIn struct {
+	Service string `json:"service,omitempty" jsonschema:"service name; * wildcards allowed (git*); omit for all services"`
+	Path    string `json:"path,omitempty" jsonschema:"path prefix, or a pattern with * wildcards (/repos/*/issues*)"`
+	Keyword string `json:"keyword,omitempty" jsonschema:"words to find in path, summary and parameters, all must match; * wildcards allowed (issue* comment)"`
+	Method  string `json:"method,omitempty" jsonschema:"only this HTTP method"`
+	Cursor  int    `json:"cursor,omitempty" jsonschema:"next_cursor from the previous page"`
+	Wait    int    `json:"wait,omitempty" jsonschema:"seconds (max 60) to wait for the user to review pending suggestions on this service before answering"`
+}
+
+type group struct {
+	Path    string `json:"path"`
+	Count   int    `json:"operations"`
+	Methods string `json:"methods"`
+}
+
+// browse filters ops to a path subtree and search words, then either lists them
+// or groups them by the next path segment. Single-group levels are skipped.
+func browse(ops []core.AllowedOp, prefix, search string) (string, []core.AllowedOp, []group) {
+	prefix = "/" + strings.Trim(prefix, "/")
+	under := func(p, pre string) bool { return pre == "/" || p == pre || strings.HasPrefix(p, pre+"/") }
+	var sel []core.AllowedOp
+	words := strings.Fields(strings.ToLower(search))
+	for _, op := range ops {
+		if !under(op.Path, prefix) {
+			continue
+		}
+		hay := strings.ToLower(op.Path + " " + op.Summary)
+		ok := true
+		for _, w := range words {
+			if !strings.Contains(hay, w) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			sel = append(sel, op)
+		}
+	}
+	if len(words) > 0 || len(sel) <= leafLimit {
+		return prefix, sel, nil
+	}
+	for {
+		var here []core.AllowedOp
+		gm := map[string]*group{}
+		var order []string
+		meth := map[string]map[string]int{}
+		for _, op := range sel {
+			rest := strings.TrimPrefix(op.Path, prefix)
+			if prefix == "/" {
+				rest = op.Path
+			}
+			segs := strings.Split(strings.Trim(rest, "/"), "/")
+			if rest == "" || segs[0] == "" {
+				here = append(here, op)
+				continue
+			}
+			k := strings.TrimRight(prefix, "/") + "/" + segs[0]
+			if gm[k] == nil {
+				gm[k] = &group{Path: k}
+				order = append(order, k)
+				meth[k] = map[string]int{}
+			}
+			gm[k].Count++
+			meth[k][op.Method]++
+		}
+		if len(order) == 1 && len(here) == 0 && gm[order[0]].Count > leafLimit {
+			prefix = order[0] // only one way down: go there directly
+			continue
+		}
+		sort.Strings(order)
+		out := make([]group, 0, len(order))
+		for _, k := range order {
+			g := gm[k]
+			var ms []string
+			for _, m := range []string{"GET", "POST", "PUT", "PATCH", "DELETE", "*"} {
+				if n := meth[k][m]; n > 0 {
+					ms = append(ms, fmt.Sprintf("%s %d", m, n))
+				}
+			}
+			g.Methods = strings.Join(ms, ", ")
+			out = append(out, *g)
+		}
+		return prefix, here, out
+	}
+}
+
+func newServer(e *core.Engine) *mcp.Server {
+	s := mcp.NewServer(&mcp.Implementation{Name: "sparekey", Version: "0.1.0"}, &mcp.ServerOptions{
+		Instructions: "sparekey calls the user's REST APIs with credentials you never see. Start with list_services, find endpoints with search, call them with http_request. If an endpoint you need is not allowed, propose it with suggest_paths; the user approves it in the sparekey UI. Output is compact: lists are tab-separated tables with a header row; columns identical in every row are listed once above as 'same in every row'; strings that look like numbers are quoted. In operations, params read name(in,req) and body{a*,b} lists body fields (* = required); only what the API spec declares is shown.",
+	})
+	mcp.AddTool(s, &mcp.Tool{Name: "list_services", Description: "List the APIs you can call, with how many operations each allows.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
+		func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
+			svcs, err := e.S.Services(e.Owner)
+			if err != nil {
+				return errResult(err.Error()), nil, nil
+			}
+			type item struct {
+				Name        string `json:"name"`
+				Description string `json:"description,omitempty"`
+				BaseURL     string `json:"base_url"`
+				Allowed     int    `json:"allowed_operations"`
+				HasSpec     bool   `json:"has_api_spec"`
+			}
+			out := []item{}
+			for _, v := range svcs {
+				ops, _ := e.AllowedOps(v, "", "")
+				out = append(out, item{v.Name, v.Description, v.BaseURL, len(ops), len(v.Ops) > 0})
+			}
+			return text(out), nil, nil
+		})
+	mcp.AddTool(s, &mcp.Tool{Name: "search", Description: "Find allowed operations. Filters are optional and take * wildcards. With just a service, small results list operations and large ones return path groups: pass a group as path to go down.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
+		func(ctx context.Context, req *mcp.CallToolRequest, in searchIn) (*mcp.CallToolResult, any, error) {
+			waitForReview(ctx, e, in)
+			res, err := search(e, in)
+			if err != nil {
+				return errResult(err.Error()), nil, nil
+			}
+			return text(res), nil, nil
+		})
+	mcp.AddTool(s, &mcp.Tool{Name: "http_request", Description: "Call an allowed operation; sparekey adds the credential. A body over budget is cut or outlined and comes with a handle: call again with handle plus pick (JSON) or offset (text) to read more without calling the API again."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in httpIn) (*mcp.CallToolResult, any, error) {
+			return httpRequest(ctx, e, req, in), nil, nil
+		})
+	mcp.AddTool(s, &mcp.Tool{Name: "suggest_paths", Description: "Propose endpoints the API has (from its docs, source or what you know) that are not allowed yet. This only adds them to the user's review list; each stays blocked until the user approves it (paths are reviewed one by one; check search for pending_user_review and declined_by_user).",
+		Annotations: &mcp.ToolAnnotations{IdempotentHint: true}},
+		func(ctx context.Context, req *mcp.CallToolRequest, in core.SuggestInput) (*mcp.CallToolResult, any, error) {
+			res, err := e.Suggest(agentName(req), in)
+			if err != nil {
+				var d *core.Denied
+				if errors.As(err, &d) {
+					return errResult(d.Msg), nil, nil
+				}
+				return errResult("sparekey: " + err.Error()), nil, nil
+			}
+			return text(res), nil, nil
+		})
+	return s
+}
+
+// Handler returns the /mcp handler with bearer agent-key auth.
+func Handler(e *core.Engine) http.Handler {
+	srv := newServer(e)
+	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv },
+		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	return auth.RequireBearerToken(verifier(e.S), nil)(h)
+}

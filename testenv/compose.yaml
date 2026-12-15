@@ -1,0 +1,23 @@
+# Local test environment: sparekey + a sample API on a private Docker network.
+# All tokens here are dummies.
+services:
+  sparekey:
+    image: sparekey-mcp:dev
+    environment:
+      SPAREKEY_MASTER_KEY_FILE: /run/secrets/master_key
+      SPAREKEY_ADMIN_PASSWORD_FILE: /run/secrets/admin_password
+      SPAREKEY_COOKIE_SECURE: "false"   # plain http in this test only
+    secrets: [master_key, admin_password]
+    volumes: [spdata:/data]
+    ports: ["127.0.0.1:8080:8080", "127.0.0.1:8081:8081"]
+  notes-api:
+    image: python:3.13-alpine
+    command: ["python", "-u", "/app/app.py"]
+    environment:
+      NOTES_TOKEN: dummy-notes-token-123
+    volumes: ["./notes-api:/app:ro"]
+secrets:
+  master_key: {file: ./secrets/master_key}
+  admin_password: {file: ./secrets/admin_password}
+volumes:
+  spdata: {}

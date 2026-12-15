@@ -1,0 +1,61 @@
+# Example only. Adjust namespace, storage and the client namespace label.
+# Create the secret yourself (sops, sealed-secrets, or kubectl):
+#   kubectl -n sparekey create secret generic sparekey \
+#     --from-literal=master_key="$(docker run --rm sparekey-mcp genkey)" \
+#     --from-literal=admin_password='choose-a-long-one'
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: sparekey-data, namespace: sparekey }
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 256Mi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: sparekey, namespace: sparekey }
+spec:
+  replicas: 1                     # SQLite: exactly one writer
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: sparekey } }
+  template:
+    metadata: { labels: { app: sparekey } }
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 65532, fsGroup: 65532, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: sparekey
+          image: ghcr.io/menshikovdmitry/sparekey-mcp:latest
+          env:
+            - { name: SPAREKEY_MASTER_KEY_FILE, value: /run/secrets/sparekey-mcp/master_key }
+            - { name: SPAREKEY_ADMIN_PASSWORD_FILE, value: /run/secrets/sparekey-mcp/admin_password }
+            - { name: SPAREKEY_REQUIRE_ENCRYPTED_SECRETS, value: "1" }   # admin UI served over https
+          ports: [{ name: mcp, containerPort: 8080 }, { name: admin, containerPort: 8081 }]
+          readinessProbe: { httpGet: { path: /healthz, port: mcp } }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 128Mi } }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: secrets, mountPath: /run/secrets/sparekey-mcp, readOnly: true }
+      volumes:
+        - { name: data, persistentVolumeClaim: { claimName: sparekey-data } }
+        - { name: secrets, secret: { secretName: sparekey, defaultMode: 0400 } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: sparekey, namespace: sparekey }
+spec:
+  selector: { app: sparekey }
+  ports: [{ name: mcp, port: 8080 }, { name: admin, port: 8081 }]
+---
+# Only the MCP gateway namespace may reach the MCP port. Expose the admin port
+# through your ingress with an auth layer in front (forward-auth / SSO).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: sparekey, namespace: sparekey }
+spec:
+  podSelector: { matchLabels: { app: sparekey } }
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mcp-gateway } } }]
+      ports: [{ port: 8080 }]
+    - from: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress } } }]
+      ports: [{ port: 8081 }]

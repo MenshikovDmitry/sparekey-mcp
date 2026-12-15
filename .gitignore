@@ -1,0 +1,8 @@
+testenv/secrets/
+vendor/
+/sparekey-mcp
+*.db
+testenv/firefly/http.conf.template
+*.key
+.env
+.env.*

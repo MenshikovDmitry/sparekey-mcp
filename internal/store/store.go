@@ -1,0 +1,562 @@
+// Package store is the SQLite persistence layer. Every user-owned table has
+// owner_id so the schema can grow to multi-user; the MVP has one user.
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/oklog/ulid/v2"
+	_ "modernc.org/sqlite"
+
+	"sparekey-mcp/internal/rules"
+)
+
+func NewID() string { return ulid.Make().String() }
+func now() int64    { return time.Now().UnixMilli() }
+
+type Store struct{ DB *sql.DB }
+
+const schema = `
+CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, pw_hash TEXT NOT NULL, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS services (
+  id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+  base_url TEXT NOT NULL, auth_type TEXT NOT NULL, auth_name TEXT NOT NULL DEFAULT '', auth_prefix TEXT NOT NULL DEFAULT '',
+  case_insensitive INTEGER NOT NULL DEFAULT 0, allow_private INTEGER NOT NULL DEFAULT 0, allow_http INTEGER NOT NULL DEFAULT 0,
+  ca_pem TEXT NOT NULL DEFAULT '', extra_headers TEXT NOT NULL DEFAULT '[]', ops TEXT NOT NULL DEFAULT '[]',
+  max_resp_kb INTEGER NOT NULL DEFAULT 1024, timeout_s INTEGER NOT NULL DEFAULT 30,
+  created INTEGER NOT NULL, updated INTEGER NOT NULL, UNIQUE(owner_id, name));
+CREATE TABLE IF NOT EXISTS credentials (
+  id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+  field TEXT NOT NULL, value_ct TEXT NOT NULL, updated INTEGER NOT NULL, UNIQUE(service_id, field));
+CREATE TABLE IF NOT EXISTS rules (
+  id TEXT PRIMARY KEY, service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+  agent_key_id TEXT, method TEXT NOT NULL, pattern TEXT NOT NULL, effect TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS rules_svc ON rules(service_id);
+CREATE TABLE IF NOT EXISTS agent_keys (
+  id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL, hash TEXT NOT NULL,
+  created INTEGER NOT NULL, last_used INTEGER, revoked INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS audit (
+  id TEXT PRIMARY KEY, ts INTEGER NOT NULL, owner_id TEXT NOT NULL, agent TEXT NOT NULL, service TEXT NOT NULL,
+  method TEXT NOT NULL, path TEXT NOT NULL, query TEXT NOT NULL DEFAULT '', decision TEXT NOT NULL,
+  rule TEXT NOT NULL DEFAULT '', status INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0,
+  resp_bytes INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS audit_ts ON audit(ts);
+CREATE TABLE IF NOT EXISTS discovered (
+  service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE, method TEXT NOT NULL, path TEXT NOT NULL,
+  hits INTEGER NOT NULL, last_seen INTEGER NOT NULL, PRIMARY KEY(service_id, method, path));
+CREATE TABLE IF NOT EXISTS suggested (
+  service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE, method TEXT NOT NULL, path TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '', agent TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL,
+  PRIMARY KEY(service_id, method, path));
+CREATE TABLE IF NOT EXISTS declined (
+  service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE, method TEXT NOT NULL, path TEXT NOT NULL,
+  at INTEGER NOT NULL, PRIMARY KEY(service_id, method, path));
+`
+
+func Open(path string) (*Store, error) {
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1) // SQLite: one writer; keeps things simple and safe
+	if _, err := db.Exec(schema); err != nil {
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
+	return &Store{DB: db}, nil
+}
+
+func (s *Store) GetMeta(k string) (string, error) {
+	var v string
+	err := s.DB.QueryRow(`SELECT v FROM meta WHERE k=?`, k).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return v, err
+}
+func (s *Store) SetMeta(k, v string) error {
+	_, err := s.DB.Exec(`INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, k, v)
+	return err
+}
+
+// ---- users ----
+
+type User struct{ ID, Name, PwHash string }
+
+func (s *Store) UserByName(name string) (*User, error) {
+	u := &User{}
+	err := s.DB.QueryRow(`SELECT id,name,pw_hash FROM users WHERE name=?`, name).Scan(&u.ID, &u.Name, &u.PwHash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return u, err
+}
+func (s *Store) UpsertUser(name, hash string) (*User, error) {
+	u, err := s.UserByName(name)
+	if err != nil {
+		return nil, err
+	}
+	if u == nil {
+		u = &User{ID: NewID(), Name: name}
+		_, err = s.DB.Exec(`INSERT INTO users(id,name,pw_hash,created) VALUES(?,?,?,?)`, u.ID, name, hash, now())
+	} else {
+		_, err = s.DB.Exec(`UPDATE users SET pw_hash=? WHERE id=?`, hash, u.ID)
+	}
+	u.PwHash = hash
+	return u, err
+}
+
+// ---- services ----
+
+type Op struct {
+	Method  string `json:"method"`
+	Path    string `json:"path"`
+	Summary string `json:"summary,omitempty"`
+	Params  string `json:"params,omitempty"` // compact "name(in,req)" list
+}
+
+type Service struct {
+	ID              string   `json:"id"`
+	OwnerID         string   `json:"-"`
+	Name            string   `json:"name"`
+	Description     string   `json:"description"`
+	BaseURL         string   `json:"base_url"`
+	AuthType        string   `json:"auth_type"`   // bearer | header | query | basic | none
+	AuthName        string   `json:"auth_name"`   // header or query param name
+	AuthPrefix      string   `json:"auth_prefix"` // e.g. "token " for header type
+	CaseInsensitive bool     `json:"case_insensitive"`
+	AllowPrivate    bool     `json:"allow_private"`
+	AllowHTTP       bool     `json:"allow_http"`
+	CAPEM           string   `json:"ca_pem"`
+	ExtraHeaders    []string `json:"extra_headers"`
+	Ops             []Op     `json:"-"`
+	OpsCount        int      `json:"ops_count"`
+	MaxRespKB       int      `json:"max_resp_kb"`
+	TimeoutS        int      `json:"timeout_s"`
+	Pending         int      `json:"pending,omitempty"` // suggestions waiting for review (list view only)
+	Secrets         []string `json:"secrets_set"`       // names of fields that hold a value; never the value
+}
+
+const svcCols = `id,owner_id,name,description,base_url,auth_type,auth_name,auth_prefix,case_insensitive,allow_private,allow_http,ca_pem,extra_headers,ops,max_resp_kb,timeout_s`
+
+func scanSvc(sc interface{ Scan(...any) error }) (*Service, error) {
+	v := &Service{}
+	var eh, ops string
+	if err := sc.Scan(&v.ID, &v.OwnerID, &v.Name, &v.Description, &v.BaseURL, &v.AuthType, &v.AuthName, &v.AuthPrefix,
+		&v.CaseInsensitive, &v.AllowPrivate, &v.AllowHTTP, &v.CAPEM, &eh, &ops, &v.MaxRespKB, &v.TimeoutS); err != nil {
+		return nil, err
+	}
+	json.Unmarshal([]byte(eh), &v.ExtraHeaders)
+	json.Unmarshal([]byte(ops), &v.Ops)
+	v.OpsCount = len(v.Ops)
+	return v, nil
+}
+
+func (s *Store) Services(owner string) ([]*Service, error) {
+	rows, err := s.DB.Query(`SELECT `+svcCols+` FROM services WHERE owner_id=? ORDER BY name`, owner)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Service
+	for rows.Next() {
+		v, err := scanSvc(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	for _, v := range out {
+		v.Secrets, _ = s.secretFields(v.ID)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) Service(owner, idOrName string) (*Service, error) {
+	v, err := scanSvc(s.DB.QueryRow(`SELECT `+svcCols+` FROM services WHERE owner_id=? AND (id=? OR name=?)`, owner, idOrName, idOrName))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err == nil {
+		v.Secrets, _ = s.secretFields(v.ID)
+	}
+	return v, err
+}
+
+func (s *Store) SaveService(v *Service) error {
+	eh, _ := json.Marshal(nonNil(v.ExtraHeaders))
+	ops, _ := json.Marshal(v.Ops)
+	if v.ID == "" {
+		v.ID = NewID()
+		_, err := s.DB.Exec(`INSERT INTO services(`+svcCols+`,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			v.ID, v.OwnerID, v.Name, v.Description, v.BaseURL, v.AuthType, v.AuthName, v.AuthPrefix, v.CaseInsensitive,
+			v.AllowPrivate, v.AllowHTTP, v.CAPEM, string(eh), string(ops), v.MaxRespKB, v.TimeoutS, now(), now())
+		return err
+	}
+	_, err := s.DB.Exec(`UPDATE services SET name=?,description=?,base_url=?,auth_type=?,auth_name=?,auth_prefix=?,case_insensitive=?,
+		allow_private=?,allow_http=?,ca_pem=?,extra_headers=?,ops=?,max_resp_kb=?,timeout_s=?,updated=? WHERE id=? AND owner_id=?`,
+		v.Name, v.Description, v.BaseURL, v.AuthType, v.AuthName, v.AuthPrefix, v.CaseInsensitive, v.AllowPrivate, v.AllowHTTP,
+		v.CAPEM, string(eh), string(ops), v.MaxRespKB, v.TimeoutS, now(), v.ID, v.OwnerID)
+	return err
+}
+
+func nonNil(a []string) []string {
+	if a == nil {
+		return []string{}
+	}
+	return a
+}
+
+func (s *Store) DeleteService(owner, id string) error {
+	_, err := s.DB.Exec(`DELETE FROM services WHERE id=? AND owner_id=?`, id, owner)
+	return err
+}
+
+// ---- credentials (values are ciphertext; sealing happens in the caller) ----
+
+func (s *Store) secretFields(svc string) ([]string, error) {
+	rows, err := s.DB.Query(`SELECT field FROM credentials WHERE service_id=? ORDER BY field`, svc)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var f string
+		rows.Scan(&f)
+		out = append(out, f)
+	}
+	return out, nil
+}
+
+// CredentialRowID returns the stable row id for (service, field), creating one if needed.
+func (s *Store) CredentialRowID(svc, field string) (string, bool, error) {
+	var id string
+	err := s.DB.QueryRow(`SELECT id FROM credentials WHERE service_id=? AND field=?`, svc, field).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return NewID(), false, nil
+	}
+	return id, true, err
+}
+
+func (s *Store) PutCredential(owner, svc, id, field, ct string) error {
+	_, err := s.DB.Exec(`INSERT INTO credentials(id,owner_id,service_id,field,value_ct,updated) VALUES(?,?,?,?,?,?)
+		ON CONFLICT(service_id,field) DO UPDATE SET value_ct=excluded.value_ct, updated=excluded.updated`, id, owner, svc, field, ct, now())
+	return err
+}
+
+type Cred struct{ ID, Field, CT string }
+
+func (s *Store) Credentials(svc string) ([]Cred, error) {
+	rows, err := s.DB.Query(`SELECT id,field,value_ct FROM credentials WHERE service_id=?`, svc)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Cred
+	for rows.Next() {
+		var c Cred
+		rows.Scan(&c.ID, &c.Field, &c.CT)
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+// ---- rules ----
+
+func (s *Store) Rules(svc string) ([]rules.Rule, error) {
+	rows, err := s.DB.Query(`SELECT id,method,pattern,effect FROM rules WHERE service_id=? AND agent_key_id IS NULL ORDER BY pattern,method`, svc)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []rules.Rule{}
+	for rows.Next() {
+		var r rules.Rule
+		rows.Scan(&r.ID, &r.Method, &r.Pattern, &r.Effect)
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+// ReplaceRules swaps the whole rule set for a service atomically.
+func (s *Store) ReplaceRules(ctx context.Context, svc string, rs []rules.Rule) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM rules WHERE service_id=? AND agent_key_id IS NULL`, svc); err != nil {
+		return err
+	}
+	for _, r := range rs {
+		if _, err := tx.Exec(`INSERT INTO rules(id,service_id,method,pattern,effect) VALUES(?,?,?,?,?)`, NewID(), svc, r.Method, r.Pattern, r.Effect); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// ---- agent keys ----
+
+type AgentKey struct {
+	ID       string `json:"id"`
+	OwnerID  string `json:"-"`
+	Name     string `json:"name"`
+	Hash     string `json:"-"`
+	Created  int64  `json:"created"`
+	LastUsed *int64 `json:"last_used"`
+	Revoked  bool   `json:"revoked"`
+}
+
+func (s *Store) AddAgentKey(k *AgentKey) error {
+	_, err := s.DB.Exec(`INSERT INTO agent_keys(id,owner_id,name,hash,created) VALUES(?,?,?,?,?)`, k.ID, k.OwnerID, k.Name, k.Hash, now())
+	return err
+}
+func (s *Store) AgentKey(id string) (*AgentKey, error) {
+	k := &AgentKey{}
+	err := s.DB.QueryRow(`SELECT id,owner_id,name,hash,created,last_used,revoked FROM agent_keys WHERE id=?`, id).
+		Scan(&k.ID, &k.OwnerID, &k.Name, &k.Hash, &k.Created, &k.LastUsed, &k.Revoked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return k, err
+}
+func (s *Store) TouchAgentKey(id string) {
+	s.DB.Exec(`UPDATE agent_keys SET last_used=? WHERE id=?`, now(), id)
+}
+func (s *Store) AgentKeys(owner string) ([]AgentKey, error) {
+	rows, err := s.DB.Query(`SELECT id,name,created,last_used,revoked FROM agent_keys WHERE owner_id=? ORDER BY created DESC`, owner)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []AgentKey{}
+	for rows.Next() {
+		var k AgentKey
+		rows.Scan(&k.ID, &k.Name, &k.Created, &k.LastUsed, &k.Revoked)
+		out = append(out, k)
+	}
+	return out, nil
+}
+func (s *Store) RevokeAgentKey(owner, id string) error {
+	_, err := s.DB.Exec(`UPDATE agent_keys SET revoked=1 WHERE id=? AND owner_id=?`, id, owner)
+	return err
+}
+
+// ---- audit and discovered paths ----
+
+type Audit struct {
+	ID         string `json:"id"`
+	TS         int64  `json:"ts"`
+	OwnerID    string `json:"-"`
+	Agent      string `json:"agent"`
+	Service    string `json:"service"`
+	Method     string `json:"method"`
+	Path       string `json:"path"`
+	Query      string `json:"query"`
+	Decision   string `json:"decision"` // allow | deny | error
+	Rule       string `json:"rule"`
+	Status     int    `json:"status"`
+	DurationMS int64  `json:"duration_ms"`
+	RespBytes  int    `json:"resp_bytes"`
+	Error      string `json:"error"`
+}
+
+func (s *Store) AddAudit(a *Audit) error {
+	a.ID, a.TS = NewID(), now()
+	_, err := s.DB.Exec(`INSERT INTO audit(id,ts,owner_id,agent,service,method,path,query,decision,rule,status,duration_ms,resp_bytes,error)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, a.ID, a.TS, a.OwnerID, a.Agent, a.Service, a.Method, a.Path, a.Query, a.Decision, a.Rule,
+		a.Status, a.DurationMS, a.RespBytes, a.Error)
+	return err
+}
+
+func (s *Store) AuditList(owner, service, decision string, limit int) ([]Audit, error) {
+	q := `SELECT id,ts,agent,service,method,path,query,decision,rule,status,duration_ms,resp_bytes,error FROM audit WHERE owner_id=?`
+	args := []any{owner}
+	if service != "" {
+		q += ` AND service=?`
+		args = append(args, service)
+	}
+	if decision != "" {
+		q += ` AND decision=?`
+		args = append(args, decision)
+	}
+	q += ` ORDER BY ts DESC, id DESC LIMIT ?`
+	args = append(args, limit)
+	rows, err := s.DB.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Audit{}
+	for rows.Next() {
+		var a Audit
+		rows.Scan(&a.ID, &a.TS, &a.Agent, &a.Service, &a.Method, &a.Path, &a.Query, &a.Decision, &a.Rule, &a.Status, &a.DurationMS, &a.RespBytes, &a.Error)
+		out = append(out, a)
+	}
+	return out, nil
+}
+
+const maxDiscovered = 500
+
+// Discover records a denied canonical path so the UI can offer to allow it.
+func (s *Store) Discover(svc, method, path string) {
+	var n int
+	s.DB.QueryRow(`SELECT count(*) FROM discovered WHERE service_id=?`, svc).Scan(&n)
+	if n >= maxDiscovered {
+		s.DB.Exec(`UPDATE discovered SET hits=hits+1,last_seen=? WHERE service_id=? AND method=? AND path=?`, now(), svc, method, path)
+		return
+	}
+	s.DB.Exec(`INSERT INTO discovered(service_id,method,path,hits,last_seen) VALUES(?,?,?,1,?)
+		ON CONFLICT(service_id,method,path) DO UPDATE SET hits=hits+1,last_seen=excluded.last_seen`, svc, method, path, now())
+}
+
+type Discovered struct {
+	Method   string `json:"method"`
+	Path     string `json:"path"`
+	Hits     int    `json:"hits"`
+	LastSeen int64  `json:"last_seen"`
+}
+
+func (s *Store) DiscoveredList(svc string) ([]Discovered, error) {
+	rows, err := s.DB.Query(`SELECT method,path,hits,last_seen FROM discovered WHERE service_id=? ORDER BY path`, svc)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Discovered{}
+	for rows.Next() {
+		var d Discovered
+		rows.Scan(&d.Method, &d.Path, &d.Hits, &d.LastSeen)
+		out = append(out, d)
+	}
+	return out, nil
+}
+func (s *Store) ClearDiscovered(svc string) error {
+	_, err := s.DB.Exec(`DELETE FROM discovered WHERE service_id=?`, svc)
+	return err
+}
+
+// ---- agent-suggested paths ----
+// Suggestions are inert: they never create rules. Only the admin UI turns one into a rule.
+
+const MaxSuggested = 100
+
+type Suggested struct {
+	Method  string `json:"method"`
+	Path    string `json:"path"`
+	Note    string `json:"note"`
+	Agent   string `json:"agent"`
+	Created int64  `json:"created"`
+}
+
+// AddSuggested inserts new suggestions, keeping existing ones as they are
+// (an agent cannot rewrite the note on a suggestion already waiting for review).
+// It returns how many were added and whether the per-service cap stopped it.
+func (s *Store) AddSuggested(svc, agent string, in []Suggested) (added int, full bool, err error) {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return 0, false, err
+	}
+	defer tx.Rollback()
+	var n int
+	if err := tx.QueryRow(`SELECT count(*) FROM suggested WHERE service_id=?`, svc).Scan(&n); err != nil {
+		return 0, false, err
+	}
+	for _, x := range in {
+		if n >= MaxSuggested {
+			full = true
+			break
+		}
+		r, err := tx.Exec(`INSERT INTO suggested(service_id,method,path,note,agent,created) VALUES(?,?,?,?,?,?)
+			ON CONFLICT(service_id,method,path) DO NOTHING`, svc, x.Method, x.Path, x.Note, agent, now())
+		if err != nil {
+			return 0, false, err
+		}
+		if c, _ := r.RowsAffected(); c > 0 {
+			added++
+			n++
+		}
+	}
+	return added, full, tx.Commit()
+}
+
+func (s *Store) SuggestedList(svc string) ([]Suggested, error) {
+	rows, err := s.DB.Query(`SELECT method,path,note,agent,created FROM suggested WHERE service_id=? ORDER BY path, method`, svc)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Suggested{}
+	for rows.Next() {
+		var x Suggested
+		rows.Scan(&x.Method, &x.Path, &x.Note, &x.Agent, &x.Created)
+		out = append(out, x)
+	}
+	return out, nil
+}
+
+// DeclinedFor is how long a dismissed suggestion is reported back to agents
+// and refused if suggested again.
+const DeclinedFor = 7 * 24 * 3600
+
+// Decline records dismissed suggestions so agents stop waiting for them.
+func (s *Store) Decline(svc string, items []Suggested) error {
+	if items == nil {
+		var err error
+		if items, err = s.SuggestedList(svc); err != nil {
+			return err
+		}
+	}
+	t := now()
+	s.DB.Exec(`DELETE FROM declined WHERE at < ?`, t-DeclinedFor)
+	for _, x := range items {
+		if _, err := s.DB.Exec(`INSERT INTO declined(service_id,method,path,at) VALUES(?,?,?,?)
+			ON CONFLICT(service_id,method,path) DO UPDATE SET at=excluded.at`, svc, x.Method, x.Path, t); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Undecline forgets a decline (the user allowed the path after all).
+func (s *Store) Undecline(svc, method, path string) {
+	s.DB.Exec(`DELETE FROM declined WHERE service_id=? AND method=? AND path=?`, svc, method, path)
+}
+
+// DeclinedList returns recent declines, newest first.
+func (s *Store) DeclinedList(svc string) ([]Suggested, error) {
+	rows, err := s.DB.Query(`SELECT method,path,at FROM declined WHERE service_id=? AND at >= ? ORDER BY at DESC, path`, svc, now()-DeclinedFor)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Suggested{}
+	for rows.Next() {
+		var x Suggested
+		rows.Scan(&x.Method, &x.Path, &x.Created)
+		out = append(out, x)
+	}
+	return out, nil
+}
+
+// RemoveSuggested deletes the given (method, path) pairs, or all suggestions when items is nil.
+func (s *Store) RemoveSuggested(svc string, items []Suggested) error {
+	if items == nil {
+		_, err := s.DB.Exec(`DELETE FROM suggested WHERE service_id=?`, svc)
+		return err
+	}
+	for _, x := range items {
+		if _, err := s.DB.Exec(`DELETE FROM suggested WHERE service_id=? AND method=? AND path=?`, svc, x.Method, x.Path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
