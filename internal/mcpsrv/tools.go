@@ -15,17 +15,25 @@ import (
 	"sparekey-mcp/internal/store"
 )
 
-const defaultMaxChars = 6000
+const (
+	defaultMaxChars = 6000
+	errorBodyChars  = 1500
+)
 
 // MaxOutputChars is the most an agent may ask for per call (SPAREKEY_MAX_OUTPUT_CHARS).
 var MaxOutputChars = 60000
 
-func glob(p string, anchored bool) *regexp.Regexp {
+const maxPattern = 200
+
+func glob(p string, anchored bool) (*regexp.Regexp, error) {
+	if len(p) > maxPattern {
+		return nil, fmt.Errorf("pattern longer than %d characters", maxPattern)
+	}
 	q := strings.ReplaceAll(regexp.QuoteMeta(strings.ToLower(p)), `\*`, ".*")
 	if anchored {
 		q = "^" + q + "$"
 	}
-	return regexp.MustCompile(q)
+	return regexp.Compile(q)
 }
 
 type searchRow struct {
@@ -43,13 +51,17 @@ func search(e *core.Engine, in searchIn) (any, error) {
 	}
 	var svcRe, pathRe *regexp.Regexp
 	if in.Service != "" {
-		svcRe = glob(in.Service, true)
+		if svcRe, err = glob(in.Service, true); err != nil {
+			return nil, fmt.Errorf("service: %w", err)
+		}
 	}
 	prefix := ""
 	if in.Path != "" {
 		p := "/" + strings.TrimLeft(in.Path, "/")
 		if strings.Contains(p, "*") {
-			pathRe = glob(p, true)
+			if pathRe, err = glob(p, true); err != nil {
+				return nil, fmt.Errorf("path: %w", err)
+			}
 		} else {
 			prefix = strings.TrimRight(p, "/")
 		}
@@ -62,7 +74,11 @@ func search(e *core.Engine, in searchIn) (any, error) {
 		if i == 8 {
 			break
 		}
-		words = append(words, glob(w, false))
+		re, err := glob(w, false)
+		if err != nil {
+			return nil, fmt.Errorf("keyword: %w", err)
+		}
+		words = append(words, re)
 	}
 	type hit struct {
 		svc *store.Service
@@ -197,8 +213,14 @@ func waitForReview(ctx context.Context, e *core.Engine, in searchIn) {
 		return
 	}
 	svc, err := e.S.Service(e.Owner, in.Service)
-	if err != nil {
+	if err != nil || svc == nil {
 		return
+	}
+	select {
+	case waitSlots <- struct{}{}:
+		defer func() { <-waitSlots }()
+	default:
+		return // too many agents waiting already; answer now
 	}
 	count := func() int { l, _ := e.S.SuggestedList(svc.ID); return len(l) }
 	start := count()
@@ -223,6 +245,9 @@ func waitForReview(ctx context.Context, e *core.Engine, in searchIn) {
 	}
 }
 
+// waitSlots caps how many search calls may wait for a review at once.
+var waitSlots = make(chan struct{}, 16)
+
 func budget(n int) int {
 	if n <= 0 {
 		return defaultMaxChars
@@ -231,6 +256,7 @@ func budget(n int) int {
 }
 
 func cutText(s string, offset, n int) (string, int) {
+	offset, n = max(offset, 0), max(n, 0)
 	if offset >= len(s) {
 		return "", len(s)
 	}
@@ -248,11 +274,14 @@ func cutText(s string, offset, n int) (string, int) {
 }
 
 func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, in httpIn) *mcp.CallToolResult {
+	in.Offset = max(in.Offset, 0)
 	render := renderCompact
 	kid := keyID(req)
 	var h *held
 	res := obj{}
 	truncated := false
+	status, errAt := 0, -1
+	var problem obj
 	if in.Handle != "" {
 		if h = handles.get(in.Handle, kid); h == nil {
 			return errResult("unknown or expired handle (handles last 10 minutes and only work for the key that made the call); call the endpoint again")
@@ -267,16 +296,17 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 		}
 		resp, err := e.Call(ctx, agentName(req), core.CallInput{Service: in.Service, Method: in.Method, Path: in.Path, Query: in.Query, Headers: in.Headers, Body: in.Body})
 		if err != nil {
-			var d *core.Denied
-			if errors.As(err, &d) {
-				return errResult(d.Msg)
-			}
-			return errResult("sparekey: " + err.Error())
+			return callErr(err)
 		}
 		ct := strings.ToLower(resp.Headers["Content-Type"])
 		h = &held{keyID: kid, service: in.Service, method: in.Method, path: in.Path, body: resp.Body, headers: resp.Headers,
-			isJSON: !resp.Truncated && resp.BodyEncoding == "" && strings.Contains(ct, "json")}
+			isJSON: !resp.Truncated && resp.BodyEncoding == "" && strings.Contains(ct, "json"), redact: resp.Redact}
+		status = resp.Status
 		res = append(res, kv{"status", resp.Status})
+		errAt = len(res)
+		if strings.Contains(ct, "json") && resp.Body == "" && resp.Status != 204 && resp.Status != 205 && resp.Status != 304 && resp.Status < 400 {
+			problem = errBlock("empty_body", "The API declared JSON but sent an empty body. The call may still have worked; check with a GET.", false)
+		}
 		hdr := obj{}
 		for _, k := range []string{"Location", "ETag", "Last-Modified", "Retry-After"} {
 			if v := resp.Headers[k]; v != "" {
@@ -303,6 +333,9 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 		truncated = resp.Truncated
 	}
 	mc := budget(in.MaxChars)
+	if status >= 400 && in.MaxChars <= 0 {
+		mc = errorBodyChars // error bodies stay short; the handle has the rest
+	}
 	stash := func() string {
 		if in.Handle != "" {
 			return in.Handle
@@ -317,7 +350,10 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 	if isJSON {
 		var err error
 		if parsed, err = decodeOrdered([]byte(h.body)); err != nil {
-			isJSON = false
+			isJSON, parsed = false, nil
+			if h.body != "" && status < 400 {
+				problem = errBlock("invalid_json", "The API declared JSON but the body does not parse (often an HTML error page or a cut body); it is shown as text.", false)
+			}
 		}
 	}
 	if isJSON {
@@ -325,14 +361,16 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 			res = append(res, kv{"paging", hint})
 		}
 		v, err := pick(parsed, in.Pick)
+		base := in.Pick
 		if err != nil {
+			base = ""
 			id := stash()
 			res = append(res, kv{"note", "pick failed: " + err.Error() + ". Try another pick with handle " + id + "."})
 			v = outline(parsed, 0, 2)
 		} else if miss := missingFields(v, in.Pick); len(miss) > 0 {
 			res = append(res, kv{"note", "missing or empty everywhere in the result: " + strings.Join(miss, ", ")})
 		}
-		f := fit(v, render, mc, in.Pick)
+		f := fit(v, render, mc, base)
 		bodyText = f.Text
 		switch {
 		case f.Shown != "":
@@ -353,12 +391,30 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 			res = append(res, kv{"note", fmt.Sprintf("Body is %d chars; showing %d-%d. Next: handle=%s offset=%d.", len(h.body), in.Offset, end, id, end)})
 		}
 	}
-	if truncated {
-		res = append(res, kv{"truncated", "the API sent more than this service's response size cap, so the body is cut. Ask the API for less (paging or filters)."})
+	if truncated && problem == nil {
+		problem = errBlock("truncated", "The API sent more than this service's response size cap, so the body is cut and may not parse. Ask the API for less (paging or filters).", false)
+	}
+	if errAt >= 0 {
+		var blk kv
+		switch {
+		case status >= 400:
+			blk = kv{"error", statusError(status, h.headers, parsed, h.body)}
+		case problem != nil:
+			blk = kv{"problem", problem}
+		}
+		if blk.K != "" {
+			res = append(res[:errAt], append(obj{blk}, res[errAt:]...)...)
+		}
 	}
 	out := renderCompact(res)
 	if out != "" {
 		out += "\n"
 	}
-	return raw(out + "body:\n" + bodyText)
+	// Last line of defence: whatever the shaping did (JSON decoding undoes
+	// \u escapes, paging hints re-encode query strings), redact again.
+	out, _ = h.redact.Apply(out + "body:\n" + bodyText)
+	if status >= 400 {
+		return errResult(out)
+	}
+	return raw(out)
 }

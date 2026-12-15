@@ -170,13 +170,17 @@ func params(root map[string]any, v any) []string {
 }
 
 // bodyFields summarises a JSON body schema as body{field*,other} (* = required).
-func bodyFields(root map[string]any, schema any) string {
+func bodyFields(root map[string]any, schema any) string { return bodyFieldsN(root, schema, 0) }
+
+// bodyFieldsN stops at a small depth so a self-referencing schema (an array
+// of itself) cannot recurse forever.
+func bodyFieldsN(root map[string]any, schema any, depth int) string {
 	sc := resolve(root, schema)
-	if sc == nil {
+	if sc == nil || depth > 8 {
 		return "body"
 	}
 	if items, ok := sc["items"]; ok && sc["type"] == "array" {
-		return "body[" + strings.TrimPrefix(bodyFields(root, items), "body") + "]"
+		return "body[" + strings.TrimPrefix(bodyFieldsN(root, items, depth+1), "body") + "]"
 	}
 	props, _ := sc["properties"].(map[string]any)
 	if len(props) == 0 {

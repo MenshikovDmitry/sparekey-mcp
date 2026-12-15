@@ -14,11 +14,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
-	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -90,6 +91,7 @@ type Response struct {
 	BodyEncoding string            `json:"body_encoding,omitempty"` // "base64" for binary
 	Truncated    bool              `json:"truncated,omitempty"`
 	Redacted     bool              `json:"redacted,omitempty"`
+	Redact       *Redactor         `json:"-"` // for every later view of this response
 	Bytes        int               `json:"-"`
 }
 
@@ -106,11 +108,54 @@ func New() *Proxy {
 	return &Proxy{AllowLoopback: os.Getenv("SPAREKEY_DEV_ALLOW_LOOPBACK") == "1", clients: map[string]*http.Client{}}
 }
 
-var cgnat = mustCIDR("100.64.0.0/10")
+var (
+	cgnat     = mustCIDR("100.64.0.0/10")
+	siteLocal = mustCIDR("fec0::/10")
+	nat64     = []*net.IPNet{mustCIDR("64:ff9b::/96"), mustCIDR("64:ff9b:1::/48")}
+	sixToFour = mustCIDR("2002::/16")
+	// Cloud metadata and host-agent addresses outside link-local. Never
+	// allowed, not even with "private/LAN address".
+	metadata = []net.IP{net.ParseIP("fd00:ec2::254"), net.ParseIP("100.100.100.200"), net.ParseIP("168.63.129.16")}
+)
 
 func mustCIDR(s string) *net.IPNet { _, n, _ := net.ParseCIDR(s); return n }
 
+// embeddedV4 returns the IPv4 address carried inside NAT64, 6to4 and the
+// old IPv4-compatible form, which reach IPv4 hosts through IPv6.
+func embeddedV4(ip net.IP) net.IP {
+	ip16 := ip.To16()
+	if ip.To4() != nil || ip16 == nil {
+		return nil
+	}
+	for _, n := range nat64 {
+		if n.Contains(ip) {
+			return net.IP(ip16[12:16])
+		}
+	}
+	if sixToFour.Contains(ip) {
+		return net.IP(ip16[2:6])
+	}
+	zero := true
+	for _, b := range ip16[:12] {
+		zero = zero && b == 0
+	}
+	if zero && !ip.Equal(net.IPv6loopback) && !ip.Equal(net.IPv6unspecified) {
+		return net.IP(ip16[12:16]) // ::a.b.c.d
+	}
+	return nil
+}
+
 func (p *Proxy) ipAllowed(ip net.IP, allowPrivate bool) error {
+	if v4 := embeddedV4(ip); v4 != nil {
+		if err := p.ipAllowed(v4, allowPrivate); err != nil {
+			return fmt.Errorf("address %s carries a blocked IPv4 address", ip)
+		}
+	}
+	for _, m := range metadata {
+		if ip.Equal(m) {
+			return fmt.Errorf("address %s is blocked (cloud metadata)", ip)
+		}
+	}
 	switch {
 	case ip.IsLinkLocalUnicast(), ip.IsLinkLocalMulticast(), ip.IsMulticast(), ip.IsUnspecified():
 		return fmt.Errorf("address %s is blocked (link-local/metadata/multicast)", ip)
@@ -118,7 +163,7 @@ func (p *Proxy) ipAllowed(ip net.IP, allowPrivate bool) error {
 		if !p.AllowLoopback {
 			return fmt.Errorf("address %s is blocked (loopback)", ip)
 		}
-	case ip.IsPrivate() || cgnat.Contains(ip):
+	case ip.IsPrivate() || cgnat.Contains(ip) || siteLocal.Contains(ip):
 		if !allowPrivate {
 			return fmt.Errorf("address %s is private; the user can allow it by ticking 'private/LAN address' in the service settings", ip)
 		}
@@ -154,7 +199,10 @@ func (p *Proxy) client(svc *store.Service) (*http.Client, error) {
 		if ip == nil {
 			return errors.New("dial target is not an IP")
 		}
-		return p.ipAllowed(ip, allowPrivate) // checked at connect time, after DNS: no rebinding gap
+		if err := p.ipAllowed(ip, allowPrivate); err != nil { // checked at connect time, after DNS: no rebinding gap
+			return &blockedAddr{err.Error()}
+		}
+		return nil
 	}}
 	tr := &http.Transport{
 		Proxy:               nil, // never send upstream traffic through an env proxy
@@ -191,12 +239,27 @@ func (p *Proxy) Forget(svcID string) {
 
 // Frameworks such as Laravel, Symfony and Rails turn POST ...?_method=DELETE
 // (or a _method body field) into another method, which would get around a
-// rule that allows only POST. Refuse those fields outright.
+// rule that allows only POST. Refuse those fields outright, under every
+// spelling PHP and Rack fold into the same name.
+func overrideKey(k string) bool {
+	k = strings.TrimLeft(k, " \t\r\n\x00")
+	if i := strings.IndexByte(k, '['); i > 0 {
+		k = k[:i] // _method[] and _method[x] read as _method
+	}
+	k = strings.NewReplacer(".", "_", " ", "_", "[", "_").Replace(strings.ToLower(strings.TrimRight(k, " ")))
+	switch k {
+	case "_method", "x_http_method_override", "x_method_override", "x_http_method":
+		return true
+	}
+	return false
+}
+
+var errOverride = &RequestError{Kind: "refused", Hint: "a _method field is not allowed (it changes the HTTP method past the rules); call the method you need directly"}
+
 func methodOverride(r Request) error {
-	bad := func(k string) bool { return strings.EqualFold(strings.TrimSpace(k), "_method") }
 	for k := range r.Query {
-		if bad(k) {
-			return errors.New("the _method parameter is not allowed (it changes the HTTP method); call the method you need directly")
+		if overrideKey(k) {
+			return errOverride
 		}
 	}
 	if len(r.Body) == 0 {
@@ -205,17 +268,47 @@ func methodOverride(r Request) error {
 	var m map[string]json.RawMessage
 	if json.Unmarshal(r.Body, &m) == nil {
 		for k := range m {
-			if bad(k) {
-				return errors.New("a _method body field is not allowed (it changes the HTTP method); call the method you need directly")
+			if overrideKey(k) {
+				return errOverride
 			}
 		}
 	}
-	if f, err := url.ParseQuery(string(r.Body)); err == nil {
-		for k := range f {
-			if bad(k) {
-				return errors.New("a _method form field is not allowed (it changes the HTTP method)")
+	// Form bodies: split on & and ; the way lenient parsers do, and keep
+	// going past bad escapes instead of giving up.
+	for _, part := range strings.FieldsFunc(string(r.Body), func(c rune) bool { return c == '&' || c == ';' }) {
+		k, _, _ := strings.Cut(part, "=")
+		if u, err := url.QueryUnescape(k); err == nil {
+			k = u
+		}
+		if overrideKey(k) {
+			return errOverride
+		}
+	}
+	ct := ""
+	for k, v := range r.Headers {
+		if strings.EqualFold(k, "Content-Type") {
+			ct = v
+		}
+	}
+	if mt, params, err := mime.ParseMediaType(ct); err == nil && strings.HasPrefix(mt, "multipart/") {
+		if params["boundary"] == "" {
+			return &RequestError{Kind: "bad_request", Hint: "multipart body without a boundary"}
+		}
+		mr := multipart.NewReader(bytes.NewReader(r.Body), params["boundary"])
+		for {
+			part, err := mr.NextPart()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				return &RequestError{Kind: "bad_request", Hint: "the multipart body could not be parsed"}
+			}
+			if overrideKey(part.FormName()) {
+				return errOverride
 			}
 		}
+	} else if strings.Contains(strings.ToLower(ct), "multipart") {
+		return &RequestError{Kind: "bad_request", Hint: "the multipart Content-Type could not be parsed"}
 	}
 	return nil
 }
@@ -263,7 +356,7 @@ func (p *Proxy) Do(ctx context.Context, svc *store.Service, sec Secrets, r Reque
 	}
 	u := &url.URL{Scheme: base.Scheme, Host: base.Host, Path: dec, RawPath: raw}
 	if u.EscapedPath() != raw {
-		return nil, errors.New("path would not be forwarded exactly as checked")
+		return nil, &RequestError{Kind: "bad_request", Hint: "path would not be forwarded exactly as checked"}
 	}
 	if err := methodOverride(r); err != nil {
 		return nil, err
@@ -271,7 +364,7 @@ func (p *Proxy) Do(ctx context.Context, svc *store.Service, sec Secrets, r Reque
 	q := url.Values{}
 	for k, vs := range r.Query {
 		if svc.AuthType == "query" && strings.EqualFold(k, svc.AuthName) {
-			return nil, fmt.Errorf("query parameter %q is reserved for the credential", k)
+			return nil, &RequestError{Kind: "refused", Hint: fmt.Sprintf("query parameter %q is reserved for the credential", k)}
 		}
 		for _, v := range vs {
 			q.Add(k, v)
@@ -283,7 +376,7 @@ func (p *Proxy) Do(ctx context.Context, svc *store.Service, sec Secrets, r Reque
 	u.RawQuery = q.Encode()
 
 	if len(r.Body) > 1<<20 {
-		return nil, errors.New("request body over 1 MB")
+		return nil, &RequestError{Kind: "too_large", Hint: "request body over 1 MB"}
 	}
 	var body io.Reader
 	if len(r.Body) > 0 {
@@ -329,9 +422,10 @@ func (p *Proxy) Do(ctx context.Context, svc *store.Service, sec Secrets, r Reque
 	if err != nil {
 		return nil, err
 	}
+	red := NewRedactor(svc, sec)
 	resp, err := c.Do(req)
 	if err != nil {
-		return nil, scrubErr(err, sec)
+		return nil, classify(err, c.Timeout, red)
 	}
 	defer resp.Body.Close()
 	max := svc.MaxRespKB
@@ -339,19 +433,24 @@ func (p *Proxy) Do(ctx context.Context, svc *store.Service, sec Secrets, r Reque
 		max = 1024
 	}
 	limit := int64(max) * 1024
-	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	// Read past the cap by the longest form a secret can take, so a secret
+	// that straddles the cap is redacted whole before the body is cut.
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+int64(red.MaxMatch())+1))
 	if err != nil {
-		return nil, scrubErr(err, sec)
+		ue := classify(err, c.Timeout, red)
+		if ue.Kind == "connection_reset" || ue.Kind == "network" {
+			ue.Kind, ue.Hint = "truncated_upstream", "The API started answering but the connection broke mid-body. Retrying may help."
+		}
+		return nil, ue
 	}
-	out := &Response{Status: resp.StatusCode, Headers: map[string]string{}, Bytes: len(data)}
-	if int64(len(data)) > limit {
-		data, out.Truncated = data[:limit], true
-	}
-	red := redactor(svc, sec)
+	out := &Response{Status: resp.StatusCode, Headers: map[string]string{}, Bytes: len(data), Redact: red}
 	for _, h := range outHeaders {
 		if v := resp.Header.Get(h); v != "" {
 			out.Headers[h] = v
 		}
+	}
+	if v := resp.Header.Get("Allow"); v != "" && resp.StatusCode == 405 {
+		out.Headers["Allow"] = v
 	}
 	for k, vs := range resp.Header {
 		for _, pfx := range outPrefixes {
@@ -361,18 +460,25 @@ func (p *Proxy) Do(ctx context.Context, svc *store.Service, sec Secrets, r Reque
 		}
 	}
 	for k, v := range out.Headers {
-		if nv := red(v); nv != v {
+		if nv, hit := red.Apply(v); hit {
 			out.Headers[k], out.Redacted = nv, true
 		}
 	}
-	if isText(resp.Header.Get("Content-Type"), data) {
-		s := string(data)
-		if ns := red(s); ns != s {
+	s, hit := red.Apply(string(data))
+	out.Redacted = out.Redacted || hit
+	if int64(len(data)) > limit {
+		out.Truncated = true
+		if int64(len(s)) > limit {
+			s = s[:limit]
+		}
+		if ns, hit := red.ScrubTail(s); hit {
 			s, out.Redacted = ns, true
 		}
+	}
+	if isText(resp.Header.Get("Content-Type"), []byte(s)) {
 		out.Body = s
 	} else {
-		out.Body, out.BodyEncoding = base64.StdEncoding.EncodeToString(data), "base64"
+		out.Body, out.BodyEncoding = base64.StdEncoding.EncodeToString([]byte(s)), "base64"
 	}
 	return out, nil
 }
@@ -388,43 +494,4 @@ func isText(ct string, data []byte) bool {
 		return !bytes.ContainsRune(data, 0)
 	}
 	return false
-}
-
-// redactor replaces every encoding of every secret we know of. Best effort:
-// an upstream that transforms the token (hashing, splitting) is not caught.
-func redactor(svc *store.Service, sec Secrets) func(string) string {
-	var needles []string
-	add := func(v string) {
-		if len(v) < 6 {
-			return
-		}
-		needles = append(needles, v, base64.StdEncoding.EncodeToString([]byte(v)), base64.RawURLEncoding.EncodeToString([]byte(v)),
-			url.QueryEscape(v), strings.TrimRight(base64.StdEncoding.EncodeToString([]byte(v)), "="))
-	}
-	for _, v := range sec {
-		add(v)
-	}
-	if svc.AuthType == "basic" {
-		add(sec["username"] + ":" + sec["password"])
-	}
-	sort.Slice(needles, func(i, j int) bool { return len(needles[i]) > len(needles[j]) })
-	return func(s string) string {
-		for _, n := range needles {
-			if n != "" {
-				s = strings.ReplaceAll(s, n, "[REDACTED]")
-			}
-		}
-		return s
-	}
-}
-
-func scrubErr(err error, sec Secrets) error {
-	msg := err.Error()
-	for _, v := range sec {
-		if len(v) >= 4 {
-			msg = strings.ReplaceAll(msg, v, "[REDACTED]")
-			msg = strings.ReplaceAll(msg, url.QueryEscape(v), "[REDACTED]")
-		}
-	}
-	return errors.New(msg)
 }

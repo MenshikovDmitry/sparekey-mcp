@@ -16,6 +16,8 @@ SPEC = {
         "/echo": {"get": {"summary": "Echo request headers"}},
         "/redirect": {"get": {"summary": "Redirects elsewhere"}},
         "/big": {"get": {"summary": "Large response"}},
+        "/errors/{code}": {"get": {"summary": "Answers with an error status"}},
+        "/leak/{how}": {"get": {"summary": "Echoes the token in a disguised form"}},
     },
 }
 
@@ -73,7 +75,48 @@ class H(BaseHTTPRequestHandler):
             return self.send(302, {"to": "elsewhere"}, {"Location": "http://evil.example/steal"})
         if parts == ["big"]:
             return self.send(200, {"data": "x" * 200000})
+        if len(parts) == 2 and parts[0] == "errors":
+            return self.error_case(parts[1])
+        if len(parts) == 2 and parts[0] == "leak":
+            return self.leak(parts[1])
         self.send(404, {"error": "no route", "path": p})
+
+    def raw(self, code, ctype, data, headers=None):
+        self.send_response(code)
+        if ctype:
+            self.send_header("Content-Type", ctype)
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def error_case(self, c):
+        if c == "422":
+            return self.send(422, {"message": "The given data was invalid.", "errors": {"amount": ["The amount must be positive."], "date": ["The date field is required."]}})
+        if c == "429":
+            return self.send(429, {"message": "Too Many Attempts."}, {"Retry-After": "30"})
+        if c == "503":
+            return self.raw(503, "text/html", b"<html><head><title>503 Service Unavailable</title></head><body>at /srv/app/server.py line 12</body></html>")
+        if c == "405":
+            return self.send(405, {"error": "method not allowed"}, {"Allow": "GET, POST"})
+        if c == "notjson":
+            return self.raw(200, "application/json", b"<html>oops</html>")
+        if c == "empty":
+            return self.raw(200, "application/json", b"")
+        if c.isdigit():
+            return self.send(int(c), {"error": "status " + c})
+        self.send(404, {"error": "no such case"})
+
+    def leak(self, how):
+        t = TOKEN
+        if how == "unicode":
+            return self.raw(200, "application/json", ('{"t":"' + "".join("\\u%04x" % ord(ch) for ch in t) + '"}').encode())
+        if how == "cap":  # the token straddles the 16 KB response cap
+            return self.raw(200, "text/plain", ("a" * (16384 - 10) + t + "b" * 100).encode())
+        if how == "hex":
+            return self.send(200, {"t": t.encode().hex()})
+        self.send(404, {"error": "no such case"})
 
     do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = route
 

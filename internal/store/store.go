@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/oklog/ulid/v2"
@@ -328,8 +329,12 @@ func (s *Store) AgentKey(id string) (*AgentKey, error) {
 	}
 	return k, err
 }
+
+// TouchAgentKey records use at most once a minute per key, so busy agents
+// don't turn every call into a database write.
 func (s *Store) TouchAgentKey(id string) {
-	s.DB.Exec(`UPDATE agent_keys SET last_used=? WHERE id=?`, now(), id)
+	t := now()
+	s.DB.Exec(`UPDATE agent_keys SET last_used=? WHERE id=? AND (last_used IS NULL OR last_used < ?)`, t, id, t-60_000)
 }
 func (s *Store) AgentKeys(owner string) ([]AgentKey, error) {
 	rows, err := s.DB.Query(`SELECT id,name,created,last_used,revoked FROM agent_keys WHERE owner_id=? ORDER BY created DESC`, owner)
@@ -375,6 +380,15 @@ func (s *Store) AddAudit(a *Audit) error {
 		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, a.ID, a.TS, a.OwnerID, a.Agent, a.Service, a.Method, a.Path, a.Query, a.Decision, a.Rule,
 		a.Status, a.DurationMS, a.RespBytes, a.Error)
 	return err
+}
+
+// PruneAudit deletes audit entries older than age.
+func (s *Store) PruneAudit(age time.Duration) (int64, error) {
+	r, err := s.DB.Exec(`DELETE FROM audit WHERE ts < ?`, now()-age.Milliseconds())
+	if err != nil {
+		return 0, err
+	}
+	return r.RowsAffected()
 }
 
 func (s *Store) AuditList(owner, service, decision string, limit int) ([]Audit, error) {
@@ -435,10 +449,16 @@ func (s *Store) DiscoveredList(svc string) ([]Discovered, error) {
 	for rows.Next() {
 		var d Discovered
 		rows.Scan(&d.Method, &d.Path, &d.Hits, &d.LastSeen)
+		// Rows from before wildcards were refused in paths could hold one;
+		// never offer those as cells to allow.
+		if strings.ContainsAny(d.Path, "*{}") {
+			continue
+		}
 		out = append(out, d)
 	}
 	return out, nil
 }
+
 func (s *Store) ClearDiscovered(svc string) error {
 	_, err := s.DB.Exec(`DELETE FROM discovered WHERE service_id=?`, svc)
 	return err

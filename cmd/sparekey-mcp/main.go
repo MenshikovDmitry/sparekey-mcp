@@ -68,10 +68,26 @@ func main() {
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		log.Fatal(err)
 	}
+	os.Chmod(dataDir, 0o700) // the image's /data predates the umask
 	st, err := store.Open(filepath.Join(dataDir, "sparekey.db"))
 	if err != nil {
 		log.Fatal(err)
 	}
+	for _, f := range []string{"sparekey.db", "sparekey.db-wal", "sparekey.db-shm"} {
+		os.Chmod(filepath.Join(dataDir, f), 0o600) // files from older versions
+	}
+	auditDays := 90
+	if v, err := strconv.Atoi(os.Getenv("SPAREKEY_AUDIT_DAYS")); err == nil && v > 0 {
+		auditDays = v
+	}
+	go func() {
+		for {
+			if n, err := st.PruneAudit(time.Duration(auditDays) * 24 * time.Hour); err == nil && n > 0 {
+				log.Printf("audit: removed %d entries older than %d days", n, auditDays)
+			}
+			time.Sleep(24 * time.Hour)
+		}
+	}()
 	e, err := core.New(st, kek)
 	if err != nil {
 		log.Fatal(err)
@@ -94,8 +110,12 @@ func main() {
 	mcpMux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 
 	servers := []*http.Server{
-		{Addr: env("SPAREKEY_MCP_ADDR", ":8080"), Handler: http.MaxBytesHandler(mcpMux, 2<<20), ReadHeaderTimeout: 10 * time.Second},
-		{Addr: env("SPAREKEY_ADMIN_ADDR", ":8081"), Handler: adm.Handler(), ReadHeaderTimeout: 10 * time.Second},
+		// WriteTimeout leaves room for a search that waits for review (60 s)
+		// plus the slowest upstream timeout.
+		{Addr: env("SPAREKEY_MCP_ADDR", ":8080"), Handler: http.MaxBytesHandler(mcpMux, 2<<20), ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout: 30 * time.Second, WriteTimeout: 200 * time.Second, IdleTimeout: 120 * time.Second},
+		{Addr: env("SPAREKEY_ADMIN_ADDR", ":8081"), Handler: adm.Handler(), ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout: 30 * time.Second, WriteTimeout: 120 * time.Second, IdleTimeout: 120 * time.Second},
 	}
 	for i, s := range servers {
 		name := []string{"mcp", "admin"}[i]

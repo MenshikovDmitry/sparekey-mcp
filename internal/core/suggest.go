@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode"
 
@@ -52,6 +53,8 @@ func cleanNote(s string) string {
 	return s
 }
 
+var templateSeg = regexp.MustCompile(`^\{[A-Za-z0-9_-]{1,64}\}$`)
+
 // suggestPath validates a proposed path: a concrete path or a template with
 // {name} segments; no globs.
 func suggestPath(p string) (string, error) {
@@ -70,7 +73,22 @@ func suggestPath(p string) (string, error) {
 	if len(segs) == 0 || strings.HasPrefix(segs[0], "{") {
 		return "", fmt.Errorf("the first path segment must be literal (e.g. /repos/{owner}), not a {variable}")
 	}
-	return rules.Canonical(p)
+	// A {name} must be a whole segment; check the rest as a concrete path.
+	concrete := make([]string, len(segs))
+	for i, seg := range segs {
+		if strings.ContainsAny(seg, "{}") {
+			if !templateSeg.MatchString(seg) {
+				return "", fmt.Errorf("segment %q: a {name} must be a whole segment of letters, digits, _ or -", seg)
+			}
+			concrete[i] = "x"
+		} else {
+			concrete[i] = seg
+		}
+	}
+	if _, err := rules.Canonical("/" + strings.Join(concrete, "/")); err != nil {
+		return "", err
+	}
+	return p, nil
 }
 
 // Suggest records proposed endpoints for review. It cannot create or change rules.

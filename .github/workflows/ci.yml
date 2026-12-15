@@ -16,5 +16,12 @@ jobs:
         run: test -z "$(gofmt -l $(git ls-files '*.go'))" || { gofmt -l $(git ls-files '*.go'); exit 1; }
       - run: go vet ./...
       - run: go test -race ./...
+      - name: fuzz (short)
+        run: |
+          go test ./internal/rules -run '^$' -fuzz FuzzCanonical -fuzztime 20s
+          go test ./internal/rules -run '^$' -fuzz FuzzDecide -fuzztime 20s
+          go test ./internal/mcpsrv -run '^$' -fuzz FuzzShape -fuzztime 20s
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
       - name: build
         run: CGO_ENABLED=0 go build -trimpath -o sparekey-mcp ./cmd/sparekey-mcp

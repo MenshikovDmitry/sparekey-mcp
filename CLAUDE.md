@@ -1,0 +1,103 @@
+# CLAUDE.md
+
+Notes for agents working on this repository. The README is for users; this
+file is for whoever changes the code.
+
+## What it is
+
+sparekey is a self-hosted MCP server that calls REST APIs for AI agents and
+injects the API credential server-side, so the agent never sees it. One Go
+binary, two listeners: MCP on :8080 (agent keys), admin UI and API on :8081
+(one admin user, cookie session). SQLite for storage.
+
+```
+agent ─MCP─▶ mcpsrv ─▶ core.Engine ─▶ rules (canonicalise, decide)
+                                   ├▶ store (rules, encrypted credentials, audit)
+                                   └▶ proxy ─HTTPS + token─▶ upstream API
+browser ─▶ admin (API + embedded web UI) ─▶ core / store
+```
+
+## Where things live
+
+| path | what |
+|---|---|
+| `cmd/sparekey-mcp/main.go` | startup, env config, listeners, `genkey`, audit pruning |
+| `internal/seal` | envelope encryption: master key (KEK), data keys, AES-256-GCM bound to row and field; browser-to-server ECDH envelopes |
+| `internal/store` | SQLite schema and queries: services, credentials, rules, suggestions, declined, discovered (tried) paths, audit, agent keys, users |
+| `internal/rules` | `Canonical` (path check), `NormMethod`, `ValidatePattern`, `Decide` (most specific rule wins, default deny) |
+| `internal/spec` | OpenAPI 3 / Swagger 2 import into operations with param and body summaries |
+| `internal/proxy` | the upstream call: URL building, header allowlists, `_method` refusal, address guard (dial-time IP check), size cap, `Redactor`, error classification (`UpstreamError`, `RequestError`) |
+| `internal/core` | `Engine`: `Call` (rules, secrets, proxy, audit), `AllowedOps`, `Suggest`, connection probe |
+| `internal/mcpsrv` | the four MCP tools, compact output (`shape.go`), handles for big results, agent-facing errors (`errs.go`) |
+| `internal/admin` | admin HTTP API, login and sessions, embedded UI in `web/` (plain JS and CSS, no build step) |
+| `testenv/` | docker compose test environment: sample API with nasty endpoints, MCP e2e, suggestion e2e, Playwright UI test |
+| `deploy/kubernetes/` | example manifest |
+
+## Invariants (do not break these)
+
+1. **Canonicalise, then forward exactly what was checked.** `rules.Canonical`
+   rejects anything two HTTP stacks could read differently (encoded `/` `.`
+   `%`, dot segments, `//`, `\`, `;`, `*`, `{`, `}`, non-ASCII). It never
+   "fixes" a path. `proxy.Do` refuses to send if the escaped path differs from
+   the checked one. Don't add normalisation that changes a path after the
+   rule decision.
+2. **Default deny.** No rule, or only a broad rule where a deny is more
+   specific, means deny. Suggestions are inert: `suggest_paths` only writes a
+   review list; only the admin UI creates rules.
+3. **The token never reaches an agent or a log.** Credentials are write-only in
+   the admin API. Everything upstream sends back goes through the service's
+   `Redactor` (headers, text and binary bodies, before the size cut), and
+   `http_request` runs it once more over the final rendered answer, including
+   handle reads. Audit rows hold no bodies and mask secret-looking query
+   values. Agent-facing errors carry a kind and a hint, never Go error text
+   with addresses.
+4. **Per-key isolation of handles.** A handle is bound to the agent key that
+   made the call, expires after 10 minutes, and every read re-checks the rules.
+5. **The agent controls only method, path, query, allowlisted headers and the
+   body.** Scheme, host, port, auth and the dial target come from the service
+   config; `Authorization`, `Cookie`, `Host`, forwarding and method-override
+   headers are never passed, and `_method` (any spelling PHP or Rack folds to
+   it) is refused in query, JSON, form and multipart bodies.
+6. **One bad call must not take the server down.** Tool handlers are wrapped in
+   `safe()`; user-supplied patterns are length-capped and compiled with
+   `regexp.Compile`.
+
+## Build, test, run
+
+```sh
+go build ./...
+go vet ./...
+go test -race ./...
+go test ./internal/rules  -run '^$' -fuzz FuzzCanonical -fuzztime 30s
+go test ./internal/rules  -run '^$' -fuzz FuzzDecide    -fuzztime 30s
+go test ./internal/mcpsrv -run '^$' -fuzz FuzzShape     -fuzztime 30s
+```
+
+End to end (Docker; see `testenv/README.md`):
+
+```sh
+cd testenv
+./build-image.sh                      # builds sparekey-mcp:dev
+docker compose up -d && KEY=$(./setup.sh | tail -1)
+KEY=$KEY node mcp-e2e.mjs             # needs @modelcontextprotocol/sdk installed
+```
+
+Admin login in the test environment is `admin` / `test-admin-pass-1`; every
+token there is a dummy. Never use real credentials in tests or fixtures.
+
+## Conventions
+
+- Go standard library first; dependencies are the MCP Go SDK, modernc SQLite,
+  `golang.org/x/crypto` and a YAML parser. Ask before adding one.
+- `gofmt`, `go vet` and `go test -race` must pass (CI enforces them).
+- Errors for agents: build them with `errorResult`/`errBlock` in
+  `internal/mcpsrv/errs.go` (kind, hint, retryable). Errors from the proxy are
+  typed (`proxy.UpstreamError`, `proxy.RequestError`); keep raw detail for the
+  audit log only.
+- Output for agents is compact text (`renderCompact`), sized by `fit`. Keep
+  tool descriptions short: they cost tokens on every agent turn.
+- Admin UI: plain DOM through the `h()` helper, `textContent` only (no
+  `innerHTML`), no inline scripts or external assets, so the strict CSP holds.
+- Every security fix gets a regression test next to the code it fixes
+  (`proxy_test.go`, `errs_test.go`, `shape_test.go`, `rules_test.go`).
+- Comments explain why, not what. Keep them short.

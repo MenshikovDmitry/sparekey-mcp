@@ -9,7 +9,7 @@ agent ──MCP──▶ (your MCP gateway, e.g. MetaMCP) ──MCP──▶ spa
                                                           sparekey :8081 ◀── you, in a browser
 ```
 
-Status: early MVP (v0.1). Single admin user. Not audited.
+Status: early MVP (v0.1). Single admin user. It has had an internal security review with fuzzing and an attack pass, not an independent audit.
 
 ## What the agent gets
 
@@ -22,7 +22,31 @@ Four MCP tools over Streamable HTTP (stateless, JSON responses):
 | `http_request` | `service`, `method`, `path`, optional `query`, `headers`, `body` → status, safe headers, body. `pick` returns part of a JSON body (`data.0:10.name`, or several fields as a table: `data.{id,attributes.name}`). |
 | `suggest_paths` | proposes endpoints the API has but you have not allowed yet. They land in the UI for you to allow or decline, one by one. |
 
-A denied call returns a plain error and shows up in the UI as an orange "tried" cell you can allow with one click.
+A denied call returns an error and shows up in the UI as an orange "tried" cell you can allow with one click.
+
+### Errors an agent can act on
+
+Every failure comes back in one shape, so the agent knows what happened and whether to try again:
+
+```
+status: 422
+error:
+  kind: validation
+  hint: The API rejected some fields. Fix them and send again.
+  retryable: false
+  message: The given data was invalid.
+  fields: amount: The amount must be positive.; date: The date field is required.
+```
+
+| kind | when |
+|---|---|
+| `denied` | sparekey's rules block the call (the hint points to `suggest_paths`) |
+| `refused`, `bad_request`, `too_large` | sparekey won't send it (e.g. a `_method` override, a reserved query parameter) |
+| `timeout`, `connection_refused`, `dns`, `tls`, `connection_reset`, `truncated_upstream`, `unreachable`, `blocked_address` | no answer from the API |
+| `auth` (401), `forbidden` (403), `not_found` (404), `method_not_allowed` (405, with the allowed methods), `conflict` (409), `validation` (422, with field errors), `rate_limited` (429, with `retry_after`), `api_error` (500), `api_unavailable` (502-504) | the API answered with an error |
+| `invalid_json`, `empty_body`, `truncated` (as `problem:`) | a 2xx answer whose body isn't what it claims |
+
+Field errors are read from the common shapes (Laravel/Rails, JSON:API, FastAPI, RFC 7807). Error bodies are kept short (1500 characters, the rest behind a handle), an HTML error page is reduced to its title, and sparekey's own errors never include internal addresses or stack traces.
 
 ### Output built for tokens
 
@@ -92,33 +116,36 @@ See `deploy/kubernetes/sparekey-mcp.yaml`: one replica (SQLite), `Recreate` stra
 | `SPAREKEY_REQUIRE_ENCRYPTED_SECRETS` | off | `1` = reject credentials not encrypted in the browser |
 | `SPAREKEY_COOKIE_SECURE` | `auto` | `true`/`false`/`auto` for the session cookie |
 | `SPAREKEY_MAX_OUTPUT_CHARS` | `60000` | the most characters one tool answer may carry when the agent raises `max_chars` (default answer budget is 6000) |
+| `SPAREKEY_AUDIT_DAYS` | `90` | audit log entries older than this are deleted daily |
 | `SPAREKEY_DEV_ALLOW_LOOPBACK` | off | `1` = allow upstreams on 127.0.0.0/8 (tests only) |
 
 ## Security model, plainly
 
 - **At rest:** each token is encrypted with AES-256-GCM using a data key; the data key is itself encrypted with the master key, which is never written to the database. Every ciphertext is bound to its row and field, so a value copied to another row will not decrypt.
 - **In the browser:** with https (or localhost) the token is encrypted to the server's public key (ECDH P-256 + AES-GCM) before it leaves the page. This keeps it out of request-body logs in proxies, ingress and browser HAR files. It does **not** protect against a compromised server, XSS, a malicious extension, or someone who can change the page's JavaScript. The server must decrypt the token to use it; that is the whole point of the proxy.
-- **On the way to the API:** the agent cannot set `Authorization`, `Cookie`, `Host`, forwarding or method-override headers, nor `_method` in the query or body; only an allowlist of request headers passes. Redirects are not followed. Responses are size-capped, `Set-Cookie` is dropped, only an allowlist of response headers comes back, and any echo of the token (raw, base64, URL-encoded, basic-auth form) is replaced with `[redacted]`.
-- **Network:** link-local and cloud-metadata addresses are always blocked; loopback is blocked; private/LAN addresses and plain http need an explicit per-service switch.
+- **On the way to the API:** the agent cannot set `Authorization`, `Cookie`, `Host`, forwarding or method-override headers, nor `_method` in the query or body; only an allowlist of request headers passes. Redirects are not followed. Responses are size-capped, `Set-Cookie` is dropped, only an allowlist of response headers comes back, and echoes of the token are replaced with `[REDACTED]`: raw, percent-encoded (any case), JSON-escaped, hex, base64 or base64url at any alignment (also `Bearer …` and basic-auth forms), in headers, text and binary bodies, at the size cap, and once more over the final answer. This is best effort: an API that hashes, splits or double-encodes the token can still leak it, and secrets shorter than 6 characters are not redacted.
+- **Network:** link-local and cloud-metadata addresses (including AWS IPv6, Alibaba and Azure ones) are always blocked, also when hidden in NAT64, 6to4 or IPv4-compatible IPv6; loopback is blocked; private/LAN addresses and plain http need an explicit per-service switch. Changing a service's host, scheme, auth type or name, or CA clears its stored credentials.
 - **Suggestions are inert.** `suggest_paths` only fills a review list (at most 100 per service, concrete paths only, no wildcards or `{param}` as the first segment). Only the admin UI turns a suggestion into a rule, and it asks for confirmation when you allow writes or deletes.
-- **Agent keys** are stored as SHA-256 hashes and compared in constant time. The admin password uses argon2id. Admin sessions are HttpOnly, SameSite=Strict cookies with cross-origin request protection and a strict CSP.
+- **Agent keys** are stored as SHA-256 hashes and compared in constant time. The admin password uses argon2id, with a per-address login limit and a cap on parallel checks. Admin sessions are HttpOnly, SameSite=Strict cookies with cross-origin request protection and a strict CSP.
 
-What sparekey does not do yet: OAuth for MCP clients, multiple users, per-agent rules in the UI, rate limits or approval prompts, master-key rotation. See `DECISIONS.md`.
+Known limits: rules cover the method and path only, so query-routed or GraphQL APIs need care; there is no per-agent-key rate limit yet; the login limit is per client address, so behind a reverse proxy it is shared by everyone; anyone who can write the database can point a service's token at another service.
+
+What sparekey does not do yet: OAuth for MCP clients, multiple users, per-agent rules in the UI, rate limits or approval prompts, master-key rotation.
 
 ## Development
 
 ```sh
-go test ./...            # crypto and rules tests
+go test ./...            # unit tests (crypto, rules, redaction, errors, shaping)
 go vet ./...
 cd testenv && ./build-image.sh && docker compose up -d && KEY=$(./setup.sh | tail -1)
-KEY=$KEY node mcp-e2e.mjs        # 33 end-to-end checks (needs @modelcontextprotocol/sdk)
+KEY=$KEY node mcp-e2e.mjs        # 52 end-to-end checks (needs @modelcontextprotocol/sdk)
 ```
 
-`testenv/` contains a tiny sample API with deliberately nasty endpoints (header echo, redirect to another host, huge response), optional Gitea and Firefly III compose files, the MCP end-to-end scripts and a Playwright UI test. See `testenv/README.md`. All tokens there are dummies.
+`testenv/` contains a tiny sample API with deliberately nasty endpoints (header echo, disguised token echoes, redirect to another host, huge response, error statuses), the MCP end-to-end scripts and a Playwright UI test. See `testenv/README.md`. All tokens there are dummies.
 
-CI (`.github/workflows/ci.yml`) runs gofmt, vet, `go test -race` and a build on every push and pull request. `.github/workflows/image.yml` builds a linux/amd64 + linux/arm64 image and pushes it to GHCR on `main` and on `v*` tags. To push somewhere else, set the repository variables `IMAGE_REGISTRY` and `IMAGE_NAME` and the secrets `REGISTRY_USERNAME` and `REGISTRY_PASSWORD`.
+CI (`.github/workflows/ci.yml`) runs gofmt, vet, `go test -race`, short fuzz runs, govulncheck and a build on every push and pull request. `.github/workflows/image.yml` builds a linux/amd64 + linux/arm64 image and pushes it to GHCR on `main` and on `v*` tags. To push somewhere else, set the repository variables `IMAGE_REGISTRY` and `IMAGE_NAME` and the secrets `REGISTRY_USERNAME` and `REGISTRY_PASSWORD`.
 
 ## Licence
 
-To be decided (see `DECISIONS.md`).
+Not chosen yet.
 

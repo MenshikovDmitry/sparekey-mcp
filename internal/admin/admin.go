@@ -14,6 +14,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -42,7 +43,7 @@ type Server struct {
 
 	mu       sync.Mutex
 	sessions map[string]time.Time
-	fails    []time.Time
+	fails    map[string][]time.Time // per client address, attempts in flight included
 }
 
 const sessionTTL = 12 * time.Hour
@@ -52,10 +53,19 @@ const sessionTTL = 12 * time.Hour
 func HashPassword(pw string) string {
 	salt := make([]byte, 16)
 	rand.Read(salt)
-	h := argon2.IDKey([]byte(pw), salt, 3, 64*1024, 2, 32)
+	// OWASP's argon2id baseline (46 MiB, t=1, p=1): strong, and small enough
+	// that the login semaphore keeps memory bounded.
+	h := argon2.IDKey([]byte(pw), salt, 1, 46*1024, 1, 32)
 	b := base64.RawStdEncoding
-	return fmt.Sprintf("$argon2id$v=19$m=65536,t=3,p=2$%s$%s", b.EncodeToString(salt), b.EncodeToString(h))
+	return fmt.Sprintf("$argon2id$v=19$m=47104,t=1,p=1$%s$%s", b.EncodeToString(salt), b.EncodeToString(h))
 }
+
+// argonSlots bounds concurrent password checks (each holds tens of MiB).
+var argonSlots = make(chan struct{}, 2)
+
+// dummyHash is checked for unknown users, so a wrong name costs as much time
+// as a wrong password.
+var dummyHash = HashPassword("sparekey-dummy-password")
 
 func CheckPassword(phc, pw string) bool {
 	parts := strings.Split(phc, "$")
@@ -64,7 +74,7 @@ func CheckPassword(phc, pw string) bool {
 	}
 	var m, t uint32
 	var p uint8
-	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &m, &t, &p); err != nil {
+	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &m, &t, &p); err != nil || m > 256*1024 || t > 10 || t < 1 || p < 1 || p > 8 {
 		return false
 	}
 	b := base64.RawStdEncoding
@@ -177,36 +187,87 @@ func (s *Server) Handler() http.Handler {
 	})
 }
 
+func clientAddr(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+const maxLoginFails = 10 // per client address per minute
+
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	ip := clientAddr(r)
+	now := time.Now()
+	// Count this attempt before checking the password, so parallel guesses
+	// can't all slip in under the limit; a success takes it back.
 	s.mu.Lock()
-	cut := time.Now().Add(-time.Minute)
-	recent := s.fails[:0]
-	for _, t := range s.fails {
-		if t.After(cut) {
-			recent = append(recent, t)
+	if s.fails == nil {
+		s.fails = map[string][]time.Time{}
+	}
+	for k, ts := range s.fails {
+		keep := ts[:0]
+		for _, t := range ts {
+			if t.After(now.Add(-time.Minute)) {
+				keep = append(keep, t)
+			}
+		}
+		if len(keep) == 0 {
+			delete(s.fails, k)
+		} else {
+			s.fails[k] = keep
 		}
 	}
-	s.fails = recent
-	tooMany := len(s.fails) >= 10
+	tooMany := len(s.fails[ip]) >= maxLoginFails
+	if !tooMany {
+		s.fails[ip] = append(s.fails[ip], now)
+	}
 	s.mu.Unlock()
 	if tooMany {
 		fail(w, 429, errors.New("too many failed logins, wait a minute"))
 		return
 	}
+	undo := func() {
+		s.mu.Lock()
+		ts := s.fails[ip]
+		for i, t := range ts {
+			if t.Equal(now) {
+				s.fails[ip] = append(ts[:i:i], ts[i+1:]...)
+				break
+			}
+		}
+		s.mu.Unlock()
+	}
 	var in struct{ User, Password string }
 	if err := readJSON(r, &in); err != nil {
+		undo()
 		fail(w, 400, err)
 		return
 	}
+	select {
+	case argonSlots <- struct{}{}:
+	case <-time.After(5 * time.Second):
+		undo()
+		fail(w, 429, errors.New("busy, try again"))
+		return
+	case <-r.Context().Done():
+		undo()
+		return
+	}
 	u, _ := s.E.S.UserByName(in.User)
-	if u == nil || !CheckPassword(u.PwHash, in.Password) {
-		s.mu.Lock()
-		s.fails = append(s.fails, time.Now())
-		s.mu.Unlock()
-		time.Sleep(500 * time.Millisecond)
+	hash := dummyHash
+	if u != nil {
+		hash = u.PwHash
+	}
+	ok := CheckPassword(hash, in.Password) && u != nil
+	<-argonSlots
+	if !ok {
+		time.Sleep(300 * time.Millisecond)
 		fail(w, 401, errors.New("wrong user or password"))
 		return
 	}
+	undo()
 	b := make([]byte, 32)
 	rand.Read(b)
 	tok := base64.RawURLEncoding.EncodeToString(b)
@@ -289,17 +350,20 @@ func (s *Server) saveService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := &in
+	wipe := false
 	if id := r.PathValue("id"); id != "" {
 		old := s.svc(w, r)
 		if old == nil {
 			return
 		}
 		in.ID, in.Ops = old.ID, old.Ops
-		if old.AuthType != in.AuthType || hostOf(old.BaseURL) != hostOf(in.BaseURL) {
-			// a new auth type or a new host invalidates stored secrets, so a
-			// typo or a misused session cannot send the token elsewhere
-			s.E.S.DB.Exec(`DELETE FROM credentials WHERE service_id=?`, old.ID)
-		}
+		// Anything that changes where or how the token travels invalidates
+		// stored secrets, so a typo or a misused session cannot send the
+		// token somewhere new: auth type or header/param name, scheme or
+		// host (which covers moving to plain http), or the custom CA.
+		wipe = old.AuthType != in.AuthType || !strings.EqualFold(old.AuthName, in.AuthName) ||
+			originOf(old.BaseURL) != originOf(strings.TrimRight(strings.TrimSpace(in.BaseURL), "/")) ||
+			strings.TrimSpace(old.CAPEM) != strings.TrimSpace(in.CAPEM)
 	} else {
 		in.ID = ""
 	}
@@ -341,6 +405,9 @@ func (s *Server) saveService(w http.ResponseWriter, r *http.Request) {
 		}
 		fail(w, 400, err)
 		return
+	}
+	if wipe {
+		s.E.S.DB.Exec(`DELETE FROM credentials WHERE service_id=?`, v.ID)
 	}
 	s.E.P.Forget(v.ID)
 	out, _ := s.E.S.Service(s.E.Owner, v.ID)
@@ -697,10 +764,10 @@ func (s *Server) probe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, s.E.Probe(r.Context(), v, in.Path))
 }
 
-func hostOf(u string) string {
+func originOf(u string) string {
 	p, err := url.Parse(strings.TrimSpace(u))
 	if err != nil {
 		return u
 	}
-	return strings.ToLower(p.Host)
+	return strings.ToLower(p.Scheme + "://" + p.Host)
 }

@@ -1,7 +1,7 @@
 package mcpsrv
 
 // Response shaping: keep what an agent reads small without losing its way to
-// the rest. Measured on Gitea and Firefly III responses (see DECISIONS.md):
+// the rest. Measured on real API list responses with Claude's tokenizer:
 // minified JSON is the baseline, YAML costs 5-9% more tokens, and the compact
 // form below costs 25-60% of minified JSON on list responses.
 
@@ -464,52 +464,70 @@ func writeCompact(b *strings.Builder, v any, ind string) {
 		for _, e := range x {
 			switch c := e.V.(type) {
 			case obj:
-				b.WriteString(ind + e.K + ":\n")
+				b.WriteString(ind + keyStr(e.K) + ":\n")
 				writeCompact(b, c, ind+"  ")
 				continue
 			case []any:
 				if objList(c) {
-					b.WriteString(ind + e.K + ":\n")
+					b.WriteString(ind + keyStr(e.K) + ":\n")
 					writeTable(b, c, ind+"  ")
 					continue
 				}
 			}
-			b.WriteString(ind + e.K + ": " + cell(e.V) + "\n")
+			b.WriteString(ind + keyStr(e.K) + ": " + cell(e.V) + "\n")
 		}
 	default:
 		b.WriteString(ind + cell(v) + "\n")
 	}
 }
 
+// keyStr prints a key as is unless it could be misread (empty, edge spaces,
+// control characters, tabs, newlines or a ": "), in which case it is quoted,
+// so an upstream cannot forge lines such as "note: ...".
+func keyStr(k string) string {
+	if k == "" || strings.TrimSpace(k) != k || strings.Contains(k, ": ") || strings.HasPrefix(k, `"`) {
+		return strconv.Quote(k)
+	}
+	for _, r := range k {
+		if r < 0x20 || r == 0x7f || r == '\u2028' || r == '\u2029' {
+			return strconv.Quote(k)
+		}
+	}
+	return k
+}
+
+const maxCols = 64
+
 func writeTable(b *strings.Builder, items []any, ind string) {
-	rows := make([]obj, len(items))
+	rows := make([]map[string]string, len(items))
 	var keys []string
 	seen := map[string]bool{}
 	for i, it := range items {
 		var f obj
 		flatten(it.(obj), "", &f)
-		rows[i] = f
+		m := make(map[string]string, len(f))
 		for _, e := range f {
+			m[e.K] = cell(e.V)
 			if !seen[e.K] {
 				seen[e.K] = true
 				keys = append(keys, e.K)
 			}
 		}
+		rows[i] = m
 	}
-	val := func(r obj, k string) string { v, _ := r.get(k); return cell(v) }
 	var same []string
 	var cols []string
 	for _, k := range keys {
-		first := val(rows[0], k)
+		first := rows[0][k]
 		eq := len(rows) > 2
 		for _, r := range rows[1:] {
-			if !eq || val(r, k) != first {
+			if !eq || r[k] != first {
 				eq = false
 				break
 			}
 		}
 		if eq {
-			same = append(same, k+"="+first)
+			same = append(same, keyStr(k)+"="+first)
 		} else {
 			cols = append(cols, k)
 		}
@@ -521,11 +539,20 @@ func writeTable(b *strings.Builder, items []any, ind string) {
 		b.WriteString(fmt.Sprintf("%s[%d rows, all identical]\n", ind, len(rows)))
 		return
 	}
-	b.WriteString(fmt.Sprintf("%s[%d rows] %s\n", ind, len(rows), strings.Join(cols, "\t")))
+	extra := ""
+	if len(cols) > maxCols {
+		extra = fmt.Sprintf(" (+%d more columns; pick the ones you need)", len(cols)-maxCols)
+		cols = cols[:maxCols]
+	}
+	head := make([]string, len(cols))
+	for i, k := range cols {
+		head[i] = keyStr(k)
+	}
+	b.WriteString(fmt.Sprintf("%s[%d rows] %s%s\n", ind, len(rows), strings.Join(head, "\t"), extra))
+	parts := make([]string, len(cols))
 	for _, r := range rows {
-		parts := make([]string, len(cols))
 		for i, k := range cols {
-			parts[i] = val(r, k)
+			parts[i] = r[k]
 		}
 		b.WriteString(ind + strings.Join(parts, "\t") + "\n")
 	}

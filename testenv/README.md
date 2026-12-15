@@ -13,6 +13,9 @@ KEY=<agent-key> node suggest-e2e.mjs suggest  # then approve GET /notes and GET 
 KEY=<agent-key> node suggest-e2e.mjs verify
 ```
 
-Optional: `compose.gitea.yaml` (Gitea) and `compose.firefly.yaml` (Firefly III;
-run `firefly/make-nginx-template.sh` first on hosts without IPv6), then
-`setup-uat.sh` to register them for agent testing.
+`suggest-e2e.mjs` needs a second service, `notes-nospec`: the same API with no
+spec and only `GET /echo` allowed (create it in the UI).
+
+UI test: `ui/ui-test.py` is a Playwright (Python) script; run it in the
+`mcr.microsoft.com/playwright/python` image with `--network host`, `KEY` set
+and a volume on `/out` for the screenshots.

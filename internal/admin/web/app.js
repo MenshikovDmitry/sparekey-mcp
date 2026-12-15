@@ -528,7 +528,12 @@ async function viewAudit() {
   const sv = h('select', {}, h('option', { value: '' }, 'all services'), ...svcs.map((s) => h('option', { value: s.name }, s.name)));
   const dv = h('select', {}, ...['', 'allow', 'deny', 'error', 'suggest', 'probe'].map((d) => h('option', { value: d }, d || 'all decisions')));
   const body = h('tbody');
+  // Offer Allow only for a concrete call the rules turned down: a fixed
+  // method and a path without wildcards or templates, never a planted one.
+  const allowable = (a) => a.decision === 'deny' && ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(a.method) &&
+    /^\/[^*{}\s]*$/.test(a.path) && !a.path.includes('//') && /not allowed yet/.test(a.error || '');
   const allow = async (a) => {
+    if (!allowable(a)) return;
     const s = svcs.find((x) => x.name === a.service); if (!s) return;
     if (!confirm(`Allow ${a.method} ${a.path} on ${a.service}?`)) return;
     const t = await api('GET', `/api/services/${s.id}/tree`);
@@ -543,7 +548,7 @@ async function viewAudit() {
       h('td', { class: 'mono' }, a.method), h('td', { class: 'mono' }, a.path, a.query ? h('span', { class: 'mut' }, '?' + a.query) : null),
       h('td', { class: a.decision === 'allow' ? 'ok' : a.decision === 'suggest' || a.decision === 'probe' ? 'mut' : 'bad' }, a.decision), h('td', {}, a.status || ''),
       h('td', { class: 'mut' }, a.duration_ms + ' ms'), h('td', { class: 'mut mono' }, a.rule || a.error),
-      h('td', {}, a.decision === 'deny' && /^\//.test(a.path) && a.method ? h('button', { onclick: () => allow(a) }, 'Allow') : null))));
+      h('td', {}, allowable(a) ? h('button', { onclick: () => allow(a) }, 'Allow') : null))));
   };
   sv.addEventListener('change', load); dv.addEventListener('change', load);
   $('#main').replaceChildren(h('div', { class: 'row' }, h('h2', { style: 'margin:0' }, 'Audit log'), sv, dv, h('button', { onclick: load }, 'Refresh')),

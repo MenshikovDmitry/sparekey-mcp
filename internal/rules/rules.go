@@ -53,6 +53,8 @@ func Canonical(p string) (string, error) {
 			return "", errors.New("path has control, space or non-ASCII characters; percent-encode them")
 		case c == '\\' || c == ';' || c == '?' || c == '#':
 			return "", fmt.Errorf("path must not contain %q (pass query parameters separately)", c)
+		case c == '*' || c == '{' || c == '}':
+			return "", fmt.Errorf("path must not contain %q: call a concrete path (percent-encode it if the API really has one)", c)
 		case c == '%':
 			if i+2 >= len(p) || !isHex(p[i+1]) || !isHex(p[i+2]) {
 				return "", errors.New("bad percent-encoding in path")

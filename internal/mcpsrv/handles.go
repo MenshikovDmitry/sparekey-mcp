@@ -3,6 +3,7 @@ package mcpsrv
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"sparekey-mcp/internal/proxy"
 	"sync"
 	"time"
 )
@@ -24,6 +25,7 @@ type held struct {
 	body    string
 	isJSON  bool
 	headers map[string]string
+	redact  *proxy.Redactor
 	exp     time.Time
 }
 

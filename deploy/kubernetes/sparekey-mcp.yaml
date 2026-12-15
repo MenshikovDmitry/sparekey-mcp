@@ -20,10 +20,11 @@ spec:
   template:
     metadata: { labels: { app: sparekey } }
     spec:
+      automountServiceAccountToken: false   # sparekey never talks to the Kubernetes API
       securityContext: { runAsNonRoot: true, runAsUser: 65532, fsGroup: 65532, seccompProfile: { type: RuntimeDefault } }
       containers:
         - name: sparekey
-          image: ghcr.io/menshikovdmitry/sparekey-mcp:latest
+          image: ghcr.io/menshikovdmitry/sparekey-mcp:latest   # pin a sha-<commit> tag or an @sha256 digest in production
           env:
             - { name: SPAREKEY_MASTER_KEY_FILE, value: /run/secrets/sparekey-mcp/master_key }
             - { name: SPAREKEY_ADMIN_PASSWORD_FILE, value: /run/secrets/sparekey-mcp/admin_password }
@@ -31,7 +32,7 @@ spec:
           ports: [{ name: mcp, containerPort: 8080 }, { name: admin, containerPort: 8081 }]
           readinessProbe: { httpGet: { path: /healthz, port: mcp } }
           securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
-          resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 128Mi } }
+          resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 256Mi } }
           volumeMounts:
             - { name: data, mountPath: /data }
             - { name: secrets, mountPath: /run/secrets/sparekey-mcp, readOnly: true }
@@ -59,3 +60,16 @@ spec:
       ports: [{ port: 8080 }]
     - from: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress } } }]
       ports: [{ port: 8081 }]
+# Optional: limit where sparekey may connect to. List the APIs you proxy
+# (CIDRs or, with a CNI that supports it, FQDN policies) and DNS.
+# ---
+# apiVersion: networking.k8s.io/v1
+# kind: NetworkPolicy
+# metadata: { name: sparekey-egress, namespace: sparekey }
+# spec:
+#   podSelector: { matchLabels: { app: sparekey } }
+#   policyTypes: [Egress]
+#   egress:
+#     - to: [{ namespaceSelector: {}, podSelector: { matchLabels: { k8s-app: kube-dns } } }]
+#       ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+#     - to: [{ ipBlock: { cidr: 203.0.113.0/24 } }]   # your APIs

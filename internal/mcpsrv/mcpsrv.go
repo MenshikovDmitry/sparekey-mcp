@@ -8,7 +8,6 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -194,7 +193,7 @@ func newServer(e *core.Engine) *mcp.Server {
 	})
 	mcp.AddTool(s, &mcp.Tool{Name: "list_services", Description: "List the APIs you can call, with how many operations each allows.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
-		func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
+		safe(func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
 			svcs, err := e.S.Services(e.Owner)
 			if err != nil {
 				return errResult(err.Error()), nil, nil
@@ -212,34 +211,30 @@ func newServer(e *core.Engine) *mcp.Server {
 				out = append(out, item{v.Name, v.Description, v.BaseURL, len(ops), len(v.Ops) > 0})
 			}
 			return text(out), nil, nil
-		})
+		}))
 	mcp.AddTool(s, &mcp.Tool{Name: "search", Description: "Find allowed operations. Filters are optional and take * wildcards. With just a service, small results list operations and large ones return path groups: pass a group as path to go down.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
-		func(ctx context.Context, req *mcp.CallToolRequest, in searchIn) (*mcp.CallToolResult, any, error) {
+		safe(func(ctx context.Context, req *mcp.CallToolRequest, in searchIn) (*mcp.CallToolResult, any, error) {
 			waitForReview(ctx, e, in)
 			res, err := search(e, in)
 			if err != nil {
-				return errResult(err.Error()), nil, nil
+				return errorResult("bad_request", err.Error(), false), nil, nil
 			}
 			return text(res), nil, nil
-		})
+		}))
 	mcp.AddTool(s, &mcp.Tool{Name: "http_request", Description: "Call an allowed operation; sparekey adds the credential. A body over budget is cut or outlined and comes with a handle: call again with handle plus pick (JSON) or offset (text) to read more without calling the API again."},
-		func(ctx context.Context, req *mcp.CallToolRequest, in httpIn) (*mcp.CallToolResult, any, error) {
+		safe(func(ctx context.Context, req *mcp.CallToolRequest, in httpIn) (*mcp.CallToolResult, any, error) {
 			return httpRequest(ctx, e, req, in), nil, nil
-		})
+		}))
 	mcp.AddTool(s, &mcp.Tool{Name: "suggest_paths", Description: "Propose endpoints the API has (from its docs, source or what you know) that are not allowed yet. This only adds them to the user's review list; each stays blocked until the user approves it (paths are reviewed one by one; check search for pending_user_review and declined_by_user).",
 		Annotations: &mcp.ToolAnnotations{IdempotentHint: true}},
-		func(ctx context.Context, req *mcp.CallToolRequest, in core.SuggestInput) (*mcp.CallToolResult, any, error) {
+		safe(func(ctx context.Context, req *mcp.CallToolRequest, in core.SuggestInput) (*mcp.CallToolResult, any, error) {
 			res, err := e.Suggest(agentName(req), in)
 			if err != nil {
-				var d *core.Denied
-				if errors.As(err, &d) {
-					return errResult(d.Msg), nil, nil
-				}
-				return errResult("sparekey: " + err.Error()), nil, nil
+				return callErr(err), nil, nil
 			}
 			return text(res), nil, nil
-		})
+		}))
 	return s
 }
 
