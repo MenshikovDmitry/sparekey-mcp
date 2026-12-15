@@ -43,8 +43,8 @@ type Server struct {
 
 	mu        sync.Mutex
 	sessions  map[string]time.Time
-	fails     map[string][]time.Time
-	lastProbe map[string]time.Time // per service, for probeGap // per client address, attempts in flight included
+	fails     map[string][]time.Time // per client address, attempts in flight included
+	lastProbe map[string]time.Time   // per service, for probeGap
 }
 
 const sessionTTL = 12 * time.Hour
