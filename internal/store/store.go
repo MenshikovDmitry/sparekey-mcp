@@ -70,6 +70,10 @@ func Open(path string) (*Store, error) {
 	if _, err := db.Exec(schema); err != nil {
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
+	// Added after the first release: what the agent was sent, for the usage view.
+	if _, err := db.Exec(`ALTER TABLE audit ADD COLUMN out_bytes INTEGER NOT NULL DEFAULT 0`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
 	return &Store{DB: db}, nil
 }
 
@@ -382,6 +386,14 @@ func (s *Store) AddAudit(a *Audit) error {
 	return err
 }
 
+// AddAuditOut adds n to the bytes the agent was sent for an audited call
+// (the first result and any later reads of its handle).
+func (s *Store) AddAuditOut(id string, n int) {
+	if id != "" && n > 0 {
+		s.DB.Exec(`UPDATE audit SET out_bytes=out_bytes+? WHERE id=?`, n, id)
+	}
+}
+
 // PruneAudit deletes audit entries older than age.
 func (s *Store) PruneAudit(age time.Duration) (int64, error) {
 	r, err := s.DB.Exec(`DELETE FROM audit WHERE ts < ?`, now()-age.Milliseconds())
@@ -579,4 +591,124 @@ func (s *Store) RemoveSuggested(svc string, items []Suggested) error {
 		}
 	}
 	return nil
+}
+
+// ---- usage (from the audit log) ----
+
+type UsageBucket struct {
+	T     int64 `json:"t"`
+	Allow int   `json:"allow"`
+	Deny  int   `json:"deny"`
+	Error int   `json:"error"`
+}
+
+// UsageLast is the latest connection test or upstream call for a service.
+type UsageLast struct {
+	Kind   string `json:"kind"` // probe | allow | error
+	Status int    `json:"status"`
+	MS     int64  `json:"ms"`
+	TS     int64  `json:"ts"`
+	Error  string `json:"error,omitempty"`
+}
+
+type UsageService struct {
+	Calls  int        `json:"calls"`
+	Denied int        `json:"denied"`
+	Last   *UsageLast `json:"last,omitempty"`
+}
+
+type Usage struct {
+	From     int64                    `json:"from"`
+	To       int64                    `json:"to"`
+	Bucket   int64                    `json:"bucket_ms"`
+	Buckets  []UsageBucket            `json:"buckets"`
+	Allow    int                      `json:"allow"`
+	Deny     int                      `json:"deny"`
+	Error    int                      `json:"error"`
+	RawBytes int64                    `json:"raw_bytes"` // upstream bodies of calls whose output size is known
+	OutBytes int64                    `json:"out_bytes"` // what the agent was sent for those calls
+	Services map[string]*UsageService `json:"services"`
+	Agents   map[string][]string      `json:"agents"` // agent key name -> services it called
+}
+
+// Usage sums the audit log into n buckets of size bucket ending at to.
+func (s *Store) Usage(owner string, to, bucket int64, n int) (*Usage, error) {
+	from := to - bucket*int64(n)
+	u := &Usage{From: from, To: to, Bucket: bucket, Buckets: make([]UsageBucket, n), Services: map[string]*UsageService{}, Agents: map[string][]string{}}
+	for i := range u.Buckets {
+		u.Buckets[i].T = from + bucket*int64(i)
+	}
+	svc := func(name string) *UsageService {
+		if u.Services[name] == nil {
+			u.Services[name] = &UsageService{}
+		}
+		return u.Services[name]
+	}
+	rows, err := s.DB.Query(`SELECT (ts-?)/? AS b, decision, COUNT(*) FROM audit
+		WHERE owner_id=? AND ts>=? AND ts<? AND decision IN ('allow','deny','error') GROUP BY b, decision`, from, bucket, owner, from, to)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var b int64
+		var d string
+		var c int
+		if rows.Scan(&b, &d, &c) != nil || b < 0 || b >= int64(n) {
+			continue
+		}
+		switch d {
+		case "allow":
+			u.Buckets[b].Allow += c
+			u.Allow += c
+		case "deny":
+			u.Buckets[b].Deny += c
+			u.Deny += c
+		default:
+			u.Buckets[b].Error += c
+			u.Error += c
+		}
+	}
+	rows.Close()
+	if err := s.DB.QueryRow(`SELECT COALESCE(SUM(resp_bytes),0), COALESCE(SUM(out_bytes),0) FROM audit
+		WHERE owner_id=? AND ts>=? AND ts<? AND decision='allow' AND out_bytes>0`, owner, from, to).Scan(&u.RawBytes, &u.OutBytes); err != nil {
+		return nil, err
+	}
+	rows, err = s.DB.Query(`SELECT agent, service, decision, COUNT(*) FROM audit
+		WHERE owner_id=? AND ts>=? AND ts<? AND decision IN ('allow','deny','error') GROUP BY agent, service, decision`, owner, from, to)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	for rows.Next() {
+		var a, sv, d string
+		var c int
+		if rows.Scan(&a, &sv, &d, &c) != nil {
+			continue
+		}
+		x := svc(sv)
+		x.Calls += c
+		if d == "deny" {
+			x.Denied += c
+		}
+		if !seen[a+"\x00"+sv] {
+			seen[a+"\x00"+sv] = true
+			u.Agents[a] = append(u.Agents[a], sv)
+		}
+	}
+	rows.Close()
+	// SQLite returns the other columns from the row that holds MAX(ts).
+	rows, err = s.DB.Query(`SELECT service, MAX(ts), decision, status, duration_ms, error FROM audit
+		WHERE owner_id=? AND decision IN ('probe','allow','error') GROUP BY service`, owner)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var sv string
+		l := &UsageLast{}
+		if rows.Scan(&sv, &l.TS, &l.Kind, &l.Status, &l.MS, &l.Error) == nil {
+			svc(sv).Last = l
+		}
+	}
+	return u, nil
 }

@@ -24,9 +24,13 @@ with sync_playwright() as p:
     csp = []; pg.on("console", lambda m: csp.append(m.text) if "Content Security Policy" in m.text else None)
     bodies = []; pg.on("request", lambda r: bodies.append(r.post_data or "") if "/secret/" in r.url else None)
     pg.on("dialog", lambda d: d.accept())
+    def shot(name, full=True):
+        pg.evaluate("document.getElementById('toast').hidden = true")
+        pg.screenshot(path="/out/" + name + ".png", full_page=full)
     pg.goto(B); pg.fill("input[placeholder=password]", "test-admin-pass-1"); pg.click("button:has-text('Log in')")
-    pg.wait_for_selector("text=notes", timeout=8000); pg.screenshot(path="/out/1-services.png")
+    pg.wait_for_selector("text=notes", timeout=8000); shot("1-services", False)
     ok("login + services list", pg.locator("text=notes").count() > 0)
+    ok("services shown as cards with a status ring", pg.locator("a.card svg.ring").count() > 0)
     for sv in pg.request.get(B + "/api/services").json():
         if sv["name"] == "notes-ui": pg.request.delete(B + "/api/services/" + sv["id"])
     # the dead-simple path: URL + token
@@ -40,7 +44,7 @@ with sync_playwright() as p:
     ok("token sent as envelope, not in clear", bodies and all("dummy-notes-token-123" not in b and "envelope" in b for b in bodies), bodies)
     ok("connection tested on its own after create", pg.locator(".probe").inner_text().startswith("HTTP"), pg.locator(".probe").inner_text())
     ok("next-step panel shown for an empty service", pg.locator("text=let your agent propose").count() > 0)
-    pg.screenshot(path="/out/2-new-service.png", full_page=True)
+    shot("2-new-service")
     sid = pg.url.split("/service/")[1]
     # the agent suggests; the page picks it up on its own
     suggest("notes-ui", [{"method": "GET", "path": "/notes", "note": "list notes"},
@@ -49,7 +53,7 @@ with sync_playwright() as p:
     pg.wait_for_selector("text=Suggested endpoints (3)", timeout=15000)
     ok("suggestions appear without reload", True)
     ok("{id} highlighted", pg.locator("span.param").count() == 1)
-    pg.screenshot(path="/out/3-suggested.png", full_page=True)
+    shot("3-suggested")
     rows = pg.locator("tbody tr")
     for i in range(rows.count()):
         if rows.nth(i).locator("td").nth(1).inner_text() in ("GET", "POST"): rows.nth(i).locator("input").check()
@@ -70,9 +74,14 @@ with sync_playwright() as p:
     pg.wait_for_timeout(1500)
     t = pg.request.get(B + f"/api/services/{sid}/tree").json()
     ok("tree has spec ops", len(t.get("ops") or []) >= 8)
-    pg.screenshot(path="/out/4-rules-tree.png", full_page=True)
-    pg.goto(B + "/#/keys"); pg.wait_for_timeout(600); pg.screenshot(path="/out/5-keys.png")
-    pg.goto(B + "/#/audit"); pg.wait_for_timeout(800); pg.screenshot(path="/out/6-audit.png")
+    pg.click("button:has-text('Expand all')"); pg.wait_for_timeout(300); shot("4-rules-tree")
+    pg.goto(B + "/#/keys"); pg.wait_for_timeout(2600); shot("5-keys")
+    ok("keys shown as cards", pg.locator(".card").count() > 0)
+    pg.goto(B + "/#/usage"); pg.wait_for_timeout(600); pg.click(".seg button:has-text('24h')"); pg.wait_for_timeout(900); shot("6-usage")
+    ok("usage chart and gauge render", pg.locator("svg.chart").count() == 1 and pg.locator("svg.ring").count() >= 1)
+    u = pg.request.get(B + "/api/usage?range=24h").json()
+    ok("usage counts calls and output size", u["allow"] > 0 and u["out_bytes"] > 0 and u["raw_bytes"] >= u["out_bytes"], {k: u[k] for k in ("allow", "raw_bytes", "out_bytes")})
+    pg.goto(B + "/#/audit"); pg.wait_for_timeout(800); shot("7-audit", False)
     ok("audit page renders", pg.locator("table").count() > 0)
     pg.request.delete(B + "/api/services/" + sid)
     br.close()

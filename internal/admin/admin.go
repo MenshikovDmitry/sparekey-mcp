@@ -156,6 +156,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/keys", s.createKey)
 	api.HandleFunc("DELETE /api/keys/{id}", s.revokeKey)
 	api.HandleFunc("GET /api/audit", s.audit)
+	api.HandleFunc("GET /api/usage", s.usage)
 
 	cop := http.NewCrossOriginProtection()
 	apiH := cop.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -637,6 +638,25 @@ func (s *Server) audit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, a)
+}
+
+// usage sums the audit log for the usage view: calls over time, tokens
+// saved by compact output, and the latest status of each service.
+func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
+	bucket, n := int64(time.Hour/time.Millisecond), 24
+	switch r.URL.Query().Get("range") {
+	case "7d":
+		bucket, n = int64(6*time.Hour/time.Millisecond), 28
+	case "30d":
+		bucket, n = int64(24*time.Hour/time.Millisecond), 30
+	}
+	to := (time.Now().UnixMilli()/bucket + 1) * bucket
+	u, err := s.E.S.Usage(s.E.Owner, to, bucket, n)
+	if err != nil {
+		fail(w, 500, err)
+		return
+	}
+	writeJSON(w, 200, u)
 }
 
 // Bootstrap makes sure the admin user exists. A password from the

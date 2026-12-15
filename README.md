@@ -24,6 +24,8 @@ Four MCP tools over Streamable HTTP (stateless, JSON responses):
 
 A denied call returns an error and shows up in the UI as an orange "tried" cell you can allow with one click.
 
+The web UI shows each service as a card with its latest connection status, the rules as a tree of allow/deny toggles per method, the agent's suggestions with Approve and Decline buttons, your agent keys with the services each one called, and a usage page built from the audit log: calls over time (allowed against denied) and how much smaller compact output was than the raw API responses.
+
 ### Errors an agent can act on
 
 Every failure comes back in one shape, so the agent knows what happened and whether to try again:

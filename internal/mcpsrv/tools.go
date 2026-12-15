@@ -300,7 +300,7 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 		}
 		ct := strings.ToLower(resp.Headers["Content-Type"])
 		h = &held{keyID: kid, service: in.Service, method: in.Method, path: in.Path, body: resp.Body, headers: resp.Headers,
-			isJSON: !resp.Truncated && resp.BodyEncoding == "" && strings.Contains(ct, "json"), redact: resp.Redact}
+			isJSON: !resp.Truncated && resp.BodyEncoding == "" && strings.Contains(ct, "json"), redact: resp.Redact, auditID: resp.AuditID}
 		status = resp.Status
 		res = append(res, kv{"status", resp.Status})
 		errAt = len(res)
@@ -413,6 +413,7 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 	// Last line of defence: whatever the shaping did (JSON decoding undoes
 	// \u escapes, paging hints re-encode query strings), redact again.
 	out, _ = h.redact.Apply(out + "body:\n" + bodyText)
+	e.S.AddAuditOut(h.auditID, len(out))
 	if status >= 400 {
 		return errResult(out)
 	}

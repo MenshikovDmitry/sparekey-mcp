@@ -98,6 +98,11 @@ token there is a dummy. Never use real credentials in tests or fixtures.
   tool descriptions short: they cost tokens on every agent turn.
 - Admin UI: plain DOM through the `h()` helper, `textContent` only (no
   `innerHTML`), no inline scripts or external assets, so the strict CSP holds.
+  Charts and gauges are SVG built with `sv()`; colours are attributes or
+  CSSOM, never `style="..."` (the CSP blocks style attributes). Keep it
+  keyboard usable and respect `prefers-reduced-motion`.
+- The usage view reads `GET /api/usage` (`store.Usage`). `audit.out_bytes`
+  is what the agent was sent for a call, first result plus later handle reads.
 - Every security fix gets a regression test next to the code it fixes
   (`proxy_test.go`, `errs_test.go`, `shape_test.go`, `rules_test.go`).
 - Comments explain why, not what. Keep them short.

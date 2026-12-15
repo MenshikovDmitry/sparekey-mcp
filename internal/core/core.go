@@ -238,7 +238,9 @@ func (e *Engine) Call(ctx context.Context, agent string, in CallInput) (*proxy.R
 		return fail("error", fmt.Errorf("upstream: %w", err))
 	}
 	a.Decision, a.Status, a.RespBytes, a.DurationMS = "allow", resp.Status, resp.Bytes, time.Since(start).Milliseconds()
-	e.S.AddAudit(a)
+	if e.S.AddAudit(a) == nil {
+		resp.AuditID = a.ID
+	}
 	return resp, nil
 }
 

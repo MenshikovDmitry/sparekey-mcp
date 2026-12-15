@@ -93,6 +93,7 @@ type Response struct {
 	Redacted     bool              `json:"redacted,omitempty"`
 	Redact       *Redactor         `json:"-"` // for every later view of this response
 	Bytes        int               `json:"-"`
+	AuditID      string            `json:"-"` // the audit row for this call
 }
 
 // Secrets holds decrypted credential fields for one call.

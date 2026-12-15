@@ -26,6 +26,7 @@ type held struct {
 	isJSON  bool
 	headers map[string]string
 	redact  *proxy.Redactor
+	auditID string // later reads of this handle add their output size to this audit row
 	exp     time.Time
 }
 
