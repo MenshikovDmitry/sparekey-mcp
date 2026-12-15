@@ -9,7 +9,6 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -82,13 +81,16 @@ type Request struct {
 	Query   map[string][]string
 	Headers map[string]string
 	Body    []byte
+	Large   bool // body is a file: capped at MaxFileBytes, not 1 MB
 }
 
 type Response struct {
 	Status       int               `json:"status"`
 	Headers      map[string]string `json:"headers,omitempty"`
 	Body         string            `json:"body"`
-	BodyEncoding string            `json:"body_encoding,omitempty"` // "base64" for binary
+	BodyEncoding string            `json:"body_encoding,omitempty"` // "binary": the body is in Raw
+	Raw          []byte            `json:"-"`                       // binary body, redacted
+	Filename     string            `json:"filename,omitempty"`      // from Content-Disposition
 	Truncated    bool              `json:"truncated,omitempty"`
 	Redacted     bool              `json:"redacted,omitempty"`
 	Redact       *Redactor         `json:"-"` // for every later view of this response
@@ -100,13 +102,16 @@ type Response struct {
 type Secrets map[string]string
 
 type Proxy struct {
-	AllowLoopback bool // dev only
+	AllowLoopback bool           // dev only
+	MaxFileBytes  int64          // largest binary body, either way (SPAREKEY_MAX_FILE_MB)
+	FetchMode     string         // file URL fetches: "public" (default), "private" (LAN too) or "off"
+	fetchRoots    *x509.CertPool // tests only
 	mu            sync.Mutex
 	clients       map[string]*http.Client
 }
 
 func New() *Proxy {
-	return &Proxy{AllowLoopback: os.Getenv("SPAREKEY_DEV_ALLOW_LOOPBACK") == "1", clients: map[string]*http.Client{}}
+	return &Proxy{AllowLoopback: os.Getenv("SPAREKEY_DEV_ALLOW_LOOPBACK") == "1", MaxFileBytes: 50 << 20, clients: map[string]*http.Client{}}
 }
 
 var (
@@ -376,7 +381,11 @@ func (p *Proxy) Do(ctx context.Context, svc *store.Service, sec Secrets, r Reque
 	}
 	u.RawQuery = q.Encode()
 
-	if len(r.Body) > 1<<20 {
+	if r.Large {
+		if int64(len(r.Body)) > p.fileCap() {
+			return nil, &RequestError{Kind: "too_large", Hint: fmt.Sprintf("file over the %d MB limit", p.fileCap()>>20)}
+		}
+	} else if len(r.Body) > 1<<20 {
 		return nil, &RequestError{Kind: "too_large", Hint: "request body over 1 MB"}
 	}
 	var body io.Reader
@@ -434,9 +443,14 @@ func (p *Proxy) Do(ctx context.Context, svc *store.Service, sec Secrets, r Reque
 		max = 1024
 	}
 	limit := int64(max) * 1024
+	ct := resp.Header.Get("Content-Type")
+	readCap := limit
+	if !textType(ct) && p.fileCap() > limit {
+		readCap = p.fileCap() // may be a file: room for the whole thing
+	}
 	// Read past the cap by the longest form a secret can take, so a secret
 	// that straddles the cap is redacted whole before the body is cut.
-	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+int64(red.MaxMatch())+1))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, readCap+int64(red.MaxMatch())+1))
 	if err != nil {
 		ue := classify(err, c.Timeout, red)
 		if ue.Kind == "connection_reset" || ue.Kind == "network" {
@@ -465,8 +479,24 @@ func (p *Proxy) Do(ctx context.Context, svc *store.Service, sec Secrets, r Reque
 			out.Headers[k], out.Redacted = nv, true
 		}
 	}
+	if name := fileName(resp.Header.Get("Content-Disposition"), ""); name != "" {
+		out.Filename, _ = red.Apply(name)
+	}
 	s, hit := red.Apply(string(data))
 	out.Redacted = out.Redacted || hit
+	if len(data) > 0 && !isText(ct, []byte(s)) {
+		// Binary: kept as bytes. A cut file is useless, so Truncated tells
+		// the caller not to hand it on.
+		raw := data // no secret found: no second copy of a big file
+		if hit {
+			raw = []byte(s)
+		}
+		if int64(len(raw)) > readCap {
+			out.Truncated, raw = true, raw[:readCap]
+		}
+		out.Raw, out.BodyEncoding = raw, "binary"
+		return out, nil
+	}
 	if int64(len(data)) > limit {
 		out.Truncated = true
 		if int64(len(s)) > limit {
@@ -476,23 +506,39 @@ func (p *Proxy) Do(ctx context.Context, svc *store.Service, sec Secrets, r Reque
 			s, out.Redacted = ns, true
 		}
 	}
-	if isText(resp.Header.Get("Content-Type"), []byte(s)) {
-		out.Body = s
-	} else {
-		out.Body, out.BodyEncoding = base64.StdEncoding.EncodeToString([]byte(s)), "base64"
-	}
+	out.Body = s
 	return out, nil
 }
 
-func isText(ct string, data []byte) bool {
+func (p *Proxy) fileCap() int64 {
+	if p.MaxFileBytes > 0 {
+		return p.MaxFileBytes
+	}
+	return 1 << 20
+}
+
+// textType is true for Content-Types that are always text.
+func textType(ct string) bool {
 	ct = strings.ToLower(ct)
 	for _, t := range []string{"json", "text/", "xml", "javascript", "yaml", "x-www-form-urlencoded", "csv", "graphql"} {
 		if strings.Contains(ct, t) {
 			return true
 		}
 	}
-	if ct == "" {
+	return false
+}
+
+func isText(ct string, data []byte) bool {
+	if textType(ct) {
+		return true
+	}
+	mt, _, _ := mime.ParseMediaType(ct)
+	switch strings.ToLower(mt) {
+	case "":
 		return !bytes.ContainsRune(data, 0)
+	case "application/octet-stream":
+		// Often a plain text file served generically.
+		return strings.HasPrefix(http.DetectContentType(data), "text/plain")
 	}
 	return false
 }

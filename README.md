@@ -30,7 +30,7 @@ Status: early MVP (v0.1). Single admin user. It has had an internal security rev
 
 ## What the agent gets
 
-Four MCP tools over Streamable HTTP (stateless, JSON responses):
+Five MCP tools over Streamable HTTP (stateless, JSON responses):
 
 | tool | what it does |
 |---|---|
@@ -38,6 +38,7 @@ Four MCP tools over Streamable HTTP (stateless, JSON responses):
 | `search` | the operations it is *allowed* to call. Optional `service`, `path` and `keyword` filters take `*` wildcards; a big service is browsed as a tree of path groups. Also shows what is waiting for your review and what you declined. `wait` (up to 25 s) waits for your review. |
 | `http_request` | `service`, `method`, `path`, optional `query`, `headers`, `body` → status, safe headers, body. `pick` returns part of a JSON body (`data.0:10.name`, or several fields as a table: `data.{id,attributes.name}`; `*` flattens nested lists into one row each: `items.*.lines.*.{sku,qty}`). `tidy` shortens decimal strings and midnight datetimes. |
 | `suggest_paths` | proposes endpoints the API has but you have not allowed yet. They land in the UI for you to allow or decline, one by one. |
+| `upload_url` | for agents with a shell: a one-time URL to send a local file to sparekey (`curl -T model.stl <url>`). Gives a file id. |
 
 A denied call returns an error and shows up in the UI as an orange "tried" cell you can allow with one click.
 
@@ -77,6 +78,17 @@ Big responses can't flood the agent's context:
 4. **Paging hints** from the API's own paging (`Link`, `X-Total-Count`, Firefly-style `meta.pagination`, `next`/`next_cursor` fields) so the agent asks for the next page instead.
 
 ![What the agent sees: a search, a picked table and a denied call](docs/screenshots/mcp.webp)
+
+### Files and images
+
+Files move between APIs without passing through the model:
+
+- **Images** (PNG, JPEG, GIF, WebP up to `SPAREKEY_MAX_IMAGE_KB`) come back as MCP image content, so the agent can see them.
+- **Other binary answers** stay in sparekey. The agent gets a file id with the name, type, size in bytes and the start of the SHA-256, not the bytes.
+- **Sending a file:** `body_file` sends a file id, or an https URL that sparekey downloads, as the raw request body. `form` and `form_files` send `multipart/form-data` with text fields and files.
+- **From the agent's machine:** an agent with a shell asks `upload_url` for a one-time link and uploads with `curl -T`. Chat-only agents can't send local files; they can still pass a URL or a file id.
+
+A file id works only for the agent key that made it, for 30 minutes, in memory only. Using a file checks the rules again for the call it came from, and the call that sends it is checked like any other. Binary answers go through redaction like everything else, so a file carrying the token is forwarded with `[REDACTED]` in its place.
 
 ## What you get (admin UI, port 8081)
 
@@ -183,6 +195,11 @@ A key sees every service unless you limit it (**Agent keys** → the key's servi
 | `SPAREKEY_MAX_OUTPUT_CHARS` | `60000` | the most characters one tool answer may carry when the agent raises `max_chars` (default answer budget is 6000) |
 | `SPAREKEY_AUDIT_DAYS` | `90` | audit log entries older than this are deleted daily |
 | `SPAREKEY_DEV_ALLOW_LOOPBACK` | off | `1` = allow upstreams on 127.0.0.0/8 (tests only) |
+| `SPAREKEY_MAX_FILE_MB` | `50` | largest file sparekey downloads, uploads or sends |
+| `SPAREKEY_FILE_STORE_MB` | `128` | memory for all held files; the oldest go first when it is full. Give the container at least this plus 3 × `SPAREKEY_MAX_FILE_MB` plus 64 MB. |
+| `SPAREKEY_MAX_IMAGE_KB` | `1024` | images up to this size are shown to the agent; `0` = never |
+| `SPAREKEY_FILE_URLS` | `public` | file URLs in `body_file`/`form_files`: `public` (https, public addresses only), `private` (also http and LAN addresses), `off` |
+| `SPAREKEY_UPLOAD_URL` | `SPAREKEY_MCP_PUBLIC_URL` | address of the MCP listener as the agent's shell reaches it, for `upload_url`. Unset: `upload_url` says uploads are not set up. |
 
 Single sign-on and OAuth (all optional; see the section above):
 
@@ -215,7 +232,9 @@ Single sign-on and OAuth (all optional; see the section above):
 
 Known limits: rules cover the method and path only, so query-routed or GraphQL APIs need care; there is no per-agent-key rate limit yet; the login limit is per client address, so behind a reverse proxy it is shared by everyone; anyone who can write the database can point a service's token at another service.
 
-What sparekey does not do yet: OAuth for MCP clients, multiple users, per-agent rules in the UI, rate limits or approval prompts, master-key rotation.
+- **Files:** file URLs are not covered by the service rules: they are a separate, credential-free download, like the agent fetching the URL itself. A file URL is fetched without credentials, over https, at public addresses only (unless `SPAREKEY_FILE_URLS=private`), with every redirect checked again. Upload links are single-use, expire after 15 minutes and only create a file id for the key that asked; they reach no API.
+
+What sparekey does not do yet: rate limits or approval prompts, master-key rotation, downloading a held file to the agent's machine.
 
 ## Versioning
 

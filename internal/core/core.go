@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -227,6 +228,7 @@ type CallInput struct {
 	Query   map[string]any    `json:"query,omitempty" jsonschema:"query parameters; values are strings, numbers, booleans or arrays of them"`
 	Headers map[string]string `json:"headers,omitempty" jsonschema:"optional headers (Accept, Content-Type, If-Match and a few others); auth headers are ignored"`
 	Body    any               `json:"body,omitempty" jsonschema:"request body: a JSON value, or a string sent as-is"`
+	RawBody []byte            `json:"-"` // a file body; replaces Body
 }
 
 type Denied struct{ Msg string }
@@ -360,7 +362,10 @@ func (e *Engine) Call(ctx context.Context, agent string, in CallInput) (*proxy.R
 	default:
 		body, _ = json.Marshal(b)
 	}
-	resp, err := e.P.Do(ctx, svc, sec, proxy.Request{Method: strings.ToUpper(in.Method), Path: p, Query: q, Headers: in.Headers, Body: body})
+	if in.RawBody != nil {
+		body = in.RawBody
+	}
+	resp, err := e.P.Do(ctx, svc, sec, proxy.Request{Method: strings.ToUpper(in.Method), Path: p, Query: q, Headers: in.Headers, Body: body, Large: in.RawBody != nil})
 	if err != nil {
 		return fail("error", fmt.Errorf("upstream: %w", err))
 	}
@@ -369,6 +374,26 @@ func (e *Engine) Call(ctx context.Context, agent string, in CallInput) (*proxy.R
 		resp.AuditID = a.ID
 	}
 	return resp, nil
+}
+
+// FetchFile gets a file from a URL for use as a request body, with an audit
+// row. Only the scheme, host and path go into the audit log.
+func (e *Engine) FetchFile(ctx context.Context, agent, raw string) (*proxy.File, error) {
+	start := time.Now()
+	a := &store.Audit{OwnerID: Owner(ctx), Agent: agent, Service: "(file url)", Method: "GET", Path: raw}
+	if u, err := url.Parse(raw); err == nil {
+		a.Path = u.Scheme + "://" + u.Host + u.EscapedPath()
+	}
+	f, err := e.P.FetchFile(ctx, raw)
+	a.DurationMS = time.Since(start).Milliseconds()
+	if err != nil {
+		a.Decision, a.Error = "error", err.Error()
+		e.S.AddAudit(a)
+		return nil, err
+	}
+	a.Decision, a.Status, a.RespBytes = "allow", 200, len(f.Data)
+	e.S.AddAudit(a)
+	return f, nil
 }
 
 // AllowedOp is one allowed operation, as search returns it.

@@ -1,6 +1,6 @@
 """Tiny sample REST API for testing sparekey. Requires a bearer token and logs
 every request line it receives, so tests can check what sparekey forwarded."""
-import json, os, sys
+import email, email.policy, hashlib, json, os, struct, sys, zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 TOKEN = os.environ.get("NOTES_TOKEN", "dummy-notes-token-123")
@@ -18,7 +18,24 @@ SPEC = {
         "/big": {"get": {"summary": "Large response"}},
         "/errors/{code}": {"get": {"summary": "Answers with an error status"}},
         "/leak/{how}": {"get": {"summary": "Echoes the token in a disguised form"}},
+        "/files": {"post": {"summary": "Upload a file (raw body or multipart)"}},
+        "/files/{id}": {"get": {"summary": "Download a file"}},
+        "/files/{id}/info": {"get": {"summary": "What the API received for a file"}},
+        "/images/{id}": {"get": {"summary": "A PNG image"}},
     },
+}
+
+def png(w, h, rgb):
+    """A plain PNG without any imaging library."""
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    rows = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+
+# Files the API holds: id -> (type, name, bytes, form fields)
+FILES = {
+    "1": ("model/stl", "cube.stl", b"solid cube\x00\x01\x02" + bytes(range(256)) * 40, {}),
+    "leaky": ("application/octet-stream", "leaky.bin", b"\x00\x01" + TOKEN.encode() + b"\x00tail", {}),
 }
 
 class H(BaseHTTPRequestHandler):
@@ -47,6 +64,8 @@ class H(BaseHTTPRequestHandler):
         p = self.path.split("?")[0]
         if p == "/openapi.json":
             return self.send(200, SPEC)
+        if p == "/public/part.stl":  # a file anyone can download, for file URLs
+            return self.raw(200, "model/stl", b"solid part\n" + bytes(range(256)) * 8)
         if not self.authed():
             return
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0)) if self.command in ("POST", "PUT", "PATCH") else b""
@@ -81,7 +100,37 @@ class H(BaseHTTPRequestHandler):
             return self.error_case(parts[1])
         if len(parts) == 2 and parts[0] == "leak":
             return self.leak(parts[1])
+        if parts == ["files"] and self.command == "POST":
+            return self.upload(body)
+        if len(parts) == 2 and parts[0] == "files" and parts[1] in FILES:
+            t, name, data, _ = FILES[parts[1]]
+            return self.raw(200, t, data, {"Content-Disposition": 'attachment; filename="%s"' % name})
+        if len(parts) == 3 and parts[0] == "files" and parts[2] == "info" and parts[1] in FILES:
+            t, name, data, fields = FILES[parts[1]]
+            return self.send(200, {"type": t, "name": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+                                   "has_token": TOKEN.encode() in data, "fields": fields})
+        if len(parts) == 2 and parts[0] == "images":
+            return self.raw(200, "image/png", png(8, 8, (200, 30, 30)))
         self.send(404, {"error": "no route", "path": p})
+
+    def upload(self, body):
+        ct = self.headers.get("Content-Type", "")
+        fid = str(len(FILES) + 1)
+        if ct.startswith("multipart/"):
+            msg = email.message_from_bytes(b"Content-Type: " + ct.encode() + b"\r\n\r\n" + body, policy=email.policy.HTTP)
+            fields, got = {}, None
+            for part in msg.iter_parts():
+                name = part.get_param("name", header="content-disposition")
+                if part.get_filename():
+                    got = (part.get_content_type(), part.get_filename(), part.get_payload(decode=True))
+                else:
+                    fields[name] = part.get_payload(decode=True).decode()
+            if not got:
+                return self.send(400, {"error": "no file part"})
+            FILES[fid] = got + (fields,)
+        else:
+            FILES[fid] = (ct, "", body, {})
+        return self.send(201, {"id": fid, "size": len(FILES[fid][2])})
 
     def raw(self, code, ctype, data, headers=None):
         self.send_response(code)

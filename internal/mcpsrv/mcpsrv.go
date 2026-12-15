@@ -107,17 +107,20 @@ const (
 )
 
 type httpIn struct {
-	Service  string            `json:"service,omitempty" jsonschema:"service name from list_services"`
-	Method   string            `json:"method,omitempty" jsonschema:"GET, HEAD, POST, PUT, PATCH or DELETE"`
-	Path     string            `json:"path,omitempty" jsonschema:"path relative to the service base URL, starting with /; no query string"`
-	Query    map[string]any    `json:"query,omitempty" jsonschema:"query parameters"`
-	Headers  map[string]string `json:"headers,omitempty" jsonschema:"optional headers such as Accept or If-Match; auth headers are ignored"`
-	Body     any               `json:"body,omitempty" jsonschema:"request body: a JSON value, or a string sent as-is"`
-	Handle   string            `json:"handle,omitempty" jsonschema:"read more of an earlier oversized result; other request fields are then ignored"`
-	Pick     string            `json:"pick,omitempty" jsonschema:"JSON only: return just this part. Dotted path: key, index (0, -1), slice (0:20); a key after a list maps over it (data.0:10.attributes.name); {a,b.c} at the end picks several fields and gives a table with short column names (data.{id,attributes.name}). After a mapped list, an index applies inside each element: items.lines.0.{sku,qty} is the first line of every item. * maps and flattens: items.*.lines.*.{sku,qty} gives one row per line"`
-	Tidy     bool              `json:"tidy,omitempty" jsonschema:"JSON only: shorten values: decimal strings become numbers without trailing zeros (\"5.500\" -> 5.5), midnight datetimes become dates"`
-	MaxChars int               `json:"max_chars,omitempty" jsonschema:"body budget in characters (default 6000)"`
-	Offset   int               `json:"offset,omitempty" jsonschema:"non-JSON bodies: start reading here"`
+	Service   string            `json:"service,omitempty" jsonschema:"service name from list_services"`
+	Method    string            `json:"method,omitempty" jsonschema:"GET, HEAD, POST, PUT, PATCH or DELETE"`
+	Path      string            `json:"path,omitempty" jsonschema:"path relative to the service base URL, starting with /; no query string"`
+	Query     map[string]any    `json:"query,omitempty" jsonschema:"query parameters"`
+	Headers   map[string]string `json:"headers,omitempty" jsonschema:"optional headers such as Accept or If-Match; auth headers are ignored"`
+	Body      any               `json:"body,omitempty" jsonschema:"request body: a JSON value, or a string sent as-is"`
+	Handle    string            `json:"handle,omitempty" jsonschema:"read more of an earlier oversized result; other request fields are then ignored"`
+	Pick      string            `json:"pick,omitempty" jsonschema:"JSON only: return just this part. Dotted path: key, index (0, -1), slice (0:20); a key after a list maps over it (data.0:10.attributes.name); {a,b.c} at the end picks several fields and gives a table with short column names (data.{id,attributes.name}). After a mapped list, an index applies inside each element: items.lines.0.{sku,qty} is the first line of every item. * maps and flattens: items.*.lines.*.{sku,qty} gives one row per line"`
+	Tidy      bool              `json:"tidy,omitempty" jsonschema:"JSON only: shorten values: decimal strings become numbers without trailing zeros (\"5.500\" -> 5.5), midnight datetimes become dates"`
+	MaxChars  int               `json:"max_chars,omitempty" jsonschema:"body budget in characters (default 6000)"`
+	Offset    int               `json:"offset,omitempty" jsonschema:"non-JSON bodies: start reading here"`
+	BodyFile  string            `json:"body_file,omitempty" jsonschema:"send a file as the raw body: a file id (f_...) or an https URL sparekey downloads (no credentials sent). Content-Type is the file's type unless headers set one"`
+	Form      map[string]string `json:"form,omitempty" jsonschema:"send multipart/form-data: text fields"`
+	FormFiles map[string]string `json:"form_files,omitempty" jsonschema:"multipart/form-data file fields: field name to file id or https URL"`
 }
 
 type searchIn struct {
@@ -206,7 +209,7 @@ func browse(ops []core.AllowedOp, prefix, search string) (string, []core.Allowed
 	}
 }
 
-func newServer(e *core.Engine) *mcp.Server {
+func newServer(e *core.Engine, o Options) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "sparekey", Version: Version}, &mcp.ServerOptions{
 		Instructions: "sparekey calls HTTP APIs the user has set up, with credentials you never see. Start with list_services, find endpoints with search, call them with http_request. If an endpoint you need is not allowed, propose it with suggest_paths; the user approves it in the sparekey UI. Output is compact: lists are tab-separated tables with a header row; columns identical in every row are listed once above as 'same in every row'; strings that look like numbers are quoted. In operations, params read name(in,req) and body{a*,b} lists body fields (* = required); only what the API spec declares is shown.",
 	})
@@ -241,9 +244,13 @@ func newServer(e *core.Engine) *mcp.Server {
 			}
 			return text(res), nil, nil
 		}))
-	mcp.AddTool(s, &mcp.Tool{Name: "http_request", Description: "Call an allowed operation; sparekey adds the credential. A body over budget is cut or outlined and comes with a handle: call again with handle plus pick (JSON) or offset (text) to read more without calling the API again."},
+	mcp.AddTool(s, &mcp.Tool{Name: "http_request", Description: "Call an allowed operation; sparekey adds the credential. A body over budget is cut or outlined and comes with a handle: call again with handle plus pick (JSON) or offset (text) to read more without calling the API again. Binary answers come back as a file id (images are also shown); send files with body_file or form_files."},
 		safe(func(ctx context.Context, req *mcp.CallToolRequest, in httpIn) (*mcp.CallToolResult, any, error) {
 			return httpRequest(ctx, e, req, in), nil, nil
+		}))
+	mcp.AddTool(s, &mcp.Tool{Name: "upload_url", Description: "Agents with a shell only: get a one-time URL to send a local file to sparekey. Gives a file id for http_request body_file or form_files."},
+		safe(func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
+			return uploadURL(e, req, o), nil, nil
 		}))
 	mcp.AddTool(s, &mcp.Tool{Name: "suggest_paths", Description: "Propose endpoints the API has (from its docs, source or what you know) that are not allowed yet. This only adds them to the user's review list; each stays blocked until the user approves it (paths are reviewed one by one; check search for pending_user_review and declined_by_user).",
 		Annotations: &mcp.ToolAnnotations{IdempotentHint: true}},
@@ -261,11 +268,12 @@ func newServer(e *core.Engine) *mcp.Server {
 type Options struct {
 	OAuth               auth.TokenVerifier // checks OAuth access tokens
 	ResourceMetadataURL string             // sent in WWW-Authenticate on a 401
+	UploadBase          string             // public base URL of this listener, for upload_url
 }
 
 // Handler returns the /mcp handler with bearer auth.
 func Handler(e *core.Engine, o Options) http.Handler {
-	srv := newServer(e)
+	srv := newServer(e, o)
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	return auth.RequireBearerToken(verifier(e.S, o.OAuth), &auth.RequireBearerTokenOptions{ResourceMetadataURL: o.ResourceMetadataURL})(h)

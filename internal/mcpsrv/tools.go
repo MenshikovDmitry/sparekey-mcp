@@ -304,7 +304,13 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 		if in.Service == "" || in.Method == "" || in.Path == "" {
 			return errResult("service, method and path are required (or a handle from an earlier result)")
 		}
-		resp, err := e.Call(ctx, agentName(req), core.CallInput{Service: in.Service, Method: in.Method, Path: in.Path, Query: in.Query, Headers: in.Headers, Body: in.Body})
+		ci := core.CallInput{Service: in.Service, Method: in.Method, Path: in.Path, Query: in.Query, Headers: in.Headers, Body: in.Body}
+		if in.BodyFile != "" || len(in.Form) > 0 || len(in.FormFiles) > 0 {
+			if r := fileBody(ctx, e, req, in, &ci); r != nil {
+				return r
+			}
+		}
+		resp, err := e.Call(ctx, agentName(req), ci)
 		if err != nil {
 			return callErr(err)
 		}
@@ -334,11 +340,11 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 		if len(hdr) > 0 {
 			res = append(res, kv{"headers", hdr})
 		}
-		if resp.BodyEncoding != "" {
-			res = append(res, kv{"body_encoding", resp.BodyEncoding})
-		}
 		if resp.Redacted {
 			res = append(res, kv{"redacted", true})
+		}
+		if resp.Raw != nil {
+			return binaryResult(e, kid, in, resp, res, errAt)
 		}
 		truncated = resp.Truncated
 	}

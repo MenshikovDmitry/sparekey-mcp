@@ -1,0 +1,212 @@
+package mcpsrv
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"image"
+	"image/png"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/auth"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"sparekey-mcp/internal/core"
+	"sparekey-mcp/internal/rules"
+	"sparekey-mcp/internal/seal"
+	"sparekey-mcp/internal/store"
+)
+
+type got struct {
+	ct    string
+	body  []byte
+	form  map[string]string
+	files map[string]string // field -> filename:type:len
+}
+
+func fileRig(t *testing.T) (*core.Engine, *store.Service, *got) {
+	t.Helper()
+	s, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.DB.Close() })
+	kek, _ := seal.ParseKEK([]byte(strings.Repeat("ab", 32)))
+	e, err := core.New(s, kek)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.P.AllowLoopback = true
+	var pngBuf bytes.Buffer
+	png.Encode(&pngBuf, image.NewRGBA(image.Rect(0, 0, 4, 4)))
+	g := &got{}
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/img.png":
+			w.Header().Set("Content-Type", "image/png")
+			w.Write(pngBuf.Bytes())
+		case "/files/7":
+			w.Header().Set("Content-Type", "model/stl")
+			w.Header().Set("Content-Disposition", `attachment; filename="cube.stl"`)
+			w.Write([]byte{0, 1, 2, 3, 's', 'o', 'l', 'i', 'd'})
+		case "/missing.bin":
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.WriteHeader(404)
+			w.Write([]byte{0, 0, 0})
+		case "/upload":
+			g.ct = r.Header.Get("Content-Type")
+			g.form, g.files = map[string]string{}, map[string]string{}
+			if strings.HasPrefix(g.ct, "multipart/") {
+				r.ParseMultipartForm(1 << 20)
+				for k, v := range r.MultipartForm.Value {
+					g.form[k] = v[0]
+				}
+				for k, v := range r.MultipartForm.File {
+					g.files[k] = v[0].Filename + ":" + v[0].Header.Get("Content-Type") + ":" + itoa(int(v[0].Size))
+				}
+			} else {
+				g.body, _ = io.ReadAll(r.Body)
+			}
+			w.Write([]byte(`{"ok":true}`))
+		}
+	}))
+	t.Cleanup(up.Close)
+	svc := &store.Service{Name: "api", BaseURL: up.URL, AuthType: "none", AllowHTTP: true, AllowPrivate: true, MaxRespKB: 64, TimeoutS: 5}
+	if err := s.SaveService(svc); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReplaceRules(context.Background(), svc.ID, []rules.Rule{{Method: "GET", Pattern: "/*", Effect: rules.Allow}, {Method: "GET", Pattern: "/files/*", Effect: rules.Allow}, {Method: "POST", Pattern: "/upload", Effect: rules.Allow}}); err != nil {
+		t.Fatal(err)
+	}
+	return e, svc, g
+}
+
+func itoa(n int) string { b, _ := json.Marshal(n); return string(b) }
+
+func reqFor(key string) *mcp.CallToolRequest {
+	return &mcp.CallToolRequest{Extra: &mcp.RequestExtra{TokenInfo: &auth.TokenInfo{UserID: key, Extra: map[string]any{"key_id": key}}}}
+}
+
+var fileID = regexp.MustCompile(`f_[0-9a-f]{24}`)
+
+func TestBinaryAnswers(t *testing.T) {
+	e, _, _ := fileRig(t)
+	ctx := context.Background()
+	r := httpRequest(ctx, e, reqFor("k1"), httpIn{Service: "api", Method: "GET", Path: "/img.png"})
+	if r.IsError || len(r.Content) != 2 {
+		t.Fatalf("image: %+v", r.Content)
+	}
+	if img, ok := r.Content[1].(*mcp.ImageContent); !ok || img.MIMEType != "image/png" || len(img.Data) == 0 {
+		t.Fatalf("image content: %+v", r.Content[1])
+	}
+	if !fileID.MatchString(resultText(r)) {
+		t.Fatalf("image has no file id: %s", resultText(r))
+	}
+	MaxImageBytes = 10
+	r = httpRequest(ctx, e, reqFor("k1"), httpIn{Service: "api", Method: "GET", Path: "/img.png"})
+	MaxImageBytes = 1 << 20
+	if len(r.Content) != 1 {
+		t.Fatal("image over MaxImageBytes shown inline")
+	}
+
+	r = httpRequest(ctx, e, reqFor("k1"), httpIn{Service: "api", Method: "GET", Path: "/files/7"})
+	txt := resultText(r)
+	if r.IsError || len(r.Content) != 1 || !strings.Contains(txt, "cube.stl") || !strings.Contains(txt, "model/stl") || strings.Contains(txt, "solid") {
+		t.Fatalf("file: %s", txt)
+	}
+
+	r = httpRequest(ctx, e, reqFor("k1"), httpIn{Service: "api", Method: "GET", Path: "/missing.bin"})
+	if !r.IsError || fileID.MatchString(resultText(r)) || !strings.Contains(resultText(r), "binary") {
+		t.Fatalf("binary error body: %s", resultText(r))
+	}
+}
+
+func TestFileAsBody(t *testing.T) {
+	e, svc, g := fileRig(t)
+	ctx := context.Background()
+	id := fileID.FindString(resultText(httpRequest(ctx, e, reqFor("k1"), httpIn{Service: "api", Method: "GET", Path: "/files/7"})))
+
+	r := httpRequest(ctx, e, reqFor("k1"), httpIn{Service: "api", Method: "POST", Path: "/upload", BodyFile: id})
+	if r.IsError || g.ct != "model/stl" || string(g.body) != "\x00\x01\x02\x03solid" {
+		t.Fatalf("body_file: %s ct=%q body=%q", resultText(r), g.ct, g.body)
+	}
+	r = httpRequest(ctx, e, reqFor("k1"), httpIn{Service: "api", Method: "POST", Path: "/upload", Form: map[string]string{"name": "Cube"}, FormFiles: map[string]string{"file": id},
+		Headers: map[string]string{"Content-Type": "application/json"}})
+	if r.IsError || g.form["name"] != "Cube" || g.files["file"] != "cube.stl:model/stl:9" {
+		t.Fatalf("form_files: %s form=%v files=%v", resultText(r), g.form, g.files)
+	}
+	// Bound to the key that made it.
+	if r := httpRequest(ctx, e, reqFor("k2"), httpIn{Service: "api", Method: "POST", Path: "/upload", BodyFile: id}); !r.IsError || !strings.Contains(resultText(r), "unknown_file") {
+		t.Fatalf("other key used the file: %s", resultText(r))
+	}
+	// Body and body_file together.
+	if r := httpRequest(ctx, e, reqFor("k1"), httpIn{Service: "api", Method: "POST", Path: "/upload", BodyFile: id, Body: "x"}); !r.IsError {
+		t.Fatal("body and body_file both accepted")
+	}
+	// Not a file id or URL.
+	if r := httpRequest(ctx, e, reqFor("k1"), httpIn{Service: "api", Method: "POST", Path: "/upload", BodyFile: "/etc/passwd"}); !r.IsError {
+		t.Fatal("local path accepted as a file")
+	}
+	// The rules change: the file can no longer be used.
+	if err := e.S.ReplaceRules(ctx, svc.ID, []rules.Rule{{Method: "POST", Pattern: "/upload", Effect: rules.Allow}}); err != nil {
+		t.Fatal(err)
+	}
+	if r := httpRequest(ctx, e, reqFor("k1"), httpIn{Service: "api", Method: "POST", Path: "/upload", BodyFile: id}); !r.IsError || !strings.Contains(resultText(r), "no longer allow") {
+		t.Fatalf("file from a call the rules now deny: %s", resultText(r))
+	}
+}
+
+func TestUploadURL(t *testing.T) {
+	e, _, g := fileRig(t)
+	ctx := context.Background()
+	if r := uploadURL(e, reqFor("k1"), Options{}); !r.IsError || !strings.Contains(resultText(r), "not_configured") {
+		t.Fatalf("no base: %s", resultText(r))
+	}
+	srv := httptest.NewServer(UploadHandler(e))
+	defer srv.Close()
+	r := uploadURL(e, reqFor("k1"), Options{UploadBase: srv.URL})
+	u := regexp.MustCompile(`http://\S+/upload/u_[A-Za-z0-9_-]+/`).FindString(resultText(r))
+	if u == "" {
+		t.Fatalf("no url: %s", resultText(r))
+	}
+	put := func(u string, body []byte) (int, map[string]any) {
+		req, _ := http.NewRequest("PUT", u, bytes.NewReader(body))
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var m map[string]any
+		json.NewDecoder(resp.Body).Decode(&m)
+		return resp.StatusCode, m
+	}
+	code, m := put(u+"part.stl", []byte("solid part"))
+	id, _ := m["file"].(string)
+	if code != 200 || !fileID.MatchString(id) || m["name"] != "part.stl" {
+		t.Fatalf("upload: %d %v", code, m)
+	}
+	if code, _ := put(u+"again.stl", []byte("x")); code != 404 {
+		t.Fatalf("upload URL reused: %d", code)
+	}
+	if r := httpRequest(ctx, e, reqFor("k1"), httpIn{Service: "api", Method: "POST", Path: "/upload", BodyFile: id}); r.IsError || string(g.body) != "solid part" {
+		t.Fatalf("uploaded file as body: %s %q", resultText(r), g.body)
+	}
+	if r := httpRequest(ctx, e, reqFor("k2"), httpIn{Service: "api", Method: "POST", Path: "/upload", BodyFile: id}); !r.IsError {
+		t.Fatal("other key used an uploaded file")
+	}
+	// Over the file limit.
+	e.P.MaxFileBytes = 4
+	u = regexp.MustCompile(`http://\S+/upload/u_[A-Za-z0-9_-]+/`).FindString(resultText(uploadURL(e, reqFor("k1"), Options{UploadBase: srv.URL})))
+	if code, _ := put(u+"big.bin", []byte("0123456789")); code != 413 {
+		t.Fatalf("over the cap: %d", code)
+	}
+	if code, _ := put(srv.URL+"/upload/u_madeup/x", []byte("x")); code != 404 {
+		t.Fatalf("made-up token: %d", code)
+	}
+}

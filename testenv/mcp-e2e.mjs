@@ -42,7 +42,7 @@ for (const [name, key] of [['no key', null], ['wrong key', 'kh_abc_def'], ['garb
 }
 const c = await connect(process.env.KEY);
 const tools = (await c.listTools()).tools.map((t) => t.name).sort();
-check('lists 4 tools', JSON.stringify(tools) === '["http_request","list_services","search","suggest_paths"]', tools.join(','));
+check('lists 5 tools', JSON.stringify(tools) === '["http_request","list_services","search","suggest_paths","upload_url"]', tools.join(','));
 
 const ls = (await c.callTool({ name: 'list_services', arguments: {} })).content[0].text;
 check('list_services shows notes', /^notes\t/m.test(ls), ls.slice(0, 120));

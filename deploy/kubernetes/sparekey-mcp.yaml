@@ -49,11 +49,13 @@ spec:
             # - { name: SPAREKEY_OIDC_ADMIN_GROUPS, value: "sparekey-admins" }
             # - { name: SPAREKEY_ADMIN_EMAIL, value: "you@example.com" }   # takes over the 0.1 data
             # - { name: SPAREKEY_LOCAL_LOGIN, value: "0" }   # once single sign-on works
+            # - { name: SPAREKEY_MAX_FILE_MB, value: "50" }
+            # - { name: SPAREKEY_UPLOAD_URL, value: "https://sparekey-mcp.example.com" }   # for upload_url (agents with a shell)
           ports: [{ name: mcp, containerPort: 8080 }, { name: admin, containerPort: 8081 }]
           readinessProbe: { httpGet: { path: /healthz, port: mcp }, periodSeconds: 10 }
           livenessProbe: { httpGet: { path: /healthz, port: mcp }, periodSeconds: 20, failureThreshold: 3 }
           securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
-          resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 256Mi } }
+          resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 512Mi } }   # files are held in memory: see SPAREKEY_FILE_STORE_MB
           volumeMounts:
             - { name: data, mountPath: /data }
             - { name: secrets, mountPath: /run/secrets/sparekey-mcp, readOnly: true }

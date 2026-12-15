@@ -93,6 +93,9 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if err := fileConfig(e); err != nil {
+		log.Fatal(err)
+	}
 	pw, err := secret("SPAREKEY_ADMIN_PASSWORD")
 	if err != nil {
 		log.Fatal(err)
@@ -138,13 +141,17 @@ func main() {
 			log.Printf("oauth: MCP clients can sign in at %s (access tokens %s, refresh tokens %s)", as.Resource(), cfg.accessTTL, cfg.refreshTTL)
 		}
 	}
+	mo.UploadBase = cfg.mcpURL
+	if v := strings.TrimSpace(os.Getenv("SPAREKEY_UPLOAD_URL")); v != "" {
+		mo.UploadBase = strings.TrimRight(v, "/")
+	}
 	mcpMux.Handle("/mcp", mcpsrv.Handler(e, mo))
 	mcpMux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 
 	servers := []*http.Server{
 		// WriteTimeout leaves room for a search that waits for review (60 s)
 		// plus the slowest upstream timeout.
-		{Addr: env("SPAREKEY_MCP_ADDR", ":8080"), Handler: http.MaxBytesHandler(mcpMux, 2<<20), ReadHeaderTimeout: 10 * time.Second,
+		{Addr: env("SPAREKEY_MCP_ADDR", ":8080"), Handler: mcpListener(e, mcpMux), ReadHeaderTimeout: 10 * time.Second,
 			ReadTimeout: 30 * time.Second, WriteTimeout: 200 * time.Second, IdleTimeout: 120 * time.Second},
 		{Addr: env("SPAREKEY_ADMIN_ADDR", ":8081"), Handler: adm.Handler(), ReadHeaderTimeout: 10 * time.Second,
 			ReadTimeout: 30 * time.Second, WriteTimeout: 120 * time.Second, IdleTimeout: 120 * time.Second},
@@ -173,4 +180,55 @@ func main() {
 		s.Shutdown(ctx)
 	}
 	st.DB.Close()
+}
+
+// mcpListener caps request bodies at 2 MB, except uploads, which carry
+// their own cap (the file limit).
+func mcpListener(e *core.Engine, mcpMux http.Handler) http.Handler {
+	capped := http.MaxBytesHandler(mcpMux, 2<<20)
+	up := mcpsrv.UploadHandler(e)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/upload/") {
+			up.ServeHTTP(w, r)
+			return
+		}
+		capped.ServeHTTP(w, r)
+	})
+}
+
+// fileConfig reads the limits for binary bodies.
+func fileConfig(e *core.Engine) error {
+	num := func(name string, def, lo int) (int, error) {
+		v := strings.TrimSpace(os.Getenv(name))
+		if v == "" {
+			return def, nil
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n < lo {
+			return 0, fmt.Errorf("%s must be a whole number of at least %d", name, lo)
+		}
+		return n, nil
+	}
+	fileMB, err := num("SPAREKEY_MAX_FILE_MB", 50, 1)
+	if err != nil {
+		return err
+	}
+	storeMB, err := num("SPAREKEY_FILE_STORE_MB", 128, 1)
+	if err != nil {
+		return err
+	}
+	imgKB, err := num("SPAREKEY_MAX_IMAGE_KB", 1024, 0)
+	if err != nil {
+		return err
+	}
+	e.P.MaxFileBytes = int64(fileMB) << 20
+	mcpsrv.FileStoreBytes = int64(storeMB) << 20
+	mcpsrv.MaxImageBytes = imgKB << 10
+	switch m := env("SPAREKEY_FILE_URLS", "public"); m {
+	case "public", "private", "off":
+		e.P.FetchMode = m
+	default:
+		return fmt.Errorf("SPAREKEY_FILE_URLS must be public, private or off")
+	}
+	return nil
 }

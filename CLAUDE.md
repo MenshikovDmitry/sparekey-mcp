@@ -26,9 +26,9 @@ browser ─▶ admin (API + embedded web UI) ─▶ core / store
 | `internal/store` | SQLite schema and queries: services, credentials, rules (service and per-key), suggestions, declined, discovered (tried) paths, audit, agent keys and their service lists, users, OAuth clients, grants and tokens |
 | `internal/rules` | `Canonical` (path check), `NormMethod`, `ValidatePattern`, `Decide` (most specific rule wins, default deny) |
 | `internal/spec` | OpenAPI 3 / Swagger 2 import into operations with param and body summaries |
-| `internal/proxy` | the upstream call: URL building, header allowlists, `_method` refusal, address guard (dial-time IP check), size cap, `Redactor`, error classification (`UpstreamError`, `RequestError`) |
+| `internal/proxy` | the upstream call: URL building, header allowlists, `_method` refusal, address guard (dial-time IP check), size cap, `Redactor`, error classification (`UpstreamError`, `RequestError`); `files.go`: binary bodies, file URL fetch, multipart building |
 | `internal/core` | `Engine`: `Call` (rules, secrets, proxy, audit), `AllowedOps`, `Suggest`, connection probe |
-| `internal/mcpsrv` | the four MCP tools, compact output (`shape.go`), handles for big results, agent-facing errors (`errs.go`) |
+| `internal/mcpsrv` | the five MCP tools, compact output (`shape.go`), handles for big results, files and upload links (`files.go`), agent-facing errors (`errs.go`) |
 | `internal/admin` | admin HTTP API, login and sessions, users and connected apps, per-key limits, embedded UI in `web/` (plain JS and CSS, no build step) |
 | `internal/sso` | OpenID Connect sign-in (code + PKCE), who may sign in and who is admin (`Decide`), mapping identities to users; `ssotest` is a fake provider for tests |
 | `internal/oauth` | OAuth authorization server for MCP clients: metadata, dynamic client registration, authorize (through `sso`) and consent, token and refresh rotation, revoke; tokens stored as SHA-256 |
@@ -57,8 +57,13 @@ browser ─▶ admin (API + embedded web UI) ─▶ core / store
    handle reads. Audit rows hold no bodies and mask secret-looking query
    values. Agent-facing errors carry a kind and a hint, never Go error text
    with addresses.
-4. **Per-key isolation of handles.** A handle is bound to the agent key that
-   made the call, expires after 10 minutes, and every read re-checks the rules.
+4. **Per-key isolation of handles and files.** A handle or file id is bound
+   to the agent key that made it, lives in memory only and expires (handles
+   10 minutes, files 30); every read or use re-checks the rules for the call
+   it came from. File bytes never go into an agent's answer, except images
+   as MCP image content. Upload links are single-use and only create a file
+   for the key that asked. File URLs are fetched without credentials through
+   the same dial-time address guard (public only by default).
 5. **The agent controls only method, path, query, allowlisted headers and the
    body.** Scheme, host, port, auth and the dial target come from the service
    config; `Authorization`, `Cookie`, `Host`, forwarding and method-override
@@ -93,6 +98,7 @@ cd testenv
 ./build-image.sh                      # builds sparekey-mcp:dev
 docker compose up -d && KEY=$(./setup.sh | tail -1)
 KEY=$KEY node mcp-e2e.mjs             # needs @modelcontextprotocol/sdk installed
+KEY=$KEY node files-e2e.mjs           # files, images, uploads, file URLs
 ```
 
 Single sign-on and OAuth: `docker compose -f compose.yaml -f compose.sso.yaml up -d`

@@ -18,7 +18,10 @@ curl -sf -b "$C" -H "$J" -X PUT -d '[
  {"method":"GET","pattern":"/redirect","effect":"allow"},
  {"method":"GET","pattern":"/big","effect":"allow"},
  {"method":"GET","pattern":"/errors/**","effect":"allow"},
- {"method":"GET","pattern":"/leak/**","effect":"allow"}
+ {"method":"GET","pattern":"/leak/**","effect":"allow"},
+ {"method":"GET","pattern":"/files/**","effect":"allow"},
+ {"method":"POST","pattern":"/files","effect":"allow"},
+ {"method":"GET","pattern":"/images/**","effect":"allow"}
 ]' $A/api/services/$SVC/rules | jq -c 'length' >&2
 curl -sf -b "$C" -H "$J" -d '{"name":"metamcp-test"}' $A/api/keys | jq -r .key
 rm -f "$C"
