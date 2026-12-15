@@ -4,6 +4,9 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Added
+- Docker Compose file (`deploy/compose/compose.yaml`) as an install option: non-root, read-only root, no capabilities, ports on localhost.
+
 ## [0.1.0] - 2026-12-15
 
 First release, licensed under AGPL-3.0-only. Single admin user, bearer agent keys.

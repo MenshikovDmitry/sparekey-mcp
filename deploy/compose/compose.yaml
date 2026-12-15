@@ -1,0 +1,32 @@
+# sparekey with Docker Compose. Run from this directory:
+#   mkdir -p secrets
+#   docker run --rm ghcr.io/menshikovdmitry/sparekey-mcp:0.1.0 genkey > secrets/master_key
+#   printf 'choose-a-long-one' > secrets/admin_password
+#   docker compose up -d
+# The container runs as uid 65532, so the secret files must be readable by it
+# (the default 644 is; after chmod 600, chown them to 65532).
+# Back up secrets/master_key: without it the stored tokens can't be decrypted.
+services:
+  sparekey:
+    image: ghcr.io/menshikovdmitry/sparekey-mcp:0.1.0   # a release tag; or pin an @sha256 digest
+    restart: unless-stopped
+    environment:
+      SPAREKEY_MASTER_KEY_FILE: /run/secrets/master_key
+      SPAREKEY_ADMIN_PASSWORD_FILE: /run/secrets/admin_password
+      # Browsers encrypt only on https or localhost. Set this to "0" if you open
+      # the admin UI over plain http from another machine (not recommended).
+      SPAREKEY_REQUIRE_ENCRYPTED_SECRETS: "1"
+    secrets: [master_key, admin_password]
+    volumes: [sparekey-data:/data]
+    ports:
+      - "127.0.0.1:8080:8080"   # MCP: point your agent or gateway here
+      - "127.0.0.1:8081:8081"   # admin UI: keep it local or behind an https proxy
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+secrets:
+  master_key: { file: ./secrets/master_key }
+  admin_password: { file: ./secrets/admin_password }
+volumes:
+  sparekey-data: {}

@@ -98,7 +98,26 @@ Big responses can't flood the agent's context:
 
 Default is deny. A rule is `METHOD pattern → allow|deny`. In patterns, `{name}` or `*` matches one path segment and a trailing `/**` matches everything below. When several rules match, the most specific one wins: compared segment by segment, a literal beats `{param}` beats `*`; then the longer pattern; then an exact method beats `*`. A tie is a deny. `HEAD` counts as `GET`. Paths are canonicalised before checking and forwarded exactly as checked; encoded slashes or dots, `..`, `//`, backslashes and similar tricks are rejected outright.
 
-## Quick start (Docker)
+## Install
+
+Three ways, all from the same image. Each pins or names a release tag; see Versioning.
+
+### Docker Compose
+
+`deploy/compose/compose.yaml` runs sparekey non-root with a read-only root filesystem, no capabilities, both ports on localhost and the data in a named volume.
+
+```sh
+mkdir sparekey && cd sparekey
+curl -fsSLO https://raw.githubusercontent.com/MenshikovDmitry/sparekey-mcp/main/deploy/compose/compose.yaml
+mkdir -p secrets
+docker run --rm ghcr.io/menshikovdmitry/sparekey-mcp:0.1.0 genkey > secrets/master_key
+printf 'a-long-admin-password' > secrets/admin_password
+docker compose up -d
+```
+
+The secret files must stay readable by uid 65532 (the default mode 644 is fine).
+
+### docker run
 
 ```sh
 mkdir -p secrets
@@ -111,7 +130,11 @@ docker run -d --name sparekey \
   -p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081 ghcr.io/menshikovdmitry/sparekey-mcp:latest
 ```
 
-Open http://localhost:8081, log in as `admin`, add a service (base URL and token; sparekey tests the connection), then create an agent key under **Agent keys**. Ask your agent to propose the endpoints it needs with `suggest_paths` and allow them in the UI, or import an OpenAPI spec and set rules yourself.
+### Kubernetes
+
+See `deploy/kubernetes/sparekey-mcp.yaml` (namespace, PVC, Deployment, Service, NetworkPolicy): one replica (SQLite), `Recreate` strategy, non-root, read-only root filesystem, no capabilities, readiness and liveness probes, and a NetworkPolicy that lets only the gateway namespace reach port 8080 and only the ingress namespace reach 8081. Apply it, then create the `sparekey` secret as the file's header shows. The manifest pins a release tag (`0.1.0`); see Versioning. Put the admin port behind https and an auth layer of your choice (forward-auth/SSO); sparekey's own login is a second gate, not the only one.
+
+Then, whichever you chose: open the admin UI (http://localhost:8081 for Compose and docker run), log in as `admin`, add a service (base URL and token; sparekey tests the connection), then create an agent key under **Agent keys**. Ask your agent to propose the endpoints it needs with `suggest_paths` and allow them in the UI, or import an OpenAPI spec and set rules yourself.
 
 **Back up the master key.** Without it the stored tokens cannot be decrypted, and sparekey refuses to start with a different key on an existing database.
 
@@ -123,10 +146,6 @@ Add sparekey as a Streamable HTTP server:
 - Header: `Authorization: Bearer kh_…` (the agent key)
 
 Create one agent key per gateway namespace so the audit log tells them apart. sparekey is stateless on the MCP side, so restarting it does not break the gateway's sessions.
-
-### Kubernetes
-
-See `deploy/kubernetes/sparekey-mcp.yaml` (namespace, PVC, Deployment, Service, NetworkPolicy): one replica (SQLite), `Recreate` strategy, non-root, read-only root filesystem, no capabilities, readiness and liveness probes, and a NetworkPolicy that lets only the gateway namespace reach port 8080 and only the ingress namespace reach 8081. Apply it, then create the `sparekey` secret as the file's header shows. The manifest pins a release tag (`0.1.0`); see Versioning. Put the admin port behind https and an auth layer of your choice (forward-auth/SSO); sparekey's own login is a second gate, not the only one.
 
 ## Configuration
 
