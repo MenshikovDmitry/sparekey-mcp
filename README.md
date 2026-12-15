@@ -129,7 +129,7 @@ Create one agent key per gateway namespace so the audit log tells them apart. sp
 
 ### Kubernetes
 
-See `deploy/kubernetes/sparekey-mcp.yaml` (namespace, PVC, Deployment, Service, NetworkPolicy): one replica (SQLite), `Recreate` strategy, non-root, read-only root filesystem, no capabilities, readiness and liveness probes, and a NetworkPolicy that lets only the gateway namespace reach port 8080 and only the ingress namespace reach 8081. Apply it, then create the `sparekey` secret as the file's header shows. Pin the image to a `sha-<commit>` tag in production. Put the admin port behind https and an auth layer of your choice (forward-auth/SSO); sparekey's own login is a second gate, not the only one.
+See `deploy/kubernetes/sparekey-mcp.yaml` (namespace, PVC, Deployment, Service, NetworkPolicy): one replica (SQLite), `Recreate` strategy, non-root, read-only root filesystem, no capabilities, readiness and liveness probes, and a NetworkPolicy that lets only the gateway namespace reach port 8080 and only the ingress namespace reach 8081. Apply it, then create the `sparekey` secret as the file's header shows. The manifest pins a release tag (`0.1.0`); `latest` follows main. Put the admin port behind https and an auth layer of your choice (forward-auth/SSO); sparekey's own login is a second gate, not the only one.
 
 ## Configuration
 
