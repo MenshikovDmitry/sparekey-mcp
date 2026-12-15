@@ -1,8 +1,13 @@
-# Example only. Adjust namespace, storage and the client namespace label.
-# Create the secret yourself (sops, sealed-secrets, or kubectl):
+# Example only. Adjust storage and the client namespace labels below.
+# 1. kubectl apply -f sparekey-mcp.yaml   (the pod waits until step 2 is done)
+# 2. Create the secret yourself (sops, sealed-secrets, or kubectl):
 #   kubectl -n sparekey create secret generic sparekey \
-#     --from-literal=master_key="$(docker run --rm sparekey-mcp genkey)" \
+#     --from-literal=master_key="$(docker run --rm ghcr.io/menshikovdmitry/sparekey-mcp:latest genkey)" \
 #     --from-literal=admin_password='choose-a-long-one'
+apiVersion: v1
+kind: Namespace
+metadata: { name: sparekey }
+---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata: { name: sparekey-data, namespace: sparekey }
@@ -30,7 +35,8 @@ spec:
             - { name: SPAREKEY_ADMIN_PASSWORD_FILE, value: /run/secrets/sparekey-mcp/admin_password }
             - { name: SPAREKEY_REQUIRE_ENCRYPTED_SECRETS, value: "1" }   # admin UI served over https
           ports: [{ name: mcp, containerPort: 8080 }, { name: admin, containerPort: 8081 }]
-          readinessProbe: { httpGet: { path: /healthz, port: mcp } }
+          readinessProbe: { httpGet: { path: /healthz, port: mcp }, periodSeconds: 10 }
+          livenessProbe: { httpGet: { path: /healthz, port: mcp }, periodSeconds: 20, failureThreshold: 3 }
           securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
           resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 256Mi } }
           volumeMounts:

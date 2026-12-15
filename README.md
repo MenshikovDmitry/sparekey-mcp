@@ -11,6 +11,26 @@ agent ──MCP──▶ (your MCP gateway, e.g. MetaMCP) ──MCP──▶ spa
 
 Status: early MVP (v0.1). Single admin user. It has had an internal security review with fuzzing and an attack pass, not an independent audit.
 
+![Services, each with its latest connection status](docs/screenshots/services.webp)
+
+## How tokens are handled
+
+| where | how |
+|---|---|
+| Stored | Encrypted in `sparekey.db` (AES-256-GCM). The master key that unlocks it is never in the database. |
+| Browser to sparekey | Encrypted in the browser to sparekey's public key (https or localhost). `SPAREKEY_REQUIRE_ENCRYPTED_SECRETS=1` refuses anything else. |
+| In use | Decrypted in sparekey's memory for each call and added to the request to your API. |
+| Answers to the agent | Never included. Echoes of it in API responses are replaced with `[REDACTED]`. |
+| Logs and audit log | Never written. |
+
+| who | can read the token? |
+|---|---|
+| The agent | No |
+| You in the admin UI | No. Write-only: you can replace or clear it. |
+| Someone with only the database file | No |
+| Someone with the database and the master key, or control of the running sparekey | Yes |
+| Your API | Yes, it receives it |
+
 ## What the agent gets
 
 Four MCP tools over Streamable HTTP (stateless, JSON responses):
@@ -23,8 +43,6 @@ Four MCP tools over Streamable HTTP (stateless, JSON responses):
 | `suggest_paths` | proposes endpoints the API has but you have not allowed yet. They land in the UI for you to allow or decline, one by one. |
 
 A denied call returns an error and shows up in the UI as an orange "tried" cell you can allow with one click.
-
-The web UI shows each service as a card with its latest connection status, the rules as a tree of allow/deny toggles per method, the agent's suggestions with Approve and Decline buttons, your agent keys with the services each one called, and a usage page built from the audit log: calls over time (allowed against denied) and how much smaller compact output was than the raw API responses.
 
 ### Errors an agent can act on
 
@@ -61,6 +79,8 @@ Big responses can't flood the agent's context:
 3. **Handles** keep the full response for 10 minutes, for the agent key that made the call. The agent reads more with `handle` plus `pick` or `offset`, without calling the API again. Rules are checked again on every read.
 4. **Paging hints** from the API's own paging (`Link`, `X-Total-Count`, Firefly-style `meta.pagination`, `next`/`next_cursor` fields) so the agent asks for the next page instead.
 
+![What the agent sees: a search, a picked table and a denied call](docs/screenshots/mcp.webp)
+
 ## What you get (admin UI, port 8081)
 
 - Services: base URL, auth (bearer, custom header, query param, basic, none), limits, private-network and plain-http switches, extra pass-through headers, private CA.
@@ -69,6 +89,13 @@ Big responses can't flood the agent's context:
 - Rules as a tree with four columns: **GET · POST · PUT/PATCH · DELETE**. Click a cell to cycle inherit → allow → deny. Buttons: Allow all, Deny all, Read-only (GET), Clear, Suggest `{id}` templates, filter, and a test box.
 - Agent keys (one per agent or per gateway namespace), shown once, revocable.
 - Audit log with filters and an "Allow" button on denied rows.
+- Usage: calls over time, allowed against denied, and how much smaller compact output was than the raw API responses.
+
+![A service: connection test, the agent's suggestions waiting for review, and the rules tree](docs/screenshots/service.webp)
+
+![Agent keys, with the services each one called](docs/screenshots/keys.webp)
+
+![Usage over the last 24 hours](docs/screenshots/usage.webp)
 
 ## Rules in one paragraph
 
@@ -102,7 +129,7 @@ Create one agent key per gateway namespace so the audit log tells them apart. sp
 
 ### Kubernetes
 
-See `deploy/kubernetes/sparekey-mcp.yaml`: one replica (SQLite), `Recreate` strategy, non-root, read-only root filesystem, a NetworkPolicy that lets only the gateway namespace reach port 8080. Put the admin port behind https and an auth layer of your choice (forward-auth/SSO); sparekey's own login is a second gate, not the only one.
+See `deploy/kubernetes/sparekey-mcp.yaml` (namespace, PVC, Deployment, Service, NetworkPolicy): one replica (SQLite), `Recreate` strategy, non-root, read-only root filesystem, no capabilities, readiness and liveness probes, and a NetworkPolicy that lets only the gateway namespace reach port 8080 and only the ingress namespace reach 8081. Apply it, then create the `sparekey` secret as the file's header shows. Pin the image to a `sha-<commit>` tag in production. Put the admin port behind https and an auth layer of your choice (forward-auth/SSO); sparekey's own login is a second gate, not the only one.
 
 ## Configuration
 
@@ -121,11 +148,11 @@ See `deploy/kubernetes/sparekey-mcp.yaml`: one replica (SQLite), `Recreate` stra
 | `SPAREKEY_AUDIT_DAYS` | `90` | audit log entries older than this are deleted daily |
 | `SPAREKEY_DEV_ALLOW_LOOPBACK` | off | `1` = allow upstreams on 127.0.0.0/8 (tests only) |
 
-## Security model, plainly
+## Security details
 
 - **At rest:** each token is encrypted with AES-256-GCM using a data key; the data key is itself encrypted with the master key, which is never written to the database. Every ciphertext is bound to its row and field, so a value copied to another row will not decrypt.
-- **In the browser:** with https (or localhost) the token is encrypted to the server's public key (ECDH P-256 + AES-GCM) before it leaves the page. This keeps it out of request-body logs in proxies, ingress and browser HAR files. It does **not** protect against a compromised server, XSS, a malicious extension, or someone who can change the page's JavaScript. The server must decrypt the token to use it; that is the whole point of the proxy.
-- **On the way to the API:** the agent cannot set `Authorization`, `Cookie`, `Host`, forwarding or method-override headers, nor `_method` in the query or body; only an allowlist of request headers passes. Redirects are not followed. Responses are size-capped, `Set-Cookie` is dropped, only an allowlist of response headers comes back, and echoes of the token are replaced with `[REDACTED]`: raw, percent-encoded (any case), JSON-escaped, hex, base64 or base64url at any alignment (also `Bearer …` and basic-auth forms), in headers, text and binary bodies, at the size cap, and once more over the final answer. This is best effort: an API that hashes, splits or double-encodes the token can still leak it, and secrets shorter than 6 characters are not redacted.
+- **In the browser:** with https (or localhost) the token is encrypted to the server's public key (ECDH P-256 + AES-GCM) before it leaves the page, so it stays out of proxy, ingress and HAR logs. It does not protect against a compromised server, XSS or a malicious browser extension.
+- **On the way to the API:** the agent cannot set `Authorization`, `Cookie`, `Host`, forwarding or method-override headers, nor `_method` in the query or body; only an allowlist of request headers passes. Redirects are not followed. Responses are size-capped, `Set-Cookie` is dropped, only an allowlist of response headers comes back, and echoes of the token are replaced with `[REDACTED]`: raw, percent-encoded (any case), JSON-escaped, hex, base64 or base64url at any alignment (also `Bearer …` and basic-auth forms), in headers, text and binary bodies, at the size cap, and once more over the final answer. Not covered: a token the API hashes, splits or double-encodes, and secrets shorter than 6 characters.
 - **Network:** link-local and cloud-metadata addresses (including AWS IPv6, Alibaba and Azure ones) are always blocked, also when hidden in NAT64, 6to4 or IPv4-compatible IPv6; loopback is blocked; private/LAN addresses and plain http need an explicit per-service switch. Changing a service's host, scheme, auth type or name, or CA clears its stored credentials.
 - **Suggestions are inert.** `suggest_paths` only fills a review list (at most 100 per service, concrete paths only, no wildcards or `{param}` as the first segment). Only the admin UI turns a suggestion into a rule, and it asks for confirmation when you allow writes or deletes.
 - **Agent keys** are stored as SHA-256 hashes and compared in constant time. The admin password uses argon2id, with a per-address login limit and a cap on parallel checks. Admin sessions are HttpOnly, SameSite=Strict cookies with cross-origin request protection and a strict CSP.

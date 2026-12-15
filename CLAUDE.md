@@ -31,7 +31,8 @@ browser ─▶ admin (API + embedded web UI) ─▶ core / store
 | `internal/mcpsrv` | the four MCP tools, compact output (`shape.go`), handles for big results, agent-facing errors (`errs.go`) |
 | `internal/admin` | admin HTTP API, login and sessions, embedded UI in `web/` (plain JS and CSS, no build step) |
 | `testenv/` | docker compose test environment: sample API with nasty endpoints, MCP e2e, suggestion e2e, Playwright UI test |
-| `deploy/kubernetes/` | example manifest |
+| `deploy/kubernetes/` | example manifest (tested on k3s: apply, then create the secret) |
+| `docs/screenshots/` | README screenshots (WebP), taken from a test instance with dummy tokens only |
 
 ## Invariants (do not break these)
 
