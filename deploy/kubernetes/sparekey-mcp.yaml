@@ -78,4 +78,4 @@ spec:
 #   egress:
 #     - to: [{ namespaceSelector: {}, podSelector: { matchLabels: { k8s-app: kube-dns } } }]
 #       ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
-#     - to: [{ ipBlock: { cidr: 203.0.113.0/24 } }]   # your APIs
+#     - to: [{ ipBlock: { cidr: 203.0.113.0/24 } }]   # the APIs you proxy

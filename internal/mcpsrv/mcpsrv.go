@@ -189,7 +189,7 @@ func browse(ops []core.AllowedOp, prefix, search string) (string, []core.Allowed
 
 func newServer(e *core.Engine) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "sparekey", Version: "0.1.0"}, &mcp.ServerOptions{
-		Instructions: "sparekey calls the user's REST APIs with credentials you never see. Start with list_services, find endpoints with search, call them with http_request. If an endpoint you need is not allowed, propose it with suggest_paths; the user approves it in the sparekey UI. Output is compact: lists are tab-separated tables with a header row; columns identical in every row are listed once above as 'same in every row'; strings that look like numbers are quoted. In operations, params read name(in,req) and body{a*,b} lists body fields (* = required); only what the API spec declares is shown.",
+		Instructions: "sparekey calls HTTP APIs the user has set up, with credentials you never see. Start with list_services, find endpoints with search, call them with http_request. If an endpoint you need is not allowed, propose it with suggest_paths; the user approves it in the sparekey UI. Output is compact: lists are tab-separated tables with a header row; columns identical in every row are listed once above as 'same in every row'; strings that look like numbers are quoted. In operations, params read name(in,req) and body{a*,b} lists body fields (* = required); only what the API spec declares is shown.",
 	})
 	mcp.AddTool(s, &mcp.Tool{Name: "list_services", Description: "List the APIs you can call, with how many operations each allows.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},

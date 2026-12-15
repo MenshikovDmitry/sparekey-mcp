@@ -1,13 +1,10 @@
 # sparekey
 
-A small self-hosted MCP server that lets AI agents call your REST APIs **without ever seeing the API tokens**.
+A small self-hosted MCP server that lets AI agents call any HTTP API, self-hosted or public, **without ever seeing the API tokens**.
 
 You add a service in a web UI (just a base URL and a token; an OpenAPI/Swagger spec is optional), let the agent propose the endpoints it needs, approve them with a click, and hand the agent one MCP endpoint. sparekey checks every call against your rules, injects the token server-side, strips anything that could leak it, and writes an audit log.
 
-```
-agent ──MCP──▶ (your MCP gateway, e.g. MetaMCP) ──MCP──▶ sparekey :8080 ──HTTPS + token──▶ your API
-                                                          sparekey :8081 ◀── you, in a browser
-```
+<p align="center"><img src="docs/how-it-works.svg" alt="An AI agent calls sparekey over MCP, optionally through a gateway such as MetaMCP. sparekey checks rules, injects the token, redacts echoes and writes an audit log, then calls any HTTP API such as Gitea, Firefly III or GitHub. You manage it in a browser." width="100%"></p>
 
 Status: early MVP (v0.1). Single admin user. It has had an internal security review with fuzzing and an attack pass, not an independent audit.
 
@@ -19,7 +16,7 @@ Status: early MVP (v0.1). Single admin user. It has had an internal security rev
 |---|---|
 | Stored | Encrypted in `sparekey.db` (AES-256-GCM). The master key that unlocks it is never in the database. |
 | Browser to sparekey | Encrypted in the browser to sparekey's public key (https or localhost). `SPAREKEY_REQUIRE_ENCRYPTED_SECRETS=1` refuses anything else. |
-| In use | Decrypted in sparekey's memory for each call and added to the request to your API. |
+| In use | Decrypted in sparekey's memory for each call and added to the request to the service's API. |
 | Answers to the agent | Never included. Echoes of it in API responses are replaced with `[REDACTED]`. |
 | Logs and audit log | Never written. |
 
@@ -29,7 +26,7 @@ Status: early MVP (v0.1). Single admin user. It has had an internal security rev
 | You in the admin UI | No. Write-only: you can replace or clear it. |
 | Someone with only the database file | No |
 | Someone with the database and the master key, or control of the running sparekey | Yes |
-| Your API | Yes, it receives it |
+| The service's API | Yes, it receives it |
 
 ## What the agent gets
 

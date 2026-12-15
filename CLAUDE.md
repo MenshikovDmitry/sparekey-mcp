@@ -5,7 +5,7 @@ file is for whoever changes the code.
 
 ## What it is
 
-sparekey is a self-hosted MCP server that calls REST APIs for AI agents and
+sparekey is a self-hosted MCP server that calls HTTP APIs (self-hosted or public) for AI agents and
 injects the API credential server-side, so the agent never sees it. One Go
 binary, two listeners: MCP on :8080 (agent keys), admin UI and API on :8081
 (one admin user, cookie session). SQLite for storage.
