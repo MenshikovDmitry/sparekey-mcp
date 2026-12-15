@@ -147,6 +147,26 @@ Add sparekey as a Streamable HTTP server:
 
 Create one agent key per gateway namespace so the audit log tells them apart. sparekey is stateless on the MCP side, so restarting it does not break the gateway's sessions.
 
+## Users, single sign-on and OAuth
+
+Optional. Without `SPAREKEY_OIDC_ISSUER` sparekey runs as above: one local admin and agent keys.
+
+- **Sign-in through your identity provider** (any OpenID Connect provider: Authentik, Keycloak, Dex, Google and so on). Code flow with PKCE. Who may sign in: members of `SPAREKEY_OIDC_ALLOWED_GROUPS`, or verified emails at `SPAREKEY_OIDC_ALLOWED_DOMAINS`. Admins: `SPAREKEY_OIDC_ADMIN_GROUPS` or `SPAREKEY_ADMIN_EMAIL`. Anyone else is refused. Roles follow the provider at every sign-in.
+- **Each user has their own** services, credentials, rules, keys, suggestions and audit log. Admins manage accounts (disable, delete) but don't see other users' services.
+- **Upgrading from 0.1:** the existing services and keys go to whoever signs in with `SPAREKEY_ADMIN_EMAIL`. The local password keeps working as a fallback until you set `SPAREKEY_LOCAL_LOGIN=0`.
+- **OAuth for MCP clients** (with `SPAREKEY_MCP_PUBLIC_URL`): clients such as a Claude connector register themselves, send you through the provider's sign-in and a consent page, then get your services with your rules. Access tokens last 24 h and refresh tokens 30 days, rotated on every use. **Connected apps** in the UI lists them; disconnecting stops their tokens at once. `kh_` agent keys keep working alongside.
+
+Provider settings: a confidential client, scopes `openid email profile` (plus whatever puts groups in the ID token, often `groups`), and two redirect URIs:
+
+- `<SPAREKEY_PUBLIC_URL>/auth/callback` (admin UI)
+- `<SPAREKEY_MCP_PUBLIC_URL>/oauth/callback` (MCP clients)
+
+For a Claude connector, give it `<SPAREKEY_MCP_PUBLIC_URL>/mcp`. It needs https and has to reach the MCP port from the internet (or wherever the client runs).
+
+### Per-key limits
+
+A key sees every service unless you limit it (**Agent keys** → the key's service list). On a service page, **Per-key limits** narrows one key further: its deny rules block, and once it has allow rules there, only those paths get through. The service rules stay the ceiling, so a key rule never allows more. A suggestion records the key that made it; if the service already allows the path, you can allow it for that key only. Limits apply to `kh_` keys, not to OAuth clients.
+
 ## Configuration
 
 | variable | default | meaning |
@@ -163,6 +183,26 @@ Create one agent key per gateway namespace so the audit log tells them apart. sp
 | `SPAREKEY_MAX_OUTPUT_CHARS` | `60000` | the most characters one tool answer may carry when the agent raises `max_chars` (default answer budget is 6000) |
 | `SPAREKEY_AUDIT_DAYS` | `90` | audit log entries older than this are deleted daily |
 | `SPAREKEY_DEV_ALLOW_LOOPBACK` | off | `1` = allow upstreams on 127.0.0.0/8 (tests only) |
+
+Single sign-on and OAuth (all optional; see the section above):
+
+| variable | default | meaning |
+|---|---|---|
+| `SPAREKEY_OIDC_ISSUER` | – | issuer URL of your OpenID provider; turns single sign-on on |
+| `SPAREKEY_OIDC_CLIENT_ID` | – | client id at the provider |
+| `SPAREKEY_OIDC_CLIENT_SECRET_FILE` / `SPAREKEY_OIDC_CLIENT_SECRET` | – | client secret |
+| `SPAREKEY_OIDC_SCOPES` | `openid email profile` | scopes to ask for |
+| `SPAREKEY_OIDC_GROUPS_CLAIM` | `groups` | claim with the user's groups |
+| `SPAREKEY_OIDC_ALLOWED_GROUPS` | – | comma-separated groups that may sign in |
+| `SPAREKEY_OIDC_ALLOWED_DOMAINS` | – | email domains that may sign in (verified emails only) |
+| `SPAREKEY_OIDC_ADMIN_GROUPS` | – | groups whose members are admins |
+| `SPAREKEY_ADMIN_EMAIL` | – | this verified email is an admin and takes over the 0.1 data |
+| `SPAREKEY_OIDC_TRUST_EMAIL` | off | `1` = treat emails as verified when the provider sends no `email_verified` |
+| `SPAREKEY_PUBLIC_URL` | – | admin UI address as browsers see it, e.g. `https://sparekey.example.com` |
+| `SPAREKEY_MCP_PUBLIC_URL` | – | MCP address as clients see it, e.g. `https://mcp.example.com`; turns on OAuth for MCP clients |
+| `SPAREKEY_LOCAL_LOGIN` | on | `0` = no password sign-in, single sign-on only |
+| `SPAREKEY_OAUTH_ACCESS_TTL` | `24h` | OAuth access token lifetime |
+| `SPAREKEY_OAUTH_REFRESH_TTL` | `720h` | OAuth refresh token lifetime (rotated on use) |
 
 ## Security details
 

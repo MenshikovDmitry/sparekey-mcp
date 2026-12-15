@@ -16,6 +16,18 @@ services:
       # Browsers encrypt only on https or localhost. Set this to "0" if you open
       # the admin UI over plain http from another machine (not recommended).
       SPAREKEY_REQUIRE_ENCRYPTED_SECRETS: "1"
+      # Single sign-on and OAuth for MCP clients (optional; see the README).
+      # Put the provider's client secret in secrets/oidc_client_secret and
+      # add oidc_client_secret to both secrets lists below.
+      # SPAREKEY_PUBLIC_URL: https://sparekey.example.com
+      # SPAREKEY_MCP_PUBLIC_URL: https://sparekey-mcp.example.com   # OAuth for MCP clients
+      # SPAREKEY_OIDC_ISSUER: https://auth.example.com/application/o/sparekey/
+      # SPAREKEY_OIDC_CLIENT_ID: sparekey
+      # SPAREKEY_OIDC_CLIENT_SECRET_FILE: /run/secrets/oidc_client_secret
+      # SPAREKEY_OIDC_ALLOWED_GROUPS: sparekey-users
+      # SPAREKEY_OIDC_ADMIN_GROUPS: sparekey-admins
+      # SPAREKEY_ADMIN_EMAIL: you@example.com   # takes over the 0.1 data
+      # SPAREKEY_LOCAL_LOGIN: "0"               # once single sign-on works
     secrets: [master_key, admin_password]
     volumes: [sparekey-data:/data]
     ports:
@@ -28,5 +40,6 @@ services:
 secrets:
   master_key: { file: ./secrets/master_key }
   admin_password: { file: ./secrets/admin_password }
+  # oidc_client_secret: { file: ./secrets/oidc_client_secret }
 volumes:
   sparekey-data: {}

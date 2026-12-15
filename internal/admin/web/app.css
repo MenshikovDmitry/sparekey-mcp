@@ -52,6 +52,11 @@ button.danger{color:var(--rose);border-color:rgba(251,113,133,.25)}button.danger
 button.sm{padding:4px 12px;font-size:12.5px}
 button.link{border:0;background:none;color:var(--mut);padding:6px 10px;box-shadow:none}button.link:hover{color:var(--fg)}
 button:disabled{opacity:.5;cursor:default}
+a.btn{display:inline-block;font:inherit;text-decoration:none;border-radius:999px;padding:7px 16px}
+a.btn.pri{background:var(--grad);color:#04121f;font-weight:650;box-shadow:var(--raise-sm),var(--glow-c)}
+a.btn.pri:hover{filter:brightness(1.1)}
+#who{font-size:12.5px;padding:0 4px 0 10px}
+.krules{display:grid;grid-template-columns:auto 1fr auto auto;gap:6px 8px;align-items:center;margin:6px 0}
 details>summary{cursor:pointer;list-style:none;font-weight:600}
 details>summary::-webkit-details-marker{display:none}
 details>summary::before{content:"▸";display:inline-block;width:16px;color:var(--cyan);transition:transform .15s}
@@ -169,3 +174,4 @@ tbody tr:hover td{background:rgba(34,211,238,.035)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
 @media (max-width:700px){header{flex-wrap:wrap;padding:10px 14px}main{padding:16px 14px}.grid{grid-template-columns:1fr}}
 .msg{max-width:460px;margin:60px auto}
+.panel.inset{box-shadow:var(--sink);margin:8px 0;padding:10px 14px}

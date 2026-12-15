@@ -4,6 +4,10 @@
 #   kubectl -n sparekey create secret generic sparekey \
 #     --from-literal=master_key="$(docker run --rm ghcr.io/menshikovdmitry/sparekey-mcp:latest genkey)" \
 #     --from-literal=admin_password='choose-a-long-one'
+#    With single sign-on (optional), add the provider's client secret:
+#     --from-literal=oidc_client_secret='from-your-identity-provider'
+#    With SOPS, put the same keys (master_key, admin_password,
+#    oidc_client_secret) in an encrypted Secret named sparekey.
 apiVersion: v1
 kind: Namespace
 metadata: { name: sparekey }
@@ -34,6 +38,17 @@ spec:
             - { name: SPAREKEY_MASTER_KEY_FILE, value: /run/secrets/sparekey-mcp/master_key }
             - { name: SPAREKEY_ADMIN_PASSWORD_FILE, value: /run/secrets/sparekey-mcp/admin_password }
             - { name: SPAREKEY_REQUIRE_ENCRYPTED_SECRETS, value: "1" }   # admin UI served over https
+            # Single sign-on and OAuth for MCP clients (optional; see the README).
+            # Uncomment after adding oidc_client_secret to the secret.
+            # - { name: SPAREKEY_PUBLIC_URL, value: "https://sparekey.example.com" }
+            # - { name: SPAREKEY_MCP_PUBLIC_URL, value: "https://sparekey-mcp.example.com" }   # OAuth for MCP clients
+            # - { name: SPAREKEY_OIDC_ISSUER, value: "https://auth.example.com/application/o/sparekey/" }
+            # - { name: SPAREKEY_OIDC_CLIENT_ID, value: "sparekey" }
+            # - { name: SPAREKEY_OIDC_CLIENT_SECRET_FILE, value: /run/secrets/sparekey-mcp/oidc_client_secret }
+            # - { name: SPAREKEY_OIDC_ALLOWED_GROUPS, value: "sparekey-users" }
+            # - { name: SPAREKEY_OIDC_ADMIN_GROUPS, value: "sparekey-admins" }
+            # - { name: SPAREKEY_ADMIN_EMAIL, value: "you@example.com" }   # takes over the 0.1 data
+            # - { name: SPAREKEY_LOCAL_LOGIN, value: "0" }   # once single sign-on works
           ports: [{ name: mcp, containerPort: 8080 }, { name: admin, containerPort: 8081 }]
           readinessProbe: { httpGet: { path: /healthz, port: mcp }, periodSeconds: 10 }
           livenessProbe: { httpGet: { path: /healthz, port: mcp }, periodSeconds: 20, failureThreshold: 3 }
@@ -55,6 +70,8 @@ spec:
 ---
 # Only the MCP gateway namespace may reach the MCP port. Expose the admin port
 # through your ingress with an auth layer in front (forward-auth / SSO).
+# With OAuth for MCP clients, the ingress must reach port 8080 too: add the
+# ingress namespace to the first rule.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: { name: sparekey, namespace: sparekey }

@@ -1,0 +1,23 @@
+# Local OpenID provider for testing single sign-on. Dummy users and secrets.
+issuer: http://dex:5556/dex
+storage: {type: memory}
+web: {http: 0.0.0.0:5556}
+oauth2: {skipApprovalScreen: true}
+staticClients:
+  - id: sparekey
+    secret: dummy-dex-client-secret
+    name: sparekey
+    redirectURIs:
+      - http://127.0.0.1:8081/auth/callback
+      - http://127.0.0.1:8080/oauth/callback
+enablePasswordDB: true
+staticPasswords:
+  # password for both: dummy-dex-pass-1
+  - email: admin@example.com
+    hash: "$2a$10$zHCCPOmUulSDDSsS2tPON.HsqpMkrSM.hoh3QqEiDEVR.nrK62DE6"
+    username: admin
+    userID: "1"
+  - email: friend@example.com
+    hash: "$2a$10$zHCCPOmUulSDDSsS2tPON.HsqpMkrSM.hoh3QqEiDEVR.nrK62DE6"
+    username: friend
+    userID: "2"

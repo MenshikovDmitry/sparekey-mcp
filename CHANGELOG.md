@@ -5,10 +5,17 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 ## [Unreleased]
 
 ### Added
+- Users and single sign-on through any OpenID Connect provider (code flow with PKCE). Access by groups or email domains, admins by group or email; roles follow the provider at each sign-in. Each user has their own services, credentials, rules, keys, suggestions and audit log. Admins can disable or delete accounts.
+- OAuth for MCP clients (`SPAREKEY_MCP_PUBLIC_URL`): dynamic client registration, PKCE S256, consent page, access tokens (24 h) and rotating refresh tokens (30 days), both configurable. **Connected apps** page to see and disconnect them. `kh_` agent keys keep working.
+- Per-key limits: a key can be limited to some services, and given its own rules on a service that only narrow the service rules. Suggestions record the proposing key and can be allowed for that key only.
+- `testenv/compose.sso.yaml` with a local Dex, `oauth-e2e.mjs` (a real MCP client signing in with OAuth) and a browser test for sign-in, users, per-key limits and consent.
+- Images for `feat/*` branches, tagged with the branch name.
 - Docker Compose file (`deploy/compose/compose.yaml`) as an install option: non-root, read-only root, no capabilities, ports on localhost.
 - Tab icon for the admin UI.
 
 ### Changed
+- **Breaking:** database schema 3 (users, OAuth, per-key limits). 0.1 data is kept and goes to the admin. Back up `/data` before upgrading and roll back by restoring it: 0.1.0 doesn't check the schema version and would read per-key rules as service rules.
+- The sign-in page offers single sign-on and/or the local password, whichever is turned on.
 - `http_request`: `*` in `pick` maps over a list and flattens, so nested lists give one row per element (`items.*.lines.*.{sku,qty}`); the description shows that an index after a mapped list applies inside each element.
 - `http_request`: optional `tidy` turns decimal strings into numbers without trailing zeros and midnight datetimes into dates.
 - `http_request`: a result that fits shows its size (`size: N of M chars`).

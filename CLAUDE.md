@@ -23,13 +23,15 @@ browser ─▶ admin (API + embedded web UI) ─▶ core / store
 |---|---|
 | `cmd/sparekey-mcp/main.go` | startup, env config, listeners, `genkey`, audit pruning |
 | `internal/seal` | envelope encryption: master key (KEK), data keys, AES-256-GCM bound to row and field; browser-to-server ECDH envelopes |
-| `internal/store` | SQLite schema and queries: services, credentials, rules, suggestions, declined, discovered (tried) paths, audit, agent keys, users |
+| `internal/store` | SQLite schema and queries: services, credentials, rules (service and per-key), suggestions, declined, discovered (tried) paths, audit, agent keys and their service lists, users, OAuth clients, grants and tokens |
 | `internal/rules` | `Canonical` (path check), `NormMethod`, `ValidatePattern`, `Decide` (most specific rule wins, default deny) |
 | `internal/spec` | OpenAPI 3 / Swagger 2 import into operations with param and body summaries |
 | `internal/proxy` | the upstream call: URL building, header allowlists, `_method` refusal, address guard (dial-time IP check), size cap, `Redactor`, error classification (`UpstreamError`, `RequestError`) |
 | `internal/core` | `Engine`: `Call` (rules, secrets, proxy, audit), `AllowedOps`, `Suggest`, connection probe |
 | `internal/mcpsrv` | the four MCP tools, compact output (`shape.go`), handles for big results, agent-facing errors (`errs.go`) |
-| `internal/admin` | admin HTTP API, login and sessions, embedded UI in `web/` (plain JS and CSS, no build step) |
+| `internal/admin` | admin HTTP API, login and sessions, users and connected apps, per-key limits, embedded UI in `web/` (plain JS and CSS, no build step) |
+| `internal/sso` | OpenID Connect sign-in (code + PKCE), who may sign in and who is admin (`Decide`), mapping identities to users; `ssotest` is a fake provider for tests |
+| `internal/oauth` | OAuth authorization server for MCP clients: metadata, dynamic client registration, authorize (through `sso`) and consent, token and refresh rotation, revoke; tokens stored as SHA-256 |
 | `testenv/` | docker compose test environment: sample API with nasty endpoints, MCP e2e, suggestion e2e, Playwright UI test |
 | `deploy/compose/` | Docker Compose install (tested: up, sealed secrets, Gitea smoke, restart keeps data) |
 | `deploy/kubernetes/` | example manifest (tested on k3s: apply, then create the secret) |
@@ -62,7 +64,14 @@ browser ─▶ admin (API + embedded web UI) ─▶ core / store
    config; `Authorization`, `Cookie`, `Host`, forwarding and method-override
    headers are never passed, and `_method` (any spelling PHP or Rack folds to
    it) is refused in query, JSON, form and multipart bodies.
-6. **One bad call must not take the server down.** Tool handlers are wrapped in
+6. **Users are isolated.** Every store query for services, keys, rules,
+   suggestions and audit is scoped by owner; the owner comes from the session
+   or token (`core.WithOwner`), never from a request field. Admins manage
+   accounts, not other users' data.
+7. **Key rules only narrow.** Service rules are the ceiling: a per-key rule
+   can block or restrict, never allow what the service rules deny. OAuth
+   grants carry no key, so key limits don't apply to them.
+8. **One bad call must not take the server down.** Tool handlers are wrapped in
    `safe()`; user-supplied patterns are length-capped and compiled with
    `regexp.Compile`.
 
@@ -85,6 +94,12 @@ cd testenv
 docker compose up -d && KEY=$(./setup.sh | tail -1)
 KEY=$KEY node mcp-e2e.mjs             # needs @modelcontextprotocol/sdk installed
 ```
+
+Single sign-on and OAuth: `docker compose -f compose.yaml -f compose.sso.yaml up -d`
+adds a local Dex (users `admin@example.com` and `friend@example.com`, password
+`dummy-dex-pass-1`). `oauth-e2e.mjs start|finish|key` is a real MCP client
+signing in with OAuth; `ui/ui-sso-test.py` does the browser part (run it
+with `--add-host dex:127.0.0.1`). See `testenv/README.md`.
 
 Admin login in the test environment is `admin` / `test-admin-pass-1`; every
 token there is a dummy. Never use real credentials in tests or fixtures.
