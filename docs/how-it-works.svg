@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 470" width="1200" height="470" font-family="Inter, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
   <title id="t">How sparekey works</title>
-  <desc id="d">An AI agent calls sparekey over MCP, optionally through an MCP gateway such as MetaMCP. sparekey checks rules, injects the token, redacts and audits, then calls any HTTP API, self-hosted or public. You manage it in a browser through the admin UI.</desc>
+  <desc id="d">An AI agent (Claude, ChatGPT, Cursor, n8n or any MCP client) calls sparekey over MCP, optionally through an MCP gateway such as MetaMCP. sparekey checks rules, injects the token, redacts and audits, then calls any HTTP API, self-hosted or public. You manage it in a browser through the admin UI.</desc>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0b1124"/><stop offset="1" stop-color="#0a0f1f"/></linearGradient>
     <linearGradient id="key" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22d3ee"/><stop offset="1" stop-color="#3b82f6"/></linearGradient>
@@ -15,9 +15,13 @@
 
   <!-- agent -->
   <g filter="url(#soft)"><rect x="34" y="110" width="200" height="120" rx="18" fill="#131b36" stroke="#26335f"/></g>
-  <text x="134" y="152" text-anchor="middle" fill="#e2e8ff" font-size="19" font-weight="600">AI agent</text>
-  <text x="134" y="180" text-anchor="middle" fill="#8b97c4" font-size="13.5">Claude, Claude Code,</text>
-  <text x="134" y="199" text-anchor="middle" fill="#8b97c4" font-size="13.5">any MCP client</text>
+  <text x="134" y="146" text-anchor="middle" fill="#e2e8ff" font-size="19" font-weight="600">AI agent</text>
+  <g font-size="12.5" fill="#e2e8ff" text-anchor="middle">
+    <rect x="46" y="166" width="84" height="24" rx="12" fill="#0d142b" stroke="#22d3ee" stroke-opacity=".45"/><text x="88" y="182.5">Claude</text>
+    <rect x="138" y="166" width="84" height="24" rx="12" fill="#0d142b" stroke="#22d3ee" stroke-opacity=".45"/><text x="180" y="182.5">ChatGPT</text>
+    <rect x="46" y="196" width="84" height="24" rx="12" fill="#0d142b" stroke="#22d3ee" stroke-opacity=".45"/><text x="88" y="212.5">Cursor</text>
+    <rect x="138" y="196" width="84" height="24" rx="12" fill="#0d142b" stroke="#22d3ee" stroke-opacity=".45"/><text x="180" y="212.5">n8n</text>
+  </g>
 
   <!-- gateway -->
   <g filter="url(#soft)"><rect x="290" y="110" width="200" height="120" rx="18" fill="#131b36" stroke="#26335f" stroke-dasharray="6 5"/></g>

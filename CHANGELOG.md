@@ -6,6 +6,7 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ### Added
 - Docker Compose file (`deploy/compose/compose.yaml`) as an install option: non-root, read-only root, no capabilities, ports on localhost.
+- Tab icon for the admin UI.
 
 ### Changed
 - `http_request`: `*` in `pick` maps over a list and flattens, so nested lists give one row per element (`items.*.lines.*.{sku,qty}`); the description shows that an index after a mapped list applies inside each element.
