@@ -14,7 +14,7 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 - `http_request`: a result that fits shows its size (`size: N of M chars`).
 - `search`: `wait` is capped at 25 s (many MCP clients time out at 30 s). With nothing allowed but suggestions pending, the hint says how many wait for review; a service without an API spec gets a hint to import one.
 - A denied call on a path that already waits for review says so, instead of asking the agent to propose it again.
-- Test connection: when the chosen path answers 404 or 405, sparekey tries common health and version paths (`/health`, `/healthz`, `/status`, `/version`, `/v1/about`, `/api/v1/version`, `/ping`, the base URL), reports the first that answers and says the server is reachable.
+- Check connection: sparekey tries your path, then a few common ones that need a token, with `/api` and `/v1` added or removed, then a couple of health paths. At most 8 requests, one a second, on the service's own origin, stopping at the first clear answer: Connected, Token refused, Server reached but no API found, or Can't connect. When the API answers below another base URL, one click fixes it. Once connected, it looks for an OpenAPI description at two common places and offers to import it. The paths tried are under a details toggle.
 
 ## [0.1.0] - 2026-12-15
 

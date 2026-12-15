@@ -306,28 +306,82 @@ function secretPanel(s) {
     }), probeRow(s));
 }
 
-// "Test connection": one GET from sparekey with the credential; shows status and a hint, never the body.
+// "Check connection": a few GETs from sparekey with the credential, one a
+// second, stopping at the first clear answer. Shows the outcome, never a body.
+const PROBE_DONE = { ok: 1, reachable: 1, denied: 1, fail: 1, limited: 1 };
 function probeRow(s) {
   const key = 'kh_probe_path_' + s.id;
-  const path = h('input', { class: 'mono', value: localStorage.getItem(key) || '/', style: 'width:220px', title: 'a GET path below the base URL, e.g. /user or /health' });
+  const path = h('input', { class: 'mono', value: localStorage.getItem(key) || '', placeholder: 'optional, e.g. /user', style: 'width:200px', title: 'a GET path you know works below the base URL; sparekey also tries a few common ones' });
   const out = h('div', { class: 'probe' });
+  const btn = h('button', { class: 'pri' }, 'Check connection');
+  let stop = false;
+  const tried = [];
+  const details = () => tried.length ? h('details', { class: 'mut' }, h('summary', {}, `details (${tried.length} ${tried.length === 1 ? 'request' : 'requests'})`),
+    h('div', { class: 'mono', style: 'font-size:12px' }, ...tried.map((r) => h('div', {}, `GET ${new URL(r.base).pathname.replace(/\/$/, '')}${r.path} · ${r.status || r.error || 'failed'}`)))) : null;
+  const say = (cls, title, hint, r, ...extra) => out.replaceChildren(
+    r ? statusRing({ kind: 'probe', status: r.status, ms: r.ms, ts: Date.now() }, 58) : null,
+    h('div', {}, h('div', {}, h('b', { class: cls }, title)), hint ? h('div', {}, hint) : null, ...extra, details()));
   const run = async () => {
-    localStorage.setItem(key, path.value || '/');
-    out.replaceChildren(h('span', { class: 'mut' }, 'Testing…'));
+    stop = false; tried.length = 0;
+    const check = path.value.trim();
+    localStorage.setItem(key, check);
+    const cancel = h('button', { onclick: () => { stop = true; } }, 'Cancel');
+    out.replaceChildren(h('span', { class: 'mut' }, 'Checking connection… '), cancel);
+    btn.disabled = true;
     try {
-      const r = await api('POST', `/api/services/${s.id}/probe`, { path: path.value || '/' });
-      // sparekey tried common paths and found one: keep it for next time.
-      if (r.tried?.length && r.status && r.status !== 404 && r.status !== 405) { path.value = r.path; localStorage.setItem(key, r.path); }
-      out.replaceChildren(
-        h('div', {}, h('span', { class: r.ok ? 'ok' : r.status ? 'warn' : 'bad' }, r.status ? `HTTP ${r.status}` : 'Failed'),
-          h('span', { class: 'mut' }, ` · ${r.ms} ms · GET ${r.path}`),
-          h('div', {}, r.hint), r.error ? h('div', { class: 'mut mono' }, r.error) : null,
-          r.tried?.length ? h('div', { class: 'mut mono' }, 'also tried: ' + r.tried.map((t) => `${t.path} ${t.status}`).join(', ')) : null),
-        statusRing({ kind: 'probe', status: r.status, ms: r.ms, ts: Date.now() }, 58));
-    } catch (e) { out.replaceChildren(h('span', { class: 'bad' }, e.message)); }
+      const plan = await api('GET', `/api/services/${s.id}/probe-plan?path=${encodeURIComponent(check)}`);
+      let r = null;
+      for (let i = 0; i < plan.steps.length && !stop; i++) {
+        if (plan.steps[i].kind === 'spec') break;
+        r = await api('POST', `/api/services/${s.id}/probe`, { path: check, step: i });
+        tried.push(r);
+        if (PROBE_DONE[r.verdict]) break;
+      }
+      if (stop) return say('mut', 'Cancelled', '', null);
+      const v = r?.verdict;
+      const fix = r?.suggest_base ? h('div', { class: 'row' }, h('button', {
+        onclick: async () => {
+          const cur = await api('GET', `/api/services/${s.id}`);
+          cur.base_url = r.suggest_base;
+          try { await api('PUT', `/api/services/${s.id}`, cur); } catch (e) { return toast(e.message, 5000); }
+          localStorage.setItem(key, r.path); toast('Base URL updated'); route();
+        },
+      }, `Use ${r.suggest_base} as the base URL`)) : null;
+      if (v === 'ok' && !r.suggest_base) { path.value = r.path; localStorage.setItem(key, r.path); }
+      const extra = [fix];
+      if ((v === 'ok' || v === 'reachable') && !plan.has_spec && !r.suggest_base) {
+        for (let i = 0; i < plan.steps.length && !stop; i++) {
+          if (plan.steps[i].kind !== 'spec') continue;
+          const sp = await api('POST', `/api/services/${s.id}/probe`, { path: check, step: i });
+          tried.push(sp);
+          if (sp.verdict === 'spec') {
+            extra.push(h('div', { class: 'row' }, h('span', {}, `Found an API description at ${new URL(sp.base).pathname.replace(/\/$/, '')}${sp.path}.`),
+              h('button', {
+                onclick: async () => {
+                  try {
+                    const x = await api('POST', `/api/services/${s.id}/spec`, { probe_step: i, probe_path: check });
+                    toast(`Imported ${x.operations} operations`); route();
+                  } catch (e) { toast(e.message, 5000); }
+                },
+              }, 'Import it')));
+            break;
+          }
+          if (sp.verdict === 'fail' || sp.verdict === 'limited') break;
+        }
+      }
+      const at = (u) => new URL(u).pathname.replace(/\/$/, '') || '/';
+      if (v === 'ok' && r.suggest_base) say('ok', 'Found the API', `It answers below ${at(r.suggest_base)}, not ${at(plan.base)}.`, r, ...extra);
+      else if (v === 'ok') say('ok', 'Connected', 'The API answered and accepted the token.', r, ...extra);
+      else if (v === 'reachable') say('ok', 'Server reached', r.no_token ? 'No token is set yet, so the token is not checked.' : 'The server answers; none of the paths tried needs a token, so the token is not checked yet.', r, ...extra);
+      else if (v === 'denied') say('warn', r.no_token ? 'Token needed' : 'Token refused', r.no_token ? 'The API wants a token. Set it above.' : 'The API is there but refused the token. Check the token, its scopes and the auth type.', r, ...extra);
+      else if (v === 'fail') say('bad', 'Can\'t connect', r.hint, r);
+      else if (v === 'limited') say('warn', 'The API is rate limiting', 'Stopped checking. Try again in a minute.', r);
+      else say('warn', 'Server reached, but couldn\'t find the API', 'Check the base URL (does it need a prefix such as /api/v1?), or enter a path you know above.', r);
+    } catch (e) { out.replaceChildren(h('span', { class: 'bad' }, e.message)); } finally { btn.disabled = false; }
   };
+  btn.onclick = run;
   if (sessionStorage.getItem('kh_autoprobe') === s.id) { sessionStorage.removeItem('kh_autoprobe'); setTimeout(run, 0); }
-  return h('div', {}, h('div', { class: 'row' }, h('span', { style: 'width:80px' }, 'check'), path, h('button', { class: 'pri', onclick: run }, 'Test connection')), out);
+  return h('div', {}, h('div', { class: 'row' }, h('span', { style: 'width:80px' }, 'check'), path, btn), out);
 }
 
 function specPanel(s) {
