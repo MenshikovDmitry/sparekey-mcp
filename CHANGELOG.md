@@ -6,7 +6,7 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [0.1.0] - 2026-12-15
 
-First release. Single admin user, bearer agent keys.
+First release, licensed under AGPL-3.0-only. Single admin user, bearer agent keys.
 
 ### Added
 - MCP server (Streamable HTTP, stateless) with four tools: `list_services`, `search`, `http_request`, `suggest_paths`.

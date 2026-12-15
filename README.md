@@ -190,5 +190,7 @@ CI (`.github/workflows/ci.yml`) runs gofmt, vet, `go test -race`, short fuzz run
 
 ## Licence
 
-Not chosen yet.
+Copyright (C) 2026 Dmitrii Menshikov.
+
+sparekey is free software under the [GNU Affero General Public License v3.0 only](LICENSE) (`AGPL-3.0-only`). If you run a modified version as a network service, you must offer its source to its users. Contributions need a signed CLA; see [CONTRIBUTING.md](CONTRIBUTING.md).
 

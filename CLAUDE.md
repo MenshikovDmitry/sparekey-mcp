@@ -32,6 +32,7 @@ browser ─▶ admin (API + embedded web UI) ─▶ core / store
 | `internal/admin` | admin HTTP API, login and sessions, embedded UI in `web/` (plain JS and CSS, no build step) |
 | `testenv/` | docker compose test environment: sample API with nasty endpoints, MCP e2e, suggestion e2e, Playwright UI test |
 | `deploy/kubernetes/` | example manifest (tested on k3s: apply, then create the secret) |
+| `CONTRIBUTING.md`, `LICENSE` | AGPL-3.0-only; contributions need a CLA (not wired up yet) |
 | `CHANGELOG.md` | add a line under Unreleased for every user-visible change; mark breaking ones (see README Versioning) |
 | `docs/screenshots/` | README screenshots (WebP), taken from a test instance with dummy tokens only |
 

@@ -9,6 +9,8 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags=
 RUN mkdir -p /out/data
 
 FROM gcr.io/distroless/static-debian12:nonroot
+LABEL org.opencontainers.image.licenses="AGPL-3.0-only" \
+      org.opencontainers.image.source="https://github.com/MenshikovDmitry/sparekey-mcp"
 COPY --from=build /sparekey-mcp /sparekey-mcp
 COPY --from=build --chown=65532:65532 /out/data /data
 USER nonroot:nonroot
