@@ -48,9 +48,10 @@ type Server struct {
 	OAuthEnabled     bool   // MCP clients can connect with OAuth (shows Connected apps)
 	MCPURL           string // public MCP endpoint, shown in the UI
 
-	mu       sync.Mutex
-	sessions map[string]session
-	fails    map[string][]time.Time // per client address, attempts in flight included
+	mu        sync.Mutex
+	sessions  map[string]session
+	fails     map[string][]time.Time // per client address, attempts in flight included
+	lastProbe map[string]time.Time   // per service, for probeGap
 }
 
 type session struct {
@@ -209,6 +210,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("PUT /api/services/{id}/rules", s.putRules)
 	api.HandleFunc("POST /api/services/{id}/check", s.check)
 	api.HandleFunc("DELETE /api/services/{id}/discovered", s.clearDiscovered)
+	api.HandleFunc("GET /api/services/{id}/probe-plan", s.probePlan)
 	api.HandleFunc("POST /api/services/{id}/probe", s.probe)
 	api.HandleFunc("POST /api/services/{id}/suggested/approve", s.approveSuggested)
 	api.HandleFunc("POST /api/services/{id}/suggested/dismiss", s.dismissSuggested)
@@ -541,13 +543,24 @@ func (s *Server) importSpec(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Text string `json:"text"`
 		URL  string `json:"url"`
+		// A spec that "Test connection" found: the probe step and check
+		// path. It is fetched from the service's own origin with the token.
+		ProbeStep *int   `json:"probe_step"`
+		ProbePath string `json:"probe_path"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		fail(w, 400, err)
 		return
 	}
 	doc := []byte(in.Text)
-	if in.URL != "" {
+	if in.ProbeStep != nil {
+		d, err := s.E.FetchSpec(r.Context(), v, in.ProbePath, *in.ProbeStep)
+		if err != nil {
+			fail(w, 400, err)
+			return
+		}
+		doc = d
+	} else if in.URL != "" {
 		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 		defer cancel()
 		d, err := s.E.P.Fetch(ctx, v, in.URL, 20<<20)
@@ -830,8 +843,48 @@ func (s *Server) dismissSuggested(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
-// probe is "Test connection": one GET with the credential injected; returns
-// status, timing and a hint, never the body.
+// probePlan lists the GETs "Test connection" may make, in order.
+func (s *Server) probePlan(w http.ResponseWriter, r *http.Request) {
+	v := s.svc(w, r)
+	if v == nil {
+		return
+	}
+	writeJSON(w, 200, map[string]any{"base": strings.TrimRight(v.BaseURL, "/"), "has_spec": len(v.Ops) > 0,
+		"steps": core.ProbePlan(v, r.URL.Query().Get("path"))})
+}
+
+// probeGap keeps "Test connection" to one request a second per service, so
+// a run of guesses doesn't look like a scan to a WAF or fail2ban.
+const probeGap = time.Second
+
+// pace waits until this service may be probed again.
+func (s *Server) pace(r *http.Request, id string) error {
+	s.mu.Lock()
+	if s.lastProbe == nil {
+		s.lastProbe = map[string]time.Time{}
+	}
+	now := time.Now()
+	at := s.lastProbe[id].Add(probeGap)
+	if at.Before(now) {
+		at = now
+	}
+	s.lastProbe[id] = at
+	for k, t := range s.lastProbe {
+		if now.Sub(t) > time.Minute {
+			delete(s.lastProbe, k)
+		}
+	}
+	s.mu.Unlock()
+	select {
+	case <-time.After(time.Until(at)):
+		return nil
+	case <-r.Context().Done():
+		return r.Context().Err()
+	}
+}
+
+// probe runs one step of the plan: a GET with the credential injected.
+// It returns the status and a hint, never the body.
 func (s *Server) probe(w http.ResponseWriter, r *http.Request) {
 	v := s.svc(w, r)
 	if v == nil {
@@ -839,12 +892,16 @@ func (s *Server) probe(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		Path string `json:"path"`
+		Step int    `json:"step"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		fail(w, 400, err)
 		return
 	}
-	writeJSON(w, 200, s.E.Probe(r.Context(), v, in.Path))
+	if err := s.pace(r, v.ID); err != nil {
+		return
+	}
+	writeJSON(w, 200, s.E.ProbeStepAt(r.Context(), v, in.Path, in.Step))
 }
 
 func originOf(u string) string {

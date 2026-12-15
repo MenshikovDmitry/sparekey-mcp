@@ -2,8 +2,10 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 
@@ -12,64 +14,223 @@ import (
 	"sparekey-mcp/internal/store"
 )
 
-// ProbeResult is what "Test connection" shows. It never carries the response
-// body or the credential.
+// ProbeResult is one step of "Test connection". It never carries the
+// response body or the credential.
 type ProbeResult struct {
-	Path   string `json:"path"`
-	Status int    `json:"status,omitempty"`
-	MS     int64  `json:"ms"`
-	OK     bool   `json:"ok"`
-	Hint   string `json:"hint"`
-	Error  string `json:"error,omitempty"`
-	// Tried lists the paths that answered 404 or 405 before Path, when
-	// sparekey went on to common paths.
-	Tried []ProbeTry `json:"tried,omitempty"`
+	Step    int    `json:"step"`
+	Kind    string `json:"kind,omitempty"` // check | auth | open | spec
+	Base    string `json:"base,omitempty"` // the base URL this step used
+	Path    string `json:"path"`
+	Status  int    `json:"status,omitempty"`
+	MS      int64  `json:"ms"`
+	OK      bool   `json:"ok"`
+	Verdict string `json:"verdict"` // ok | reachable | denied | none | redirect | server | limited | fail | spec
+	Hint    string `json:"hint"`
+	Error   string `json:"error,omitempty"`
+	NoToken bool   `json:"no_token,omitempty"` // tested without a credential: none is set yet
+	// SuggestBase is set when the answer came from a different base URL on
+	// the same origin than the one configured, e.g. one with /api/v1 added.
+	SuggestBase string `json:"suggest_base,omitempty"`
 }
 
-// ProbeTry is one path the connection test tried without finding anything.
-type ProbeTry struct {
-	Path   string `json:"path"`
-	Status int    `json:"status"`
+// ProbeStep is one GET the connection test may make. Every step stays on the
+// service's own origin, so the credential never goes anywhere new.
+type ProbeStep struct {
+	Kind string `json:"kind"`
+	Base string `json:"base"`
+	Path string `json:"path"`
 }
 
-// probePaths are tried, in order, when the chosen path answers 404 or 405:
-// health, status and version endpoints first, the base URL itself last.
-var probePaths = []string{"/health", "/healthz", "/status", "/version", "/v1/about", "/api/v1/version", "/ping", "/"}
+type probeCand struct{ prefix, path string }
 
-// Probe tests the connection at path. If the server answers but has nothing
-// there (404 or 405), it tries the common paths above and reports the first
-// one that answers anything else, so a reachable server never looks broken.
-func (e *Engine) Probe(ctx context.Context, svc *store.Service, path string) *ProbeResult {
-	first := e.probeOnce(ctx, svc, path)
-	if !nothingThere(first) {
-		return first
+// Paths that usually need a token come first, since a 2xx there proves both
+// the address and the credential. They are common across many APIs, not
+// tied to any one product.
+var probeAuth = []probeCand{
+	{"", "/user"}, {"/api/v1", "/user"}, {"", "/me"}, {"/api/v1", "/about"}, {"/api", "/user"},
+	{"/v1", "/me"}, {"", "/about"}, {"/api/v1", "/me"}, {"/api", "/me"}, {"/v1", "/about"},
+	{"/api/v2", "/me"}, {"/api/v1", "/version"},
+}
+
+// Paths that usually answer without a token: proof the server is there.
+var probeOpen = []probeCand{
+	{"", "/health"}, {"", "/healthz"}, {"", "/status"}, {"", "/version"}, {"", "/ping"}, {"/api", "/health"}, {"", "/"},
+}
+
+const (
+	maxAuthProbes = 5
+	maxOpenProbes = 2
+)
+
+// apiSeg reports whether a path segment looks like an API prefix (api, v1, v2…).
+func apiSeg(s string) bool {
+	s = strings.ToLower(s)
+	if s == "api" || s == "rest" {
+		return true
 	}
-	tried := []ProbeTry{{first.Path, first.Status}}
-	for _, p := range probePaths {
-		if p == first.Path {
-			continue
+	if len(s) >= 2 && s[0] == 'v' {
+		for _, c := range s[1:] {
+			if c < '0' || c > '9' {
+				return false
+			}
 		}
-		r := e.probeOnce(ctx, svc, p)
-		if r.Status == 0 {
-			break // stopped answering; keep the first result
-		}
-		if !nothingThere(r) {
-			r.Tried = tried
-			r.Hint = fmt.Sprintf("Nothing at %s, but %s answered, so the server is reachable. %s Use %s as the check path.", first.Path, r.Path, r.Hint, r.Path)
-			return r
-		}
-		tried = append(tried, ProbeTry{r.Path, r.Status})
+		return true
 	}
-	first.Tried = tried[1:]
-	first.Hint = "The server is reachable: it answered, but none of the common health or version paths exist below this base URL. " + first.Hint
-	return first
+	return false
 }
 
-func nothingThere(r *ProbeResult) bool { return r.Status == 404 || r.Status == 405 }
+// ProbePlan lists the GETs "Test connection" may make, in order: the user's
+// own check path, then token-checking paths, then open health paths, then
+// places an API description often lives. Variants with /api or /v1 added or
+// removed are ranked by how close they are to the configured base URL.
+func ProbePlan(svc *store.Service, check string) []ProbeStep {
+	u, err := url.Parse(svc.BaseURL)
+	if err != nil || u.Host == "" {
+		return []ProbeStep{{"check", svc.BaseURL, "/"}}
+	}
+	origin := u.Scheme + "://" + u.Host
+	bp := strings.TrimRight(u.EscapedPath(), "/")
+	root := bp
+	for {
+		i := strings.LastIndexByte(root, '/')
+		if i < 0 || !apiSeg(root[i+1:]) {
+			break
+		}
+		root = root[:i]
+	}
+	cp := bp[len(root):] // the API prefix the user gave, e.g. /api
+	rank := func(p string) int {
+		switch {
+		case p == cp:
+			return 0
+		case strings.HasPrefix(p, cp+"/"):
+			return 1 // goes deeper, e.g. /api → /api/v1
+		case strings.HasPrefix(cp, p+"/") || (p == "" && cp != ""):
+			return 2 // goes up
+		}
+		return 3
+	}
+	pick := func(cs []probeCand, n int) []probeCand {
+		out := append([]probeCand(nil), cs...)
+		sort.SliceStable(out, func(i, j int) bool { return rank(out[i].prefix) < rank(out[j].prefix) })
+		if len(out) > n {
+			out = out[:n]
+		}
+		return out
+	}
+	var steps []ProbeStep
+	seen := map[string]bool{}
+	add := func(kind, base, path string) {
+		if k := base + path; !seen[k] {
+			seen[k] = true
+			steps = append(steps, ProbeStep{kind, base, path})
+		}
+	}
+	if check != "" && check != "/" {
+		add("check", origin+bp, check)
+	}
+	for _, c := range pick(probeAuth, maxAuthProbes) {
+		add("auth", origin+root+c.prefix, c.path)
+	}
+	for _, c := range pick(probeOpen, maxOpenProbes) {
+		add("open", origin+root+c.prefix, c.path)
+	}
+	// Two common places for an API description; looked at only once the
+	// connection works.
+	add("spec", origin+bp, "/openapi.json")
+	add("spec", origin+root, "/swagger.json")
+	return steps
+}
+
+// ProbeStepAt runs step i of the plan. A step the plan does not contain is
+// refused, so a caller can never aim the credential at another path or host.
+func (e *Engine) ProbeStepAt(ctx context.Context, svc *store.Service, check string, i int) *ProbeResult {
+	plan := ProbePlan(svc, check)
+	if i < 0 || i >= len(plan) {
+		return &ProbeResult{Step: i, Verdict: "fail", Error: "no such step", Hint: "The probe plan changed; run the test again."}
+	}
+	st := plan[i]
+	c := *svc
+	c.BaseURL = st.Base
+	res, resp := e.probeOnce(ctx, &c, st.Path)
+	res.Step, res.Kind, res.Base = i, st.Kind, st.Base
+	res.Verdict = verdict(st.Kind, res, resp)
+	conf := strings.TrimRight(svc.BaseURL, "/")
+	switch res.Verdict {
+	case "ok", "denied":
+		if st.Kind != "open" && st.Kind != "spec" && st.Base != conf {
+			res.SuggestBase = st.Base
+		}
+	case "spec":
+		res.Hint = "Found an API description here. Import it so search can list the endpoints."
+	}
+	return res
+}
+
+func verdict(kind string, r *ProbeResult, resp *proxy.Response) string {
+	s := r.Status
+	switch {
+	case s == 0:
+		return "fail"
+	case s == 429:
+		return "limited"
+	case kind == "spec":
+		if s >= 200 && s < 300 && resp != nil && looksLikeSpec(resp.Body) {
+			return "spec"
+		}
+		return "none"
+	case s >= 200 && s < 300:
+		if kind == "open" || r.NoToken {
+			return "reachable"
+		}
+		return "ok"
+	case s == 401 || s == 403:
+		return "denied"
+	case s == 404 || s == 405 || s == 410:
+		return "none"
+	case s >= 300 && s < 400:
+		return "redirect"
+	}
+	return "server"
+}
+
+func looksLikeSpec(body string) bool {
+	if len(body) > 4096 {
+		body = body[:4096]
+	}
+	b := strings.ToLower(body)
+	return strings.Contains(b, `"openapi"`) || strings.Contains(b, `"swagger"`) ||
+		strings.HasPrefix(strings.TrimSpace(b), "openapi:") || strings.HasPrefix(strings.TrimSpace(b), "swagger:")
+}
+
+// FetchSpec downloads an API description from the service's own origin,
+// with the credential, for a spec that "Test connection" found.
+func (e *Engine) FetchSpec(ctx context.Context, svc *store.Service, check string, i int) ([]byte, error) {
+	plan := ProbePlan(svc, check)
+	if i < 0 || i >= len(plan) || plan[i].Kind != "spec" {
+		return nil, errors.New("no such spec step; run the test again")
+	}
+	c := *svc
+	c.BaseURL, c.MaxRespKB = plan[i].Base, 20<<10
+	sec, err := e.secrets(&c)
+	if err != nil {
+		c.AuthType, sec = "none", proxy.Secrets{}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	resp, err := e.P.Do(ctx, &c, sec, proxy.Request{Method: "GET", Path: plan[i].Path})
+	if err != nil {
+		return nil, err
+	}
+	if resp.Status != 200 || resp.BodyEncoding != "" || resp.Truncated {
+		return nil, fmt.Errorf("fetch spec: HTTP %d", resp.Status)
+	}
+	return []byte(resp.Body), nil
+}
 
 // probeOnce makes one GET to the service with the credential injected. It is
 // an admin action: it skips the agent rules but keeps every other proxy guard.
-func (e *Engine) probeOnce(ctx context.Context, svc *store.Service, path string) *ProbeResult {
+func (e *Engine) probeOnce(ctx context.Context, svc *store.Service, path string) (*ProbeResult, *proxy.Response) {
 	if path == "" {
 		path = "/"
 	}
@@ -79,15 +240,18 @@ func (e *Engine) probeOnce(ctx context.Context, svc *store.Service, path string)
 	p, err := rules.Canonical(path)
 	if err != nil {
 		res.Error, res.Hint = err.Error(), "That test path is not valid."
-		return res
+		return res, nil
 	}
 	res.Path = p
+	if u, err := url.Parse(svc.BaseURL); err == nil {
+		a.Path = strings.TrimRight(u.EscapedPath(), "/") + p
+	}
 	missing := false
 	sec, err := e.secrets(svc)
 	if err != nil {
 		if len(svc.Secrets) > 0 {
 			res.Error, res.Hint = "cannot read the stored credential", "The credential could not be decrypted; set it again."
-			return res
+			return res, nil
 		}
 		// No token yet: test the address without one.
 		missing = len(SecretFields[svc.AuthType]) > 0
@@ -103,12 +267,12 @@ func (e *Engine) probeOnce(ctx context.Context, svc *store.Service, path string)
 	if err != nil {
 		res.Error = err.Error()
 		res.Hint = errHint(res.Error)
-		return res
+		return res, nil
 	}
-	res.Status = resp.Status
+	res.Status, res.NoToken = resp.Status, missing
 	res.Hint = statusHint(resp, missing, strings.TrimRight(svc.BaseURL, "/")+p)
 	res.OK = resp.Status >= 200 && resp.Status < 300
-	return res
+	return res, resp
 }
 
 func errHint(e string) string {

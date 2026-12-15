@@ -51,6 +51,8 @@ class H(BaseHTTPRequestHandler):
             return
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0)) if self.command in ("POST", "PUT", "PATCH") else b""
         parts = [x for x in p.split("/") if x]
+        if parts in (["me"], ["api", "v1", "me"]):
+            return self.send(200, {"user": "demo"})
         if parts == ["notes"]:
             if self.command == "GET":
                 return self.send(200, list(NOTES.values()))
