@@ -225,7 +225,7 @@ async function proposalsPanel() {
         h('button', { class: 'sm pri', onclick: review }, 'Review'), h('button', { class: 'sm', onclick: decline }, 'Decline')),
       h('div', { class: 'chips' },
         x.auth_type ? h('span', { class: 'chip' }, x.auth_type + ' auth') : null,
-        x.paths.length ? h('span', { class: 'chip sug' }, `${x.paths.length} paths`) : null,
+        x.paths.length ? h('span', { class: 'chip sug' }, `${x.paths.length} ${x.paths.length === 1 ? 'path' : 'paths'}`) : null,
         h('span', { class: 'chip' }, 'from ' + x.agent)),
       x.description ? h('div', {}, x.description) : null,
       x.note ? h('div', { class: 'mut' }, 'Agent note: ' + x.note) : null,
@@ -445,7 +445,7 @@ async function viewService(id) {
   const grant = h('input', { type: 'checkbox', checked: true });
   const sugBox = sug ? h('div', { class: 'panel inset' },
     h('div', { class: 'row', style: 'margin:0' }, h('b', {}, `Proposed by ${sug.agent}`),
-      sug.paths.length ? h('span', { class: 'chip sug' }, `${sug.paths.length} paths to review after`) : null,
+      sug.paths.length ? h('span', { class: 'chip sug' }, `${sug.paths.length} ${sug.paths.length === 1 ? 'path' : 'paths'} to review after`) : null,
       sug.key_id ? h('label', {}, grant, ' let this agent key use it') : null),
     sug.note ? h('div', { class: 'mut' }, sug.note) : null,
     sug.docs_url ? h('div', { class: 'mut mono' }, 'Docs: ', h('a', { href: sug.docs_url, target: '_blank', rel: 'noopener noreferrer' }, sug.docs_url)) : null) : null;
@@ -458,7 +458,7 @@ async function viewService(id) {
       h('h2', {}, sug ? `Add ${sug.name}` : 'Add a service'),
       h('div', { class: 'panel' }, sugBox, basics, Object.keys(cred.ins).length ? lockLine() : null, advanced,
         h('div', { class: 'row', style: 'margin-top:16px' }, h('button', { class: 'pri', onclick: create }, 'Save and check'), h('a', { class: 'btn', href: '#/services' }, 'Cancel'))));
-    (sug && first ? first : f.base_url).focus();
+    (sug && first ? first : f.base_url).focus({ preventScroll: true });
     return;
   }
   const settings = keepOpen(h('details', { class: 'sect' }, h('summary', {}, 'Settings', h('span', { class: 'mut' }, 'URL, auth type, network, limits')),
