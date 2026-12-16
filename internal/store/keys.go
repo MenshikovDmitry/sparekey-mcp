@@ -119,3 +119,11 @@ func (s *Store) ReplaceKeyRules(ctx context.Context, svc, key string, rs []rules
 	}
 	return tx.Commit()
 }
+
+// GrantKeyService lets a key limited to some services use one more. Both
+// must belong to owner; a key that sees every service is left as it is.
+func (s *Store) GrantKeyService(owner, key, svc string) error {
+	_, err := s.DB.Exec(`INSERT OR IGNORE INTO key_services(key_id,service_id)
+		SELECT k.id, v.id FROM agent_keys k, services v WHERE k.id=? AND k.owner_id=? AND k.all_services=0 AND v.id=? AND v.owner_id=?`, key, owner, svc, owner)
+	return err
+}

@@ -31,7 +31,7 @@ Status: early MVP (v0.1). Single admin user. It has had an internal security rev
 
 ## What the agent gets
 
-Five MCP tools over Streamable HTTP (stateless, JSON responses):
+Six MCP tools over Streamable HTTP (stateless, JSON responses):
 
 | tool | what it does |
 |---|---|
@@ -39,7 +39,10 @@ Five MCP tools over Streamable HTTP (stateless, JSON responses):
 | `search` | the operations it is *allowed* to call. Optional `service`, `path` and `keyword` filters take `*` wildcards; a big service is browsed as a tree of path groups. Also shows what is waiting for your review and what you declined. `wait` (up to 25 s) waits for your review. |
 | `http_request` | `service`, `method`, `path`, optional `query`, `headers`, `body` → status, safe headers, body. `pick` returns part of a JSON body (`data.0:10.name`, or several fields as a table: `data.{id,attributes.name}`; `*` flattens nested lists into one row each: `items.*.lines.*.{sku,qty}`). `tidy` shortens decimal strings and midnight datetimes. |
 | `suggest_paths` | proposes endpoints the API has but you have not allowed yet. They land in the UI for you to allow or decline, one by one. |
+| `suggest_service` | proposes an API you have not set up yet: name, base URL, auth type and the endpoints it needs. You create it in the UI and add the credential there; the agent never sends or sees one. `wait` (up to 25 s) waits for you. |
 | `upload_url` | for agents with a shell: a one-time URL to send a local file to sparekey (`curl -T model.stl <url>`). Gives a file id. |
+
+With `SPAREKEY_PUBLIC_URL` set, both suggest tools answer with a `review_url` to the page in the admin UI where you review the proposal; the agent shows it to you. Opening it changes nothing: you approve with a button press while signed in.
 
 A denied call returns an error and shows up in the UI as an orange "tried" cell you can allow with one click.
 
@@ -95,8 +98,10 @@ A service can also list the file types it takes (`image/*, model/stl`); other fi
 
 ## What you get (admin UI, port 8081)
 
-- Services: base URL, auth (bearer, custom header, query param, basic, OAuth2 client credentials, none), limits, private-network and plain-http switches, extra pass-through headers, private CA.
+- Services: base URL, auth (bearer, custom header, query param, basic, OAuth2 client credentials, session login, none), limits, private-network and plain-http switches, extra pass-through headers, private CA.
 - For an API that hands out a client ID and secret instead of a token (OAuth2 client credentials, as Doorkeeper, Keycloak or Auth0 machine-to-machine apps do), pick `oauth2` and set the token URL (often `/oauth/token`), the scope, and whether the ID and secret go as basic auth (the default) or in the form body. sparekey gets and renews the access token itself.
+- For an API that only has a username and password login, pick `session` and describe the login: the request (method, path, a JSON or form body with `{{username}}` and `{{password}}`, optional headers), where the session comes back (a JSON field like `session.sid`, a cookie or an answer header), and how to send it (a header such as `Authorization: Bearer {{token}}`, a cookie or a query parameter). sparekey logs in when it needs to, one login at a time, and again on a 401 (or the codes you list) or after a set time. The session stays in memory; agents can never call the login path, whatever the rules say. See [session login examples](#session-login-examples).
+- Services proposed by agents wait at the top of the Services page. Review opens the new-service form filled in from the proposal; nothing is created until you press Add service, and the proposed endpoints then wait in the review list.
 - Credentials are write-only. In a secure context (https or localhost) the browser encrypts the token to the server's public key before sending it.
 - Spec import by URL or paste (OpenAPI 3.x or Swagger 2.0, JSON or YAML).
 - Rules as a tree with four columns: **GET · POST · PUT/PATCH · DELETE**. Click a cell to cycle inherit → allow → deny. Buttons: Allow all, Deny all, Read-only (GET), Clear, Suggest `{id}` templates, filter, and a test box.
@@ -109,6 +114,19 @@ A service can also list the file types it takes (`image/*, model/stl`); other fi
 ![Agent keys, with the services each one called](docs/screenshots/keys.webp)
 
 ![Usage over the last 24 hours](docs/screenshots/usage.webp)
+
+### Session login examples
+
+Generic settings that work for these apps (tested against local containers); adjust for yours.
+
+| app | login | session from | send as |
+|---|---|---|---|
+| qBittorrent | `POST /api/v2/auth/login`, form `username={{username}}&password={{password}}` | cookie `SID` (`QBT_SID_<port>` in recent versions) | cookie of the same name; log in again on `403` |
+| Pi-hole v6 | `POST /api/auth`, JSON `{"password":"{{password}}"}` | JSON `session.sid` | header `X-FTL-SID` |
+| Portainer | `POST /api/auth`, JSON `{"username":"{{username}}","password":"{{password}}"}` | JSON `jwt` | header `Authorization: Bearer {{token}}`; log in again after 28000 s |
+| Jellyfin | `POST /Users/AuthenticateByName`, JSON `{"Username":"{{username}}","Pw":"{{password}}"}`, header `Authorization: MediaBrowser Client="sparekey", Device="sparekey", DeviceId="sparekey-1", Version="1.0"` | JSON `AccessToken` | header `Authorization: MediaBrowser Client="sparekey", Device="sparekey", DeviceId="sparekey-1", Version="1.0", Token="{{token}}"` |
+
+Prefer an API token where the app has one (Portainer and Jellyfin do): a session login holds the account's password.
 
 ## Rules in one paragraph
 
@@ -221,7 +239,7 @@ Single sign-on and OAuth (all optional; see the section above):
 | `SPAREKEY_OIDC_ADMIN_GROUPS` | – | groups whose members are admins |
 | `SPAREKEY_ADMIN_EMAIL` | – | this verified email is an admin and takes over the 0.1 data |
 | `SPAREKEY_OIDC_TRUST_EMAIL` | off | `1` = treat emails as verified when the provider sends no `email_verified` |
-| `SPAREKEY_PUBLIC_URL` | – | admin UI address as browsers see it, e.g. `https://sparekey.example.com` |
+| `SPAREKEY_PUBLIC_URL` | – | admin UI address as browsers see it, e.g. `https://sparekey.example.com`; also used for the review links in `suggest_paths` and `suggest_service` answers (no link when unset) |
 | `SPAREKEY_MCP_PUBLIC_URL` | – | MCP address as clients see it, e.g. `https://mcp.example.com`; turns on OAuth for MCP clients |
 | `SPAREKEY_LOCAL_LOGIN` | on | `0` = no password sign-in, single sign-on only |
 | `SPAREKEY_OAUTH_ACCESS_TTL` | `24h` | OAuth access token lifetime |

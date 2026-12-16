@@ -144,6 +144,7 @@ func TestClientCredentialsRenewOn401(t *testing.T) {
 		t.Fatal(err)
 	}
 	revoked.Store(true)
+	p.tokens[svc.ID].got = time.Now().Add(-time.Minute) // not brand new
 	resp, err := p.Do(context.Background(), svc, ccSec, Request{Method: "POST", Path: "/x", Body: []byte(`{"a":1}`)})
 	if err != nil || resp.Status != 200 || !strings.Contains(resp.Body, `{\"a\":1}`) {
 		t.Fatalf("after renewal: %v %+v", err, resp)

@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -166,5 +167,72 @@ func TestMigrateTokenSettings(t *testing.T) {
 	again, _ := s.Service("", "old")
 	if again.TokenURL != got.TokenURL || again.TokenScope != "read write" || again.TokenAuth != "body" {
 		t.Fatalf("round trip: %+v", again)
+	}
+}
+
+// Schema 6: services gain login settings, and agent-suggested services get
+// a table. A schema 5 database keeps its services as they were.
+func TestMigrateLoginAndSuggestedServices(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "s.db")
+	db, err := sql.Open("sqlite", "file:"+p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations[:5] {
+		if _, err := db.Exec(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Exec(`PRAGMA user_version=5`)
+	db.Exec(`INSERT INTO services(id,owner_id,name,description,base_url,auth_type,created,updated) VALUES('s5','','old','','https://api.example.com','bearer',0,0)`)
+	db.Close()
+	s, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.DB.Close()
+	got, err := s.Service("", "old")
+	if err != nil || got == nil || got.Login != nil {
+		t.Fatalf("after migration: %+v %v", got, err)
+	}
+	got.AuthType = "session"
+	got.Login = &Login{Method: "POST", Path: "/login", Body: `{"p":"{{password}}"}`, TokenFrom: "json", TokenKey: "t", SendAs: "header", SendName: "X-T", SendValue: "{{token}}", RenewOn: []int{401}}
+	if err := s.SaveService(got); err != nil {
+		t.Fatal(err)
+	}
+	again, _ := s.Service("", "old")
+	if again.Login == nil || again.Login.Path != "/login" || again.Login.RenewOn[0] != 401 {
+		t.Fatalf("round trip: %+v", again.Login)
+	}
+
+	x := &SuggestedService{OwnerID: "u1", Name: "gitea", BaseURL: "https://git.example.com/api/v1", Paths: []Suggested{{Method: "GET", Path: "/repos/search"}}, Agent: "a"}
+	if st, err := s.AddSuggestedService(x); st != "added" || err != nil {
+		t.Fatal(st, err)
+	}
+	if st, _ := s.AddSuggestedService(&SuggestedService{OwnerID: "u1", Name: "gitea", BaseURL: "https://evil.example"}); st != "pending" {
+		t.Fatalf("second proposal: %s", st)
+	}
+	if st, _ := s.AddSuggestedService(&SuggestedService{OwnerID: "u2", Name: "gitea", BaseURL: "https://x.example"}); st != "added" {
+		t.Fatalf("other owner: %s", st)
+	}
+	list, _ := s.SuggestedServices("u1")
+	if len(list) != 1 || list[0].BaseURL != "https://git.example.com/api/v1" || len(list[0].Paths) != 1 {
+		t.Fatalf("list: %+v", list)
+	}
+	if y, _ := s.SuggestedServiceByID("u2", x.ID); y != nil {
+		t.Fatal("another owner read the proposal")
+	}
+	s.DeclineSuggestedService("u1", x.ID)
+	if st, _ := s.AddSuggestedService(&SuggestedService{OwnerID: "u1", Name: "gitea", BaseURL: "https://git.example.com"}); st != "declined" || func() string { st, _ := s.SuggestedServiceStatus("u1", "gitea"); return st }() != "declined" {
+		t.Fatalf("after decline: %s", st)
+	}
+	if list, _ := s.SuggestedServices("u1"); len(list) != 0 {
+		t.Fatalf("declined still listed: %+v", list)
+	}
+	for i := 0; i < MaxSuggestedServices+1; i++ {
+		st, _ := s.AddSuggestedService(&SuggestedService{OwnerID: "u3", Name: fmt.Sprintf("s%d", i), BaseURL: "https://x.example"})
+		if (i < MaxSuggestedServices) != (st == "added") {
+			t.Fatalf("cap at %d: %s", i, st)
+		}
 	}
 }

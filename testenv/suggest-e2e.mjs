@@ -38,7 +38,7 @@ if (phase === 'suggest') {
   let r = await call('search', { service: 'notes-nospec' });
   const ops = r.t.split('\n').map(l => l.trim()).filter(l => l.startsWith('/'));
   ok('approved endpoints now listed', ops.includes('/notes') && ops.includes('/notes/{id}') && /method=GET/.test(r.t), JSON.stringify(ops));
-  ok('unapproved POST not listed', !/POST/.test(r.t), r.t);
+  ok('unapproved POST not listed', !r.t.split('\n').filter(l => l.trim().startsWith('/')).some(l => /POST/.test(l)) && /declined_by_user: \["POST \/notes"\]/.test(r.t), r.t);
   r = await call('http_request', { service: 'notes-nospec', method: 'GET', path: '/notes/1' });
   ok('approved template path works', !r.err && /^status: 200$/m.test(r.t), r.t.slice(0, 200));
   r = await call('http_request', { service: 'notes-nospec', method: 'POST', path: '/notes', body: { text: 'x' } });

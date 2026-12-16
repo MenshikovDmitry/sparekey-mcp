@@ -108,6 +108,8 @@ function setMe(m) {
 }
 async function showLogin() {
   $('#nav').hidden = true;
+  // A review link an agent showed the user survives the sign-in round trip.
+  if (location.hash.length > 2) sessionStorage.setItem('kh_return', location.hash);
   const cfg = await api('GET', '/api/auth-config').catch(() => ({ sso: false, local: true }));
   const err = h('div', { class: 'bad' });
   const parts = [h('h2', {}, 'Sign in')];
@@ -153,6 +155,7 @@ async function route() {
   const [, page, id] = hash.split('/');
   try {
     if (page === 'service') await viewService(id);
+    else if (page === 'proposal') await viewProposal(id);
     else if (page === 'keys') await viewKeys();
     else if (page === 'audit') await viewAudit();
     else if (page === 'usage') await viewUsage();
@@ -164,14 +167,19 @@ async function route() {
 window.addEventListener('hashchange', route);
 document.addEventListener('DOMContentLoaded', () => {
   $('#logout').addEventListener('click', async () => { await api('POST', '/api/logout', {}); me = null; showLogin(); });
-  api('GET', '/api/me').then((m) => { setMe(m); route(); }).catch(() => {});
+  api('GET', '/api/me').then((m) => {
+    setMe(m);
+    const back = sessionStorage.getItem('kh_return');
+    sessionStorage.removeItem('kh_return');
+    if (back && back.length < 200 && /^#\/(service|proposal)\/[A-Za-z0-9]+$/.test(back) && location.hash.length < 3) location.hash = back; else route();
+  }).catch(() => {});
 });
 
 // ---------- services list ----------
 async function viewServices() {
   const [svcs, use] = await Promise.all([api('GET', '/api/services'), api('GET', '/api/usage?range=7d').catch(() => null)]);
   const card = (s) => {
-    const u = use?.services?.[s.name], credOK = s.secrets_set.length || s.auth_type === 'none';
+    const u = use?.services?.[s.name], credOK = (AUTH[s.auth_type] || []).every((x) => (OPTIONAL[s.auth_type] || []).includes(x) || s.secrets_set.includes(x));
     return h('a', { class: 'card', href: '#/service/' + s.id },
       statusRing(u?.last),
       h('div', { class: 'body' },
@@ -184,10 +192,43 @@ async function viewServices() {
           u?.calls ? h('span', { class: 'chip' }, `${fmtN(u.calls)} calls / 7d`) : null)));
   };
   $('#main').replaceChildren(...[
+    await proposalsPanel(),
     h('div', { class: 'head' }, h('h2', {}, 'Services'), h('span', { class: 'sp' }), h('button', { class: 'pri', onclick: () => location.hash = '#/service/new' }, '+ Add service')),
     svcs.length ? null : h('p', { class: 'mut' }, 'No services yet. Add one: base URL, credential, then approve what the agent may call.'),
     h('div', { class: 'cards' }, ...svcs.map(card), h('a', { class: 'card add', href: '#/service/new' }, '+ Add a service')),
     svcs.length ? h('p', { class: 'dim' }, 'The ring shows the latest connection test or call: its HTTP status, and its speed (a fuller ring is faster).') : null].filter(Boolean));
+}
+
+// Services an agent proposed. Nothing exists until the user creates it:
+// Review opens the usual form, prefilled, and the agent never sees a secret.
+async function proposalsPanel() {
+  const list = await api('GET', '/api/service-suggestions').catch(() => []);
+  if (!list.length) return null;
+  const row = (x) => {
+    const review = () => { sessionStorage.setItem('kh_sug', JSON.stringify(x)); location.hash = '#/service/new'; };
+    const decline = async () => { try { await api('POST', `/api/service-suggestions/${x.id}/decline`, {}); toast(`Declined ${x.name}`); route(); } catch (e) { toast(e.message, 5000); } };
+    return h('div', { class: 'panel inset' },
+      h('div', { class: 'row' }, h('b', {}, x.name), h('span', { class: 'url mono' }, x.base_url), h('span', { class: 'sp' }),
+        h('button', { class: 'sm pri', onclick: review }, 'Review'), h('button', { class: 'sm', onclick: decline }, 'Decline')),
+      h('div', { class: 'chips' },
+        x.auth_type ? h('span', { class: 'chip' }, x.auth_type + ' auth') : null,
+        x.paths.length ? h('span', { class: 'chip sug' }, `${x.paths.length} paths`) : null,
+        h('span', { class: 'chip' }, 'from ' + x.agent)),
+      x.description ? h('div', {}, x.description) : null,
+      x.note ? h('div', { class: 'mut' }, 'Agent note: ' + x.note) : null,
+      x.docs_url ? h('div', { class: 'mut mono' }, 'Docs: ' + x.docs_url) : null);
+  };
+  return h('div', { class: 'panel' }, h('h3', { style: 'margin-top:0' }, 'Proposed by your agents'),
+    h('p', { class: 'mut' }, 'An agent asked for these APIs. Nothing is set up until you review one and add its credential.'), ...list.map(row));
+}
+
+// A review link from an agent: open the prefilled new-service form. Opening
+// it changes nothing; the service exists only once the user presses Add.
+async function viewProposal(id) {
+  const x = (await api('GET', '/api/service-suggestions')).find((p) => p.id === id);
+  if (!x) { toast('That proposal was already reviewed, or is not yours.', 5000); location.hash = '#/services'; return; }
+  sessionStorage.setItem('kh_sug', JSON.stringify(x));
+  await viewService('new');
 }
 
 // ---------- one service ----------
@@ -202,13 +243,19 @@ function privateHost(h) {
 }
 
 // ---------- one service ----------
-const AUTH = { bearer: ['token'], header: ['token'], query: ['token'], basic: ['username', 'password'], oauth2: ['client_id', 'client_secret'], none: [] };
-const AUTH_HINT = { bearer: 'Authorization: Bearer <token>', header: 'your header: <prefix><token>', query: '?<param>=<token>', basic: 'HTTP basic auth', oauth2: 'client ID and secret; sparekey gets and renews the token', none: 'no credential' };
+const AUTH = { bearer: ['token'], header: ['token'], query: ['token'], basic: ['username', 'password'], oauth2: ['client_id', 'client_secret'], session: ['username', 'password'], none: [] };
+const AUTH_HINT = { bearer: 'Authorization: Bearer <token>', header: 'your header: <prefix><token>', query: '?<param>=<token>', basic: 'HTTP basic auth', oauth2: 'client ID and secret; sparekey gets and renews the token', session: 'username and password; sparekey logs in and keeps the session', none: 'no credential' };
+const OPTIONAL = { session: ['username'] };
 
 async function viewService(id) {
   const isNew = id === 'new';
   const tree = isNew ? null : await api('GET', `/api/services/${id}/tree`);
   const s = isNew ? { name: '', description: '', base_url: '', auth_type: 'bearer', auth_name: '', auth_prefix: '', extra_headers: [], max_resp_kb: 1024, timeout_s: 30, ca_pem: '', file_urls: false, file_types: '', token_url: '', token_scope: '', token_auth: 'basic', secrets_set: [] } : tree.service;
+  // A service an agent proposed: prefill the form from it.
+  let sug = null;
+  if (isNew) { try { sug = JSON.parse(sessionStorage.getItem('kh_sug') || 'null'); } catch { sug = null; } sessionStorage.removeItem('kh_sug'); }
+  if (sug) Object.assign(s, { name: sug.name, description: sug.description || '', base_url: sug.base_url, auth_type: AUTH[sug.auth_type] ? sug.auth_type : 'bearer' });
+  const lg = s.login || { method: 'POST', path: '', body_type: 'json', body: '', headers: [], token_from: 'json', token_key: '', send_as: 'header', send_name: '', send_value: '{{token}}', renew_on: [401], renew_after_s: 0 };
   const f = {};
   const inp = (k, attrs = {}) => (f[k] = h('input', { value: s[k] ?? '', ...attrs }));
   const chk = (k) => (f[k] = h('input', { type: 'checkbox', checked: s[k] }));
@@ -222,15 +269,34 @@ async function viewService(id) {
   const tokenRow = h('div', { style: 'display:contents' },
     h('label', {}, 'Token URL'), inp('token_url', { class: 'mono', placeholder: 'https://idp.example.com/oauth/token', style: 'width:100%' }),
     h('label', {}, 'Scope'), h('div', { class: 'row' }, inp('token_scope', { placeholder: 'e.g. read write (optional)' }), f.token_auth));
+  const sel = (k, opts, v) => (f[k] = h('select', { 'aria-label': k.replace('lg_', 'login ') }, ...opts.map(([o, t]) => h('option', { value: o, selected: o === v || null }, t))));
+  const lgInp = (k, v, attrs = {}) => (f['lg_' + k] = h('input', { value: v ?? '', 'aria-label': 'login ' + k, ...attrs }));
+  f.lg_body = h('textarea', { class: 'mono', placeholder: '{"username":"{{username}}","password":"{{password}}"}  or  username={{username}}&password={{password}}', 'aria-label': 'login body' }, lg.body || '');
+  f.lg_headers = h('textarea', { class: 'mono', placeholder: 'optional, one per line: Name: value', 'aria-label': 'login headers' }, (lg.headers || []).join('\n'));
+  const loginRow = h('div', { style: 'display:contents' },
+    h('label', {}, 'Login request'), h('div', { class: 'row' }, sel('lg_method', [['POST', 'POST'], ['GET', 'GET'], ['PUT', 'PUT']], lg.method),
+      lgInp('path', lg.path, { class: 'mono', placeholder: '/api/auth/login' }), sel('lg_body_type', [['json', 'JSON body'], ['form', 'form body']], lg.body_type),
+      lgInp('query', lg.query, { class: 'mono', placeholder: 'query, optional' })),
+    h('label', {}, 'Login body'), h('div', {}, f.lg_body, h('div', { class: 'mut', style: 'font-size:12px' }, '{{username}} and {{password}} come from the credential you set on the service page. Agents can never call this path.')),
+    h('label', {}, 'Login headers'), f.lg_headers,
+    h('label', {}, 'Session from'), h('div', { class: 'row' }, sel('lg_token_from', [['json', 'answer JSON'], ['cookie', 'cookie'], ['header', 'answer header']], lg.token_from),
+      lgInp('token_key', lg.token_key, { class: 'mono', placeholder: 'e.g. session.sid, SID or X-Token' })),
+    h('label', {}, 'Send it as'), h('div', { class: 'row' }, sel('lg_send_as', [['header', 'header'], ['cookie', 'cookie'], ['query', 'query param']], lg.send_as),
+      lgInp('send_name', lg.send_name, { class: 'mono', placeholder: 'e.g. Authorization or SID' }), lgInp('send_value', lg.send_value || '{{token}}', { class: 'mono', placeholder: 'Bearer {{token}}', title: 'header value; {{token}} is the session' })),
+    h('label', {}, 'Log in again'), h('div', { class: 'row' }, 'on HTTP', lgInp('renew_on', (lg.renew_on || [401]).join(', '), { style: 'width:90px' }),
+      'or after', lgInp('renew_after_s', lg.renew_after_s || '', { type: 'number', style: 'width:90px', placeholder: 'never' }), 's'));
   const authHint = h('span', { class: 'mut' });
   const syncAuth = () => {
     const t = f.auth_type.value;
     authNameRow.style.display = ['header', 'query'].includes(t) ? 'contents' : 'none';
     tokenRow.style.display = t === 'oauth2' ? 'contents' : 'none';
+    loginRow.style.display = t === 'session' ? 'contents' : 'none';
+    if (t === 'session' && isNew) more.open = true;
     authHint.textContent = AUTH_HINT[t] || '';
-    tokenLabel.textContent = t === 'oauth2' ? 'Credential' : 'Token';
-    tokenNote.textContent = t === 'oauth2' ? 'Set the client ID and secret on the next page.' : tokenNote.dataset.text;
-    token.style.display = t === 'oauth2' ? 'none' : '';
+    const later = { oauth2: 'Set the client ID and secret on the next page.', session: 'Set the username and password on the next page.' }[t];
+    tokenLabel.textContent = later ? 'Credential' : 'Token';
+    tokenNote.textContent = later || tokenNote.dataset.text;
+    token.style.display = later ? 'none' : '';
   };
 
   const collect = () => ({
@@ -241,6 +307,13 @@ async function viewService(id) {
     max_resp_kb: +f.max_resp_kb.value, timeout_s: +f.timeout_s.value,
     file_urls: f.file_urls.checked, file_types: f.file_types.value,
     token_url: f.token_url.value, token_scope: f.token_scope.value, token_auth: f.token_auth.value,
+    login: f.auth_type.value !== 'session' ? null : {
+      method: f.lg_method.value, path: f.lg_path.value.trim(), query: f.lg_query.value.trim(), body: f.lg_body.value.trim(), body_type: f.lg_body_type.value,
+      headers: f.lg_headers.value.split('\n').map((x) => x.trim()).filter(Boolean),
+      token_from: f.lg_token_from.value, token_key: f.lg_token_key.value.trim(), send_as: f.lg_send_as.value, send_name: f.lg_send_name.value.trim(),
+      send_value: f.lg_send_as.value === 'header' ? f.lg_send_value.value.trim() : '',
+      renew_on: f.lg_renew_on.value.split(/[ ,]+/).filter(Boolean).map(Number), renew_after_s: +f.lg_renew_after_s.value || 0,
+    },
   });
   const save = async () => {
     const body = collect();
@@ -270,11 +343,12 @@ async function viewService(id) {
   inp('description', { placeholder: isNew ? 'e.g. Gitea, our git server (optional, helps the agent)' : 'shown to the agent', style: 'width:100%' });
   f.allow_private.addEventListener('change', () => touched.add('allow_private'));
   f.allow_http.addEventListener('change', () => touched.add('allow_http'));
+  if (sug) { touched.add('name'); autoFill(); } // a proposal fills the URL without an input event
 
   const more = h('details', { open: isNew ? null : true }, h('summary', { class: 'mut' }, isNew ? 'More options (auth type, network, limits)' : 'Auth, network and limits'),
     h('div', { class: 'grid', style: 'margin-top:8px' },
       isNew ? null : h('label', {}, 'Description'), isNew ? null : f.description,
-      h('label', {}, 'Auth'), h('div', { class: 'row' }, f.auth_type, authHint), authNameRow, tokenRow,
+      h('label', {}, 'Auth'), h('div', { class: 'row' }, f.auth_type, authHint), authNameRow, tokenRow, loginRow,
       h('label', {}, 'Network'), h('div', { class: 'row' },
         h('label', { title: 'needed for LAN / cluster addresses; set from the URL' }, f.allow_private, ' private/LAN address'),
         h('label', {}, f.allow_http, ' allow plain http'),
@@ -300,12 +374,24 @@ async function viewService(id) {
       } catch (e) { toast('Service created, but the token was not saved: ' + e.message, 6000); }
     }
     token.value = '';
+    if (sug) {
+      try { const a = await api('POST', `/api/service-suggestions/${sug.id}/accept`, { service_id: out.id, grant_key: grant.checked }); if (a.paths) toast(`${a.paths} proposed paths are waiting for your review`, 4000); }
+      catch (e) { toast('Service created, but the proposal was not closed: ' + e.message, 6000); }
+    }
     sessionStorage.setItem('kh_autoprobe', out.id);
     location.hash = '#/service/' + out.id;
   };
 
+  const grant = h('input', { type: 'checkbox', checked: true });
+  const sugBox = sug ? h('div', { class: 'panel inset' },
+    h('div', {}, h('b', {}, `Proposed by ${sug.agent}. `), h('span', { class: 'warn' }, 'Check the base URL: the credential you add will be sent there.')),
+    sug.note ? h('div', { class: 'mut' }, 'Agent note: ' + sug.note) : null,
+    sug.docs_url ? h('div', { class: 'mut mono' }, 'Docs: ' + sug.docs_url) : null,
+    sug.paths.length ? h('div', { class: 'mut' }, `${sug.paths.length} proposed paths go to your review list once the service exists; none is allowed until you approve it.`) : null,
+    sug.key_id ? h('label', {}, grant, ' let the agent key that proposed it use this service') : null) : null;
   const form = isNew
     ? h('div', { class: 'panel' },
+      sugBox,
       h('p', { class: 'mut', style: 'margin-top:0' }, 'All sparekey needs is where the API lives and a token. Your agent can then suggest the endpoints it needs, and you approve them.'),
       h('div', { class: 'grid' },
         h('label', {}, 'API base URL'), f.base_url,
@@ -396,7 +482,7 @@ function secretPanel(s) {
         i.value = ''; toast(`${fld} saved${env ? ' (encrypted in browser)' : ''}`); route();
       };
       return h('div', { class: 'row' }, h('span', { style: 'width:100px' }, fld), i, h('button', { onclick: set }, 'Set'),
-        s.secrets_set.includes(fld) ? h('span', { class: 'ok' }, '✓ stored') : h('span', { class: 'bad' }, 'not set'));
+        s.secrets_set.includes(fld) ? h('span', { class: 'ok' }, '✓ stored') : (OPTIONAL[s.auth_type] || []).includes(fld) ? h('span', { class: 'mut' }, 'optional') : h('span', { class: 'bad' }, 'not set'));
     }), probeRow(s));
 }
 

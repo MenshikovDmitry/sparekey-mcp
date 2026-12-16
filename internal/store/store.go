@@ -18,7 +18,20 @@ import (
 )
 
 func NewID() string { return ulid.Make().String() }
-func now() int64    { return time.Now().UnixMilli() }
+
+// ValidName reports whether n can name a service: 1-40 of a-z, 0-9, - or _.
+func ValidName(n string) bool {
+	if n == "" || len(n) > 40 {
+		return false
+	}
+	for _, c := range n {
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+func now() int64 { return time.Now().UnixMilli() }
 
 type Store struct{ DB *sql.DB }
 
@@ -90,6 +103,13 @@ ALTER TABLE services ADD COLUMN file_types TEXT NOT NULL DEFAULT '';`,
 	`ALTER TABLE services ADD COLUMN token_url TEXT NOT NULL DEFAULT '';
 ALTER TABLE services ADD COLUMN token_scope TEXT NOT NULL DEFAULT '';
 ALTER TABLE services ADD COLUMN token_auth TEXT NOT NULL DEFAULT '';`,
+	// 6: session login settings (JSON, '' = none) and services agents suggested
+	`ALTER TABLE services ADD COLUMN login TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS suggested_services (
+  id TEXT PRIMARY KEY, owner_id TEXT NOT NULL DEFAULT '', name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+  base_url TEXT NOT NULL, auth_type TEXT NOT NULL DEFAULT '', docs_url TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
+  paths TEXT NOT NULL DEFAULT '[]', agent TEXT NOT NULL DEFAULT '', key_id TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL,
+  declined INTEGER NOT NULL DEFAULT 0, UNIQUE(owner_id, name));`,
 }
 
 // SchemaVersion is the schema this build writes.
@@ -174,11 +194,12 @@ type Service struct {
 	AllowHTTP       bool     `json:"allow_http"`
 	CAPEM           string   `json:"ca_pem"`
 	ExtraHeaders    []string `json:"extra_headers"`
-	FileURLs        bool     `json:"file_urls"`   // agents may send files sparekey fetched from URLs
-	FileTypes       string   `json:"file_types"`  // accepted file types, comma separated ("" = any)
-	TokenURL        string   `json:"token_url"`   // oauth2: client credentials token endpoint
-	TokenScope      string   `json:"token_scope"` // oauth2: space separated scopes ("" = none sent)
-	TokenAuth       string   `json:"token_auth"`  // oauth2: basic (default) | body
+	FileURLs        bool     `json:"file_urls"`       // agents may send files sparekey fetched from URLs
+	FileTypes       string   `json:"file_types"`      // accepted file types, comma separated ("" = any)
+	TokenURL        string   `json:"token_url"`       // oauth2: client credentials token endpoint
+	TokenScope      string   `json:"token_scope"`     // oauth2: space separated scopes ("" = none sent)
+	TokenAuth       string   `json:"token_auth"`      // oauth2: basic (default) | body
+	Login           *Login   `json:"login,omitempty"` // session: how to log in and send the session
 	Ops             []Op     `json:"-"`
 	OpsCount        int      `json:"ops_count"`
 	MaxRespKB       int      `json:"max_resp_kb"`
@@ -187,14 +208,18 @@ type Service struct {
 	Secrets         []string `json:"secrets_set"`       // names of fields that hold a value; never the value
 }
 
-const svcCols = `id,owner_id,name,description,base_url,auth_type,auth_name,auth_prefix,case_insensitive,allow_private,allow_http,ca_pem,extra_headers,ops,max_resp_kb,timeout_s,file_urls,file_types,token_url,token_scope,token_auth`
+const svcCols = `id,owner_id,name,description,base_url,auth_type,auth_name,auth_prefix,case_insensitive,allow_private,allow_http,ca_pem,extra_headers,ops,max_resp_kb,timeout_s,file_urls,file_types,token_url,token_scope,token_auth,login`
 
 func scanSvc(sc interface{ Scan(...any) error }) (*Service, error) {
 	v := &Service{}
-	var eh, ops string
+	var eh, ops, login string
 	if err := sc.Scan(&v.ID, &v.OwnerID, &v.Name, &v.Description, &v.BaseURL, &v.AuthType, &v.AuthName, &v.AuthPrefix,
-		&v.CaseInsensitive, &v.AllowPrivate, &v.AllowHTTP, &v.CAPEM, &eh, &ops, &v.MaxRespKB, &v.TimeoutS, &v.FileURLs, &v.FileTypes, &v.TokenURL, &v.TokenScope, &v.TokenAuth); err != nil {
+		&v.CaseInsensitive, &v.AllowPrivate, &v.AllowHTTP, &v.CAPEM, &eh, &ops, &v.MaxRespKB, &v.TimeoutS, &v.FileURLs, &v.FileTypes, &v.TokenURL, &v.TokenScope, &v.TokenAuth, &login); err != nil {
 		return nil, err
+	}
+	if login != "" {
+		v.Login = &Login{}
+		json.Unmarshal([]byte(login), v.Login)
 	}
 	json.Unmarshal([]byte(eh), &v.ExtraHeaders)
 	json.Unmarshal([]byte(ops), &v.Ops)
@@ -236,18 +261,42 @@ func (s *Store) Service(owner, idOrName string) (*Service, error) {
 func (s *Store) SaveService(v *Service) error {
 	eh, _ := json.Marshal(nonNil(v.ExtraHeaders))
 	ops, _ := json.Marshal(v.Ops)
+	login := ""
+	if v.Login != nil {
+		b, _ := json.Marshal(v.Login)
+		login = string(b)
+	}
 	if v.ID == "" {
 		v.ID = NewID()
-		_, err := s.DB.Exec(`INSERT INTO services(`+svcCols+`,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		_, err := s.DB.Exec(`INSERT INTO services(`+svcCols+`,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			v.ID, v.OwnerID, v.Name, v.Description, v.BaseURL, v.AuthType, v.AuthName, v.AuthPrefix, v.CaseInsensitive,
-			v.AllowPrivate, v.AllowHTTP, v.CAPEM, string(eh), string(ops), v.MaxRespKB, v.TimeoutS, v.FileURLs, v.FileTypes, v.TokenURL, v.TokenScope, v.TokenAuth, now(), now())
+			v.AllowPrivate, v.AllowHTTP, v.CAPEM, string(eh), string(ops), v.MaxRespKB, v.TimeoutS, v.FileURLs, v.FileTypes, v.TokenURL, v.TokenScope, v.TokenAuth, login, now(), now())
 		return err
 	}
 	_, err := s.DB.Exec(`UPDATE services SET name=?,description=?,base_url=?,auth_type=?,auth_name=?,auth_prefix=?,case_insensitive=?,
-		allow_private=?,allow_http=?,ca_pem=?,extra_headers=?,ops=?,max_resp_kb=?,timeout_s=?,file_urls=?,file_types=?,token_url=?,token_scope=?,token_auth=?,updated=? WHERE id=? AND owner_id=?`,
+		allow_private=?,allow_http=?,ca_pem=?,extra_headers=?,ops=?,max_resp_kb=?,timeout_s=?,file_urls=?,file_types=?,token_url=?,token_scope=?,token_auth=?,login=?,updated=? WHERE id=? AND owner_id=?`,
 		v.Name, v.Description, v.BaseURL, v.AuthType, v.AuthName, v.AuthPrefix, v.CaseInsensitive, v.AllowPrivate, v.AllowHTTP,
-		v.CAPEM, string(eh), string(ops), v.MaxRespKB, v.TimeoutS, v.FileURLs, v.FileTypes, v.TokenURL, v.TokenScope, v.TokenAuth, now(), v.ID, v.OwnerID)
+		v.CAPEM, string(eh), string(ops), v.MaxRespKB, v.TimeoutS, v.FileURLs, v.FileTypes, v.TokenURL, v.TokenScope, v.TokenAuth, login, now(), v.ID, v.OwnerID)
 	return err
+}
+
+// Login describes a session login: sparekey sends the login request with
+// the stored username and password, takes the session token from the
+// answer and sends it on later calls. No field holds a secret.
+type Login struct {
+	Method      string   `json:"method"`                  // POST (default) or GET
+	Path        string   `json:"path"`                    // below the base URL; agents can never call it
+	Query       string   `json:"query,omitempty"`         // query template, e.g. account={{username}}&passwd={{password}}
+	Body        string   `json:"body,omitempty"`          // body template with {{username}} and {{password}}
+	BodyType    string   `json:"body_type,omitempty"`     // json (default) | form
+	Headers     []string `json:"headers,omitempty"`       // "Name: value" lines sent with the login only
+	TokenFrom   string   `json:"token_from"`              // json | cookie | header
+	TokenKey    string   `json:"token_key"`               // JSON path (a.b.0.c), cookie name or header name
+	SendAs      string   `json:"send_as"`                 // header | cookie | query
+	SendName    string   `json:"send_name"`               // header, cookie or query parameter name
+	SendValue   string   `json:"send_value,omitempty"`    // header value template, default {{token}}
+	RenewOn     []int    `json:"renew_on,omitempty"`      // statuses that mean the session ended; default 401
+	RenewAfterS int      `json:"renew_after_s,omitempty"` // log in again after this long; 0 = only on renew_on
 }
 
 func nonNil(a []string) []string {
@@ -579,6 +628,138 @@ func (s *Store) SuggestedList(svc string) ([]Suggested, error) {
 		out = append(out, x)
 	}
 	return out, nil
+}
+
+// ---- agent-suggested services ----
+// Like suggested paths, these are inert: the user creates the service, with
+// the base URL and credentials they choose, in the admin UI.
+
+const MaxSuggestedServices = 20
+
+type SuggestedService struct {
+	ID          string      `json:"id"`
+	OwnerID     string      `json:"-"`
+	Name        string      `json:"name"`
+	Description string      `json:"description,omitempty"`
+	BaseURL     string      `json:"base_url"`
+	AuthType    string      `json:"auth_type,omitempty"`
+	DocsURL     string      `json:"docs_url,omitempty"`
+	Note        string      `json:"note,omitempty"`
+	Paths       []Suggested `json:"paths"`
+	Agent       string      `json:"agent"`
+	KeyID       string      `json:"key_id,omitempty"`
+	Created     int64       `json:"created"`
+	Declined    int64       `json:"declined,omitempty"`
+}
+
+// AddSuggestedService records a proposed service. It reports "added",
+// "pending" (already waiting, left as it was), "declined" (the user said no
+// within DeclinedFor) or "full".
+func (s *Store) AddSuggestedService(x *SuggestedService) (string, error) {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	t := now()
+	tx.Exec(`DELETE FROM suggested_services WHERE declined > 0 AND declined < ?`, t-DeclinedFor)
+	var declined int64
+	var id string
+	switch err := tx.QueryRow(`SELECT id, declined FROM suggested_services WHERE owner_id=? AND name=?`, x.OwnerID, x.Name).Scan(&id, &declined); {
+	case err == nil && declined > 0:
+		return "declined", nil
+	case err == nil:
+		x.ID = id
+		return "pending", nil
+	case !errors.Is(err, sql.ErrNoRows):
+		return "", err
+	}
+	var n int
+	if err := tx.QueryRow(`SELECT count(*) FROM suggested_services WHERE owner_id=? AND declined=0`, x.OwnerID).Scan(&n); err != nil {
+		return "", err
+	}
+	if n >= MaxSuggestedServices {
+		return "full", nil
+	}
+	x.ID, x.Created = NewID(), t
+	paths, _ := json.Marshal(x.Paths)
+	if _, err := tx.Exec(`INSERT INTO suggested_services(id,owner_id,name,description,base_url,auth_type,docs_url,note,paths,agent,key_id,created)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, x.ID, x.OwnerID, x.Name, x.Description, x.BaseURL, x.AuthType, x.DocsURL, x.Note, string(paths), x.Agent, x.KeyID, t); err != nil {
+		return "", err
+	}
+	return "added", tx.Commit()
+}
+
+const ssCols = `id,owner_id,name,description,base_url,auth_type,docs_url,note,paths,agent,key_id,created,declined`
+
+func scanSS(sc interface{ Scan(...any) error }) (*SuggestedService, error) {
+	var x SuggestedService
+	var paths string
+	if err := sc.Scan(&x.ID, &x.OwnerID, &x.Name, &x.Description, &x.BaseURL, &x.AuthType, &x.DocsURL, &x.Note, &paths, &x.Agent, &x.KeyID, &x.Created, &x.Declined); err != nil {
+		return nil, err
+	}
+	json.Unmarshal([]byte(paths), &x.Paths)
+	if x.Paths == nil {
+		x.Paths = []Suggested{}
+	}
+	return &x, nil
+}
+
+// SuggestedServices lists an owner's proposed services waiting for review.
+func (s *Store) SuggestedServices(owner string) ([]*SuggestedService, error) {
+	rows, err := s.DB.Query(`SELECT `+ssCols+` FROM suggested_services WHERE owner_id=? AND declined=0 ORDER BY created`, owner)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []*SuggestedService{}
+	for rows.Next() {
+		x, err := scanSS(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, x)
+	}
+	return out, rows.Err()
+}
+
+// SuggestedServiceByID returns one of owner's proposals, nil if none.
+func (s *Store) SuggestedServiceByID(owner, id string) (*SuggestedService, error) {
+	x, err := scanSS(s.DB.QueryRow(`SELECT `+ssCols+` FROM suggested_services WHERE owner_id=? AND id=?`, owner, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return x, err
+}
+
+// SuggestedServiceStatus says whether owner's proposal named name is
+// waiting ("pending"), was declined recently ("declined"), or neither (""),
+// with the proposal's id.
+func (s *Store) SuggestedServiceStatus(owner, name string) (string, string) {
+	var id string
+	var d int64
+	if s.DB.QueryRow(`SELECT id, declined FROM suggested_services WHERE owner_id=? AND name=?`, owner, name).Scan(&id, &d) != nil {
+		return "", ""
+	}
+	if d == 0 {
+		return "pending", id
+	}
+	if d >= now()-DeclinedFor {
+		return "declined", id
+	}
+	return "", ""
+}
+
+// DeclineSuggestedService keeps the name for DeclinedFor so the agent is told.
+func (s *Store) DeclineSuggestedService(owner, id string) error {
+	_, err := s.DB.Exec(`UPDATE suggested_services SET declined=? WHERE owner_id=? AND id=?`, now(), owner, id)
+	return err
+}
+
+// DeleteSuggestedService drops a proposal (the user created the service).
+func (s *Store) DeleteSuggestedService(owner, id string) error {
+	_, err := s.DB.Exec(`DELETE FROM suggested_services WHERE owner_id=? AND id=?`, owner, id)
+	return err
 }
 
 // DeclinedFor is how long a dismissed suggestion is reported back to agents

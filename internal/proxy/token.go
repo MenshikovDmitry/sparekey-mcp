@@ -69,6 +69,7 @@ type tokenEntry struct {
 	mu  sync.Mutex // one fetch per service at a time
 	fp  [32]byte   // settings and credentials the token was made with
 	tok string
+	got time.Time
 	exp time.Time
 }
 
@@ -79,7 +80,12 @@ func renewBefore(life time.Duration) time.Duration {
 }
 
 func tokenFingerprint(svc *store.Service, sec Secrets) [32]byte {
-	return sha256.Sum256([]byte(strings.Join([]string{svc.TokenURL, svc.TokenScope, svc.TokenAuth, sec["client_id"], sec["client_secret"]}, "\x00")))
+	parts := []string{svc.AuthType, svc.TokenURL, svc.TokenScope, svc.TokenAuth, sec["client_id"], sec["client_secret"], sec["username"], sec["password"]}
+	if svc.AuthType == "session" {
+		lj, _ := json.Marshal(svc.Login)
+		parts = append(parts, svc.BaseURL, string(lj))
+	}
+	return sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 }
 
 func (p *Proxy) tokenEntry(id string) *tokenEntry {
@@ -96,10 +102,17 @@ func (p *Proxy) tokenEntry(id string) *tokenEntry {
 	return e
 }
 
-// accessToken returns a token for the service, from the cache when it is
-// still good. stale names a token the API just refused: it is never reused.
-// fresh reports that the token was fetched by this call.
-func (p *Proxy) accessToken(ctx context.Context, svc *store.Service, sec Secrets, stale string) (tok string, fresh bool, err error) {
+// heldToken is a token in use: fresh means this call fetched it.
+type heldToken struct {
+	tok   string
+	fresh bool
+	got   time.Time
+}
+
+// accessToken returns an OAuth2 access token or a session token for the
+// service, from the cache while it is still good. stale names a token the
+// API just refused: it is never handed out again.
+func (p *Proxy) accessToken(ctx context.Context, svc *store.Service, sec Secrets, stale string) (heldToken, error) {
 	e := p.tokenEntry(svc.ID)
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -107,15 +120,22 @@ func (p *Proxy) accessToken(ctx context.Context, svc *store.Service, sec Secrets
 	now := time.Now()
 	// A token other than the stale one may be one another call just renewed.
 	if e.fp == fp && e.tok != "" && e.tok != stale && now.Before(e.exp) {
-		return e.tok, false, nil
+		return heldToken{e.tok, false, e.got}, nil
 	}
-	tok, life, err := p.fetchToken(ctx, svc, sec)
+	var tok string
+	var life time.Duration
+	var err error
+	if svc.AuthType == "session" {
+		tok, life, err = p.login(ctx, svc, sec)
+	} else {
+		tok, life, err = p.fetchToken(ctx, svc, sec)
+	}
 	if err != nil {
 		e.tok = ""
-		return "", false, err
+		return heldToken{}, err
 	}
-	e.fp, e.tok, e.exp = fp, tok, now.Add(life-renewBefore(life))
-	return tok, true, nil
+	e.fp, e.tok, e.got, e.exp = fp, tok, now, now.Add(life-renewBefore(life))
+	return heldToken{tok, true, now}, nil
 }
 
 const (

@@ -96,6 +96,7 @@ type decider struct {
 	svc, key []rules.Rule
 	keyAllow bool // the key has allow rules here: anything else is denied for it
 	fold     bool
+	service  *store.Service
 }
 
 func (e *Engine) decider(ctx context.Context, svc *store.Service) (*decider, error) {
@@ -103,7 +104,7 @@ func (e *Engine) decider(ctx context.Context, svc *store.Service) (*decider, err
 	if err != nil {
 		return nil, err
 	}
-	d := &decider{svc: rs, fold: svc.CaseInsensitive}
+	d := &decider{svc: rs, fold: svc.CaseInsensitive, service: svc}
 	if k := KeyID(ctx); k != "" {
 		if d.key, err = e.S.KeyRules(svc.ID, k); err != nil {
 			return nil, err
@@ -120,6 +121,10 @@ func (e *Engine) decider(ctx context.Context, svc *store.Service) (*decider, err
 // decide returns the deciding rule (nil: default deny) and whether the
 // key's own rules are what denied it.
 func (d *decider) decide(m, p string) (*rules.Rule, bool) {
+	// The login endpoint takes the real password: no rule can open it.
+	if d.service != nil && proxy.LoginPath(d.service, p) {
+		return nil, false
+	}
 	if len(d.key) > 0 {
 		r := rules.Decide(d.key, m, p, d.fold)
 		if r != nil && r.Effect == rules.Deny {
@@ -175,8 +180,11 @@ func New(s *store.Store, kek *seal.KEK) (*Engine, error) {
 
 var SecretFields = map[string][]string{
 	"bearer": {"token"}, "header": {"token"}, "query": {"token"}, "basic": {"username", "password"},
-	"oauth2": {"client_id", "client_secret"}, "none": {},
+	"oauth2": {"client_id", "client_secret"}, "session": {"password"}, "none": {},
 }
+
+// OptionalSecretFields may be set but aren't required.
+var OptionalSecretFields = map[string][]string{"session": {"username"}}
 
 // ctx binds a sealed credential to its owner, row and field, so a value
 // copied to another user's or service's row won't open.
@@ -187,7 +195,7 @@ func (e *Engine) ctx(svc *store.Service, rowID, field string) seal.Ctx {
 // SetSecret seals and stores one credential field.
 func (e *Engine) SetSecret(svc *store.Service, field string, plain []byte) error {
 	ok := false
-	for _, f := range SecretFields[svc.AuthType] {
+	for _, f := range append(SecretFields[svc.AuthType], OptionalSecretFields[svc.AuthType]...) {
 		ok = ok || f == field
 	}
 	if !ok {
@@ -199,6 +207,8 @@ func (e *Engine) SetSecret(svc *store.Service, field string, plain []byte) error
 	}
 	return e.S.PutCredential(svc.OwnerID, svc.ID, id, field, e.Box.Seal(e.ctx(svc, id, field), plain))
 }
+
+var errNoSecret = errors.New("credential not set")
 
 func (e *Engine) secrets(svc *store.Service) (proxy.Secrets, error) {
 	cs, err := e.S.Credentials(svc.ID)
@@ -215,7 +225,7 @@ func (e *Engine) secrets(svc *store.Service) (proxy.Secrets, error) {
 	}
 	for _, f := range SecretFields[svc.AuthType] {
 		if out[f] == "" {
-			return nil, fmt.Errorf("service %s has no %s set", svc.Name, f)
+			return nil, fmt.Errorf("service %s has no %s set: %w", svc.Name, f, errNoSecret)
 		}
 	}
 	return out, nil
@@ -288,6 +298,10 @@ func redactQuery(q map[string][]string) string {
 	return strings.Join(parts, "&")
 }
 
+// loginPathWhy explains a refused login path: sparekey holds the session,
+// so the agent must not sign in itself or ask for the path.
+const loginPathWhy = "that is the service's login endpoint; sparekey signs in for you, and agents can never call it. Call the endpoint you need directly"
+
 // Call runs one agent request: canonicalise, decide, audit, forward.
 func (e *Engine) Call(ctx context.Context, agent string, in CallInput) (*proxy.Response, error) {
 	start := time.Now()
@@ -321,6 +335,9 @@ func (e *Engine) Call(ctx context.Context, agent string, in CallInput) (*proxy.R
 	dc, err := e.decider(ctx, svc)
 	if err != nil {
 		return fail("error", err)
+	}
+	if proxy.LoginPath(svc, p) {
+		return fail("deny", &Denied{fmt.Sprintf("sparekey: %s %s on %s is blocked: %s.", strings.ToUpper(in.Method), p, svc.Name, loginPathWhy)})
 	}
 	r, byKey := dc.decide(m, p)
 	if r == nil || r.Effect != rules.Allow {
@@ -415,7 +432,7 @@ func (e *Engine) AllowedOps(ctx context.Context, svc *store.Service, prefix, met
 	method = strings.ToUpper(method)
 	var out []AllowedOp
 	keep := func(m, p string) bool {
-		return (prefix == "" || strings.HasPrefix(p, prefix)) && (method == "" || method == m)
+		return (prefix == "" || strings.HasPrefix(p, prefix)) && (method == "" || method == m) && !proxy.LoginPath(svc, p)
 	}
 	if len(svc.Ops) > 0 {
 		for _, op := range svc.Ops {
