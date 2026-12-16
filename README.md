@@ -306,6 +306,8 @@ Single sign-on and OAuth (all optional; see the section above):
 | `SPAREKEY_MCP_PUBLIC_URL` | – | MCP address as clients see it, e.g. `https://mcp.example.com`; turns on OAuth for MCP clients. Must be https (plain http only on localhost) |
 | `SPAREKEY_OAUTH` | on | `off` turns OAuth for MCP clients off even with the URL set; agent keys keep working. To stop new sign-ins or disconnect every app without a restart, use **Access → App sign-in** in the UI |
 | `SPAREKEY_LOCAL_LOGIN` | on | `0` = no password sign-in, single sign-on only |
+| `SPAREKEY_PUSH` | on | `off` turns browser notifications (Web Push) for approvals off |
+| `SPAREKEY_PUSH_SUBJECT` | project URL | contact sent to browser push services (`mailto:` or https URL) |
 | `SPAREKEY_OAUTH_ACCESS_TTL` | `24h` | OAuth access token lifetime |
 | `SPAREKEY_OAUTH_REFRESH_TTL` | `720h` | OAuth refresh token lifetime (rotated on use) |
 | `SPAREKEY_OAUTH_CLIENT_METADATA` | on | `off` = don't fetch client metadata documents (claude.ai and ChatGPT sign in that way; dynamic registration still works) |

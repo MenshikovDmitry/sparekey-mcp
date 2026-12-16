@@ -24,6 +24,11 @@ type Engine struct {
 	Box       *seal.Box
 	Transport *ecdh.PrivateKey
 	P         *proxy.Proxy
+	// Notify, if set, tells a user about a call waiting for approval or a
+	// new suggestion (browser push). It runs on its own goroutine.
+	Notify func(owner string, n Note)
+
+	appr approvals
 }
 
 type ownerKey struct{}
@@ -150,30 +155,51 @@ func (e *Engine) decider(ctx context.Context, svc *store.Service) (*decider, err
 }
 
 // decide returns the deciding rule (nil: default deny) and whether the
-// key's own rules are what denied it.
+// key's own rules are what denied it. A key's ask rule turns what the
+// service allows into ask; it never opens what the service denies.
 func (d *decider) decide(m, p string) (*rules.Rule, bool) {
 	// The login endpoint takes the real password: no rule can open it.
 	if d.service != nil && proxy.LoginPath(d.service, p) {
 		return nil, false
 	}
+	var kr *rules.Rule
 	if len(d.key) > 0 {
-		r := rules.Decide(d.key, m, p, d.fold)
-		if r != nil && r.Effect == rules.Deny {
-			return r, true
+		kr = rules.Decide(d.key, m, p, d.fold)
+		if kr != nil && kr.Effect == rules.Deny {
+			return kr, true
 		}
-		if r == nil && d.keyAllow {
+		if kr == nil && d.keyAllow {
 			return nil, true
 		}
 	}
-	return rules.Decide(d.svc, m, p, d.fold), false
+	r := rules.Decide(d.svc, m, p, d.fold)
+	if kr != nil && kr.Effect == rules.Ask && r != nil && r.Effect == rules.Allow {
+		return kr, false
+	}
+	return r, false
 }
 
 func (d *decider) allowed(m, p string) bool {
+	return d.effect(m, p) == rules.Allow
+}
+
+// permitted reports whether a call may go through, at once or once the
+// user approves it.
+func (d *decider) permitted(m, p string) bool {
+	e := d.effect(m, p)
+	return e == rules.Allow || e == rules.Ask
+}
+
+// effect is what happens to a call: allow, ask or deny.
+func (d *decider) effect(m, p string) rules.Effect {
 	if d.readOnly && !ReadMethod(m) {
-		return false
+		return rules.Deny
 	}
 	r, _ := d.decide(m, p)
-	return r != nil && r.Effect == rules.Allow
+	if r == nil {
+		return rules.Deny
+	}
+	return r.Effect
 }
 
 const sentinel = "sparekey-sentinel"
@@ -340,7 +366,7 @@ const loginPathWhy = "that is the service's login endpoint; sparekey signs in fo
 func (e *Engine) Call(ctx context.Context, agent string, in CallInput) (*proxy.Response, error) {
 	start := time.Now()
 	owner := Owner(ctx)
-	a := &store.Audit{OwnerID: owner, Agent: agent, Service: in.Service, Method: strings.ToUpper(in.Method), Path: in.Path}
+	a := &store.Audit{OwnerID: owner, Agent: agent, AgentID: caller(ctx), Service: in.Service, Method: strings.ToUpper(in.Method), Path: in.Path}
 	fail := func(decision string, err error) (*proxy.Response, error) {
 		a.Decision, a.Error, a.DurationMS = decision, err.Error(), time.Since(start).Milliseconds()
 		e.S.AddAudit(a)
@@ -376,8 +402,54 @@ func (e *Engine) Call(ctx context.Context, agent string, in CallInput) (*proxy.R
 	if proxy.LoginPath(svc, p) {
 		return fail("deny", &Denied{fmt.Sprintf("sparekey: %s %s on %s is blocked: %s.", strings.ToUpper(in.Method), p, svc.Name, loginPathWhy)})
 	}
+	if store.Expired(svc.CredExpires) {
+		return fail("deny", &Denied{fmt.Sprintf("sparekey: the credential the user stored for %s expired on %s, so sparekey no longer uses it. Ask the user to renew it in the sparekey UI; retrying won't help.", svc.Name, time.UnixMilli(svc.CredExpires).UTC().Format("2006-01-02 15:04 UTC"))})
+	}
+	var body []byte
+	switch b := in.Body.(type) {
+	case nil:
+	case string:
+		body = []byte(b)
+	default:
+		body, _ = json.Marshal(b)
+	}
+	if in.RawBody != nil {
+		body = in.RawBody
+	}
 	r, byKey := dc.decide(m, p)
-	if r == nil || r.Effect != rules.Allow {
+	approved := false
+	if r != nil && r.Effect == rules.Ask {
+		a.Rule = "ask: " + r.Method + " " + r.Pattern
+		if byKey {
+			a.Rule = "key " + a.Rule
+		}
+		cl := caller(ctx)
+		var scrub func(string) string
+		if sec, err := e.secrets(svc); err == nil {
+			scrub = proxy.NewRedactor(svc, sec).Func()
+		}
+		preview := bodyPreview(body, in.RawBody != nil, scrub)
+		res := e.ask(owner, cl, fingerprint(owner, cl, svc.ID, m, p, q, in.Headers, body), func() *Approval {
+			return &Approval{Agent: agent, Service: svc.Name, Method: m, Path: p, Query: a.Query, Body: preview, Rule: r.Method + " " + r.Pattern}
+		})
+		switch {
+		case res.err != nil:
+			return fail("deny", res.err)
+		case res.pending != nil:
+			x := res.pending
+			pa := &PendingApproval{ID: x.ID, State: x.State, Expires: time.UnixMilli(x.Expires),
+				Msg: fmt.Sprintf("sparekey: %s %s on %s needs the user's approval each time. It is waiting as %s until %s. Call check_approval with this id (it can wait for the answer); once approved, send the exact same call again within %d minutes.",
+					m, p, svc.Name, x.ID, time.UnixMilli(x.Expires).UTC().Format("15:04 UTC"), int(AskUseWithin/time.Minute))}
+			if !res.fresh {
+				return nil, pa
+			}
+			e.notify(owner, Note{Kind: "approval", Title: "Approve " + m + " on " + svc.Name + "?", Body: agent + " wants to call " + m + " " + p, Tag: x.ID, URL: "/#/approvals"})
+			return fail("ask", pa)
+		}
+		approved = true
+		a.Rule += " (approved)"
+	}
+	if !approved && (r == nil || r.Effect != rules.Allow) {
 		e.S.Discover(svc.ID, m, p)
 		if r != nil {
 			a.Rule = r.Method + " " + r.Pattern
@@ -404,21 +476,12 @@ func (e *Engine) Call(ctx context.Context, agent string, in CallInput) (*proxy.R
 		}
 		return fail("deny", &Denied{fmt.Sprintf("sparekey: %s %s on %s is not allowed yet: %s. If you need it, propose it with suggest_paths (with a short note) and ask the user to approve it in the sparekey UI.", strings.ToUpper(in.Method), p, svc.Name, why)})
 	}
-	a.Rule = r.Method + " " + r.Pattern
+	if !approved {
+		a.Rule = r.Method + " " + r.Pattern
+	}
 	sec, err := e.secrets(svc)
 	if err != nil {
 		return fail("error", err)
-	}
-	var body []byte
-	switch b := in.Body.(type) {
-	case nil:
-	case string:
-		body = []byte(b)
-	default:
-		body, _ = json.Marshal(b)
-	}
-	if in.RawBody != nil {
-		body = in.RawBody
 	}
 	resp, err := e.P.Do(ctx, svc, sec, proxy.Request{Method: strings.ToUpper(in.Method), Path: p, Query: q, Headers: in.Headers, Body: body, Large: in.RawBody != nil})
 	if err != nil {
@@ -435,7 +498,7 @@ func (e *Engine) Call(ctx context.Context, agent string, in CallInput) (*proxy.R
 // row. Only the scheme, host and path go into the audit log.
 func (e *Engine) FetchFile(ctx context.Context, agent, raw string) (*proxy.File, error) {
 	start := time.Now()
-	a := &store.Audit{OwnerID: Owner(ctx), Agent: agent, Service: "(file url)", Method: "GET", Path: raw}
+	a := &store.Audit{OwnerID: Owner(ctx), Agent: agent, AgentID: caller(ctx), Service: "(file url)", Method: "GET", Path: raw}
 	if u, err := url.Parse(raw); err == nil {
 		a.Path = u.Scheme + "://" + u.Host + u.EscapedPath()
 	}
@@ -457,6 +520,7 @@ type AllowedOp struct {
 	Path    string `json:"path"`
 	Summary string `json:"summary,omitempty"`
 	Params  string `json:"params,omitempty"`
+	Ask     bool   `json:"ask,omitempty"` // each call waits for the user's approval
 }
 
 // AllowedOps lists spec operations the rules allow; with no spec, the allow rules.
@@ -477,8 +541,8 @@ func (e *Engine) AllowedOps(ctx context.Context, svc *store.Service, prefix, met
 			if !keep(op.Method, op.Path) {
 				continue
 			}
-			if dc.allowed(op.Method, op.Path) {
-				out = append(out, AllowedOp{op.Method, op.Path, op.Summary, op.Params})
+			if ef := dc.effect(op.Method, op.Path); ef != rules.Deny {
+				out = append(out, AllowedOp{op.Method, op.Path, op.Summary, op.Params, ef == rules.Ask})
 			}
 		}
 		// Exact allow rules for endpoints the spec does not list (e.g. approved suggestions).
@@ -487,11 +551,11 @@ func (e *Engine) AllowedOps(ctx context.Context, svc *store.Service, prefix, met
 			inSpec[op.Method+" "+op.Path] = true
 		}
 		for _, r := range rs {
-			if r.Effect != rules.Allow || r.Method == "*" || inSpec[r.Method+" "+r.Pattern] || strings.Contains(r.Pattern, "*") || !keep(r.Method, r.Pattern) {
+			if r.Effect == rules.Deny || r.Method == "*" || inSpec[r.Method+" "+r.Pattern] || strings.Contains(r.Pattern, "*") || !keep(r.Method, r.Pattern) {
 				continue
 			}
-			if dc.allowed(r.Method, r.Pattern) {
-				out = append(out, AllowedOp{Method: r.Method, Path: r.Pattern, Summary: "allowed by rule (not in the API spec)"})
+			if ef := dc.effect(r.Method, r.Pattern); ef != rules.Deny {
+				out = append(out, AllowedOp{Method: r.Method, Path: r.Pattern, Summary: "allowed by rule (not in the API spec)", Ask: ef == rules.Ask})
 			}
 		}
 		// A key's own exact allow rules inside a broader service rule, such as
@@ -512,8 +576,8 @@ func (e *Engine) AllowedOps(ctx context.Context, svc *store.Service, prefix, met
 		return out, nil
 	}
 	for _, r := range rs {
-		if r.Effect == rules.Allow && keep(r.Method, r.Pattern) && keyCovers(dc, r) {
-			out = append(out, AllowedOp{Method: r.Method, Path: r.Pattern, Summary: "allowed by rule (no API spec imported)"})
+		if r.Effect != rules.Deny && keep(r.Method, r.Pattern) && keyCovers(dc, r) {
+			out = append(out, AllowedOp{Method: r.Method, Path: r.Pattern, Summary: "allowed by rule (no API spec imported)", Ask: r.Effect == rules.Ask || keyAsks(dc, r)})
 		}
 	}
 	// With no spec, a key's own allow rules that sit inside a broader
@@ -536,7 +600,16 @@ func keyCovers(dc *decider, r rules.Rule) bool {
 	if m == "*" {
 		m = "GET"
 	}
-	return dc.allowed(m, strings.ReplaceAll(r.Pattern, "*", "x"))
+	return dc.permitted(m, strings.ReplaceAll(r.Pattern, "*", "x"))
+}
+
+// keyAsks reports whether the key's own rules make r ask.
+func keyAsks(dc *decider, r rules.Rule) bool {
+	m := r.Method
+	if m == "*" {
+		m = "GET"
+	}
+	return dc.effect(m, strings.ReplaceAll(r.Pattern, "*", "x")) == rules.Ask
 }
 
 func hasRule(rs []rules.Rule, r rules.Rule) bool {
@@ -570,7 +643,7 @@ func (e *Engine) CountAllowedSpecOps(ctx context.Context, svc *store.Service) in
 	}
 	n := 0
 	for _, op := range svc.Ops {
-		if dc.allowed(op.Method, op.Path) {
+		if dc.permitted(op.Method, op.Path) {
 			n++
 		}
 	}
@@ -593,7 +666,7 @@ func (e *Engine) StillAllowed(ctx context.Context, service, method, path string)
 		return false
 	}
 	dc, err := e.decider(ctx, svc)
-	return err == nil && dc.allowed(m, p)
+	return err == nil && dc.permitted(m, p)
 }
 
 // pendingFor returns the pending suggestion that covers method m on path p,

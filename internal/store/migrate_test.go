@@ -236,3 +236,67 @@ func TestMigrateLoginAndSuggestedServices(t *testing.T) {
 		}
 	}
 }
+
+func TestExpiryAndPushSubs(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "s.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := &AgentKey{ID: "K1", OwnerID: "u1", Name: "k", Hash: "h", Expires: 1234}
+	if err := s.AddAgentKey(k); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.AgentKey("K1"); got.Expires != 1234 {
+		t.Fatalf("expires %d", got.Expires)
+	}
+	if err := s.SetKeyExpires("u2", "K1", 5); err == nil {
+		t.Fatal("another user changed the key's expiry")
+	}
+	if err := s.SetKeyExpires("u1", "K1", 0); err != nil {
+		t.Fatal(err)
+	}
+	if ks, _ := s.AgentKeys("u1"); ks[0].Expires != 0 {
+		t.Fatal("expiry not cleared")
+	}
+	if !Expired(1) || Expired(0) {
+		t.Fatal("Expired")
+	}
+	svc := &Service{OwnerID: "u1", Name: "a", BaseURL: "https://a.example", AuthType: "none", CredExpires: 99}
+	if err := s.SaveService(svc); err != nil {
+		t.Fatal(err)
+	}
+	svc.Description = "edited"
+	svc.CredExpires = 0 // an edit of the service form doesn't touch the expiry
+	s.SaveService(svc)
+	if got, _ := s.Service("u1", "a"); got.CredExpires != 99 {
+		t.Fatalf("cred_expires %d after edit", got.CredExpires)
+	}
+	if err := s.SetCredExpires("u2", svc.ID, 1); err == nil {
+		t.Fatal("another user changed the expiry")
+	}
+
+	p := &PushSub{OwnerID: "u1", Endpoint: "https://push.example/x", P256dh: "k", AuthCT: "c", Approvals: true}
+	if err := s.PutPushSub(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutPushSub(&PushSub{OwnerID: "u2", Endpoint: "https://push.example/x", P256dh: "k", AuthCT: "c"}); err == nil {
+		t.Fatal("another user took over a subscription")
+	}
+	p.Suggestions = true
+	if err := s.PutPushSub(p); err != nil {
+		t.Fatal(err)
+	}
+	if l, _ := s.PushSubs("u1"); len(l) != 1 || !l[0].Suggestions {
+		t.Fatalf("subs %+v", l)
+	}
+	s.DeletePushSub("u2", p.ID)
+	if l, _ := s.PushSubs("u1"); len(l) != 1 {
+		t.Fatal("another user deleted a subscription")
+	}
+	for i := 0; i < MaxPushSubs; i++ {
+		s.PutPushSub(&PushSub{OwnerID: "u1", Endpoint: fmt.Sprintf("https://push.example/%d", i), P256dh: "k", AuthCT: "c"})
+	}
+	if l, _ := s.PushSubs("u1"); len(l) != MaxPushSubs {
+		t.Fatalf("cap: %d", len(l))
+	}
+}

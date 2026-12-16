@@ -11,3 +11,12 @@ identity provider the button signs in with; this is not an endorsement.
 To add one: take its path and hex from the `simple-icons` npm package
 (`icons/<slug>.svg`, `data/simple-icons.json`), add an entry to
 `providerIcons`, and add the name to the README's `SPAREKEY_OIDC_PROVIDER_ICON` row.
+
+# Connected app icons
+
+`web/icons/*.svg` mark known apps on the Access page (Claude, Cursor, Gemini,
+Perplexity, Windsurf, Cline), from the same Simple Icons release, CC0 1.0. Very
+dark marks are drawn light so they show on the dark UI. ChatGPT and VS Code
+have no icon there and get a letter. The icon only labels an app; `appOf` in
+`names.go` guesses it from the client name and redirect URI, and nothing
+trusts the guess.

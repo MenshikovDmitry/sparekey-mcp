@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -65,19 +66,22 @@ func (s *Store) CountClientsSince(by string, since time.Time) int {
 }
 
 type OAuthGrant struct {
-	ID         string `json:"id"`
-	UserID     string `json:"-"`
-	ClientID   string `json:"client_id"`
-	ClientName string `json:"client_name"`
-	Resource   string `json:"-"`
-	Scope      string `json:"scope"`
-	Created    int64  `json:"created"`
-	LastUsed   int64  `json:"last_used"`
-	Revoked    bool   `json:"-"`
+	ID         string   `json:"id"`
+	UserID     string   `json:"-"`
+	ClientID   string   `json:"client_id"`
+	ClientName string   `json:"client_name"`
+	Name       string   `json:"name"` // what the user calls it; '' = ClientName
+	Redirects  []string `json:"-"`    // the client's redirect URIs
+	Resource   string   `json:"-"`
+	Scope      string   `json:"scope"`
+	Created    int64    `json:"created"`
+	LastUsed   int64    `json:"last_used"`
+	Revoked    bool     `json:"-"`
 	// Services the sign-in may use (nil: every service of the user), and
 	// whether it may only read. Chosen on the consent screen.
 	Services []string `json:"services"`
 	ReadOnly bool     `json:"read_only"`
+	Expires  int64    `json:"expires"` // unix ms the user set; 0 = never
 }
 
 // Tok is a token to store: only its hash is kept.
@@ -136,14 +140,17 @@ func (s *Store) Rotate(old, grant string, toks ...Tok) (bool, error) {
 	return true, tx.Commit()
 }
 
-const grantCols = `g.id,g.user_id,g.client_id,c.name,g.resource,g.scope,g.created,g.last_used,g.revoked,g.services,g.read_only`
+const grantCols = `g.id,g.user_id,g.client_id,c.name,g.name,c.redirect_uris,g.resource,g.scope,g.created,g.last_used,g.revoked,g.services,g.read_only,g.expires`
 
 func scanGrant(sc interface{ Scan(...any) error }) (*OAuthGrant, error) {
 	g := &OAuthGrant{}
-	var svcs string
-	err := sc.Scan(&g.ID, &g.UserID, &g.ClientID, &g.ClientName, &g.Resource, &g.Scope, &g.Created, &g.LastUsed, &g.Revoked, &svcs, &g.ReadOnly)
+	var svcs, ru string
+	err := sc.Scan(&g.ID, &g.UserID, &g.ClientID, &g.ClientName, &g.Name, &ru, &g.Resource, &g.Scope, &g.Created, &g.LastUsed, &g.Revoked, &svcs, &g.ReadOnly, &g.Expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
+	}
+	if err == nil {
+		json.Unmarshal([]byte(ru), &g.Redirects)
 	}
 	if err == nil {
 		err = grantServices(g, svcs)
@@ -207,6 +214,19 @@ func (s *Store) SetGrantAccess(user, id string, services []string, readOnly bool
 	return nil
 }
 
+// SetGrantExpires sets when a connected app loses access (unix ms; 0 = never).
+// DisplayName is what the user sees and calls carry for the grant.
+func (g *OAuthGrant) DisplayName() string { return cmp.Or(g.Name, g.ClientName) }
+
+// RenameGrant names one of user's connected apps (” = the client's own name).
+func (s *Store) RenameGrant(user, id, name string) error {
+	return one(s.DB.Exec(`UPDATE oauth_grants SET name=? WHERE id=? AND user_id=? AND revoked=0`, name, id, user))("no such connection")
+}
+
+func (s *Store) SetGrantExpires(user, id string, at int64) error {
+	return one(s.DB.Exec(`UPDATE oauth_grants SET expires=? WHERE id=? AND user_id=? AND revoked=0`, max(at, 0), id, user))("no such connected app")
+}
+
 // OAuthPausedKey is the meta key the admin UI sets ("1") to stop new app
 // sign-ins. Apps already connected keep working.
 const OAuthPausedKey = "oauth_paused"
@@ -243,12 +263,12 @@ func (s *Store) OAuthToken(hash string) (*OAuthTokenInfo, error) {
 	t := &OAuthTokenInfo{}
 	var exp int64
 	var disabled bool
-	var svcs string
+	var svcs, ru string
 	g := &t.Grant
 	err := s.DB.QueryRow(`SELECT t.kind,t.expires,t.used,`+grantCols+`,u.disabled FROM oauth_tokens t
 		JOIN oauth_grants g ON g.id=t.grant_id JOIN oauth_clients c ON c.id=g.client_id JOIN users u ON u.id=g.user_id
 		WHERE t.hash=?`, hash).
-		Scan(&t.Kind, &exp, &t.Used, &g.ID, &g.UserID, &g.ClientID, &g.ClientName, &g.Resource, &g.Scope, &g.Created, &g.LastUsed, &g.Revoked, &svcs, &g.ReadOnly, &disabled)
+		Scan(&t.Kind, &exp, &t.Used, &g.ID, &g.UserID, &g.ClientID, &g.ClientName, &g.Name, &ru, &g.Resource, &g.Scope, &g.Created, &g.LastUsed, &g.Revoked, &svcs, &g.ReadOnly, &g.Expires, &disabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -256,6 +276,7 @@ func (s *Store) OAuthToken(hash string) (*OAuthTokenInfo, error) {
 		return nil, err
 	}
 	t.Expires, t.UserOK = time.UnixMilli(exp), !disabled
+	json.Unmarshal([]byte(ru), &g.Redirects)
 	return t, grantServices(g, svcs)
 }
 

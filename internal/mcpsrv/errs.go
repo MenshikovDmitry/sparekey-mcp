@@ -32,9 +32,12 @@ func errorResult(kind, hint string, retryable bool, extra ...kv) *mcp.CallToolRe
 // callErr turns an engine or proxy error into an agent-facing error.
 func callErr(err error) *mcp.CallToolResult {
 	var d *core.Denied
+	var pa *core.PendingApproval
 	var ue *proxy.UpstreamError
 	var re *proxy.RequestError
 	switch {
+	case errors.As(err, &pa):
+		return errorResult("approval_pending", pa.Msg, true, kv{"approval_id", pa.ID})
 	case errors.As(err, &d):
 		return errorResult("denied", d.Msg, false)
 	case errors.As(err, &ue):
@@ -64,6 +67,7 @@ func safe[In any](h func(ctx context.Context, req *mcp.CallToolRequest, in In) (
 		}()
 		ctx = core.WithOwner(ctx, ownerOf(req))
 		if req.Extra != nil && req.Extra.TokenInfo != nil {
+			ctx = core.WithCaller(ctx, keyID(req))
 			if req.Extra.TokenInfo.Extra["oauth"] != true {
 				ctx = core.WithKey(ctx, keyID(req)) // OAuth grants have no per-key rules
 			}

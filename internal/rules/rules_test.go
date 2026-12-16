@@ -81,3 +81,30 @@ func TestCanonicalRejectsEncodedUnreserved(t *testing.T) {
 		t.Errorf("encoded space should pass: %v", err)
 	}
 }
+
+func TestDecideAsk(t *testing.T) {
+	rs := []Rule{
+		{Method: "*", Pattern: "/**", Effect: Allow},
+		{Method: "DELETE", Pattern: "/assets/**", Effect: Ask},
+		{Method: "DELETE", Pattern: "/assets/locked", Effect: Deny},
+		{Method: "*", Pattern: "/tie", Effect: Allow},
+		{Method: "*", Pattern: "/tie", Effect: Ask},
+		{Method: "*", Pattern: "/tie2", Effect: Ask},
+		{Method: "*", Pattern: "/tie2", Effect: Deny},
+	}
+	cases := []struct{ m, p, want string }{
+		{"GET", "/assets/1", "allow"},
+		{"DELETE", "/assets/1", "ask"},
+		{"DELETE", "/assets/locked", "deny"},
+		{"GET", "/tie", "ask"},   // ask beats allow on a full tie
+		{"GET", "/tie2", "deny"}, // deny beats ask
+	}
+	for _, c := range cases {
+		if got := eff(Decide(rs, c.m, c.p, false)); got != c.want {
+			t.Errorf("%s %s = %s, want %s", c.m, c.p, got, c.want)
+		}
+	}
+	if !Ask.Valid() || Effect("maybe").Valid() {
+		t.Error("Valid")
+	}
+}

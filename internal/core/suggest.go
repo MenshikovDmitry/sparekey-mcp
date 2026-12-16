@@ -98,7 +98,7 @@ func suggestPath(p string) (string, error) {
 
 // Suggest records proposed endpoints for review. It cannot create or change rules.
 func (e *Engine) Suggest(ctx context.Context, agent string, in SuggestInput) (*SuggestResult, error) {
-	a := &store.Audit{OwnerID: Owner(ctx), Agent: agent, Service: in.Service, Method: "SUGGEST", Decision: "suggest"}
+	a := &store.Audit{OwnerID: Owner(ctx), Agent: agent, AgentID: caller(ctx), Service: in.Service, Method: "SUGGEST", Decision: "suggest"}
 	svc, err := e.Service(ctx, in.Service)
 	if err != nil {
 		return nil, err
@@ -146,7 +146,10 @@ func (e *Engine) Suggest(ctx context.Context, agent string, in SuggestInput) (*S
 			res.Skipped = append(res.Skipped, SuggestSkip{m, p, loginPathWhy})
 			continue
 		}
-		if r, byKey := dc.decide(m, p); r != nil && r.Effect == rules.Allow {
+		if r, byKey := dc.decide(m, p); r != nil && r.Effect == rules.Ask {
+			res.Skipped = append(res.Skipped, SuggestSkip{m, p, "already allowed with the user's approval for each call; just call it"})
+			continue
+		} else if r != nil && r.Effect == rules.Allow {
 			res.Skipped = append(res.Skipped, SuggestSkip{m, p, "already allowed"})
 			continue
 		} else if ExplicitDeny(r) {
@@ -168,6 +171,9 @@ func (e *Engine) Suggest(ctx context.Context, agent string, in SuggestInput) (*S
 		return nil, err
 	}
 	res.Added = added
+	if added > 0 {
+		e.notify(Owner(ctx), Note{Kind: "suggestion", Title: fmt.Sprintf("%s suggests %d path(s) on %s", agent, added, svc.Name), Body: ok[0].Method + " " + ok[0].Path, Tag: "sug-" + svc.ID, URL: "/#/service/" + svc.ID})
+	}
 	res.Pending = len(ok)
 	if full {
 		res.Pending = added
@@ -310,6 +316,7 @@ func (e *Engine) SuggestService(ctx context.Context, agent string, in ServiceSug
 	switch res.Status {
 	case "added":
 		res.Status, res.Paths = "pending", len(x.Paths)
+		e.notify(owner, Note{Kind: "suggestion", Title: agent + " proposes a new service", Body: name + " at " + base, Tag: "sugsvc-" + name, URL: "/#/services"})
 		res.Message = "Proposed. Nothing exists yet: show the user review_url (if given) so they can check the base URL, create the service and add its credential in the sparekey UI. To wait for that, call suggest_service with just the name and wait=25; list_services shows it once created."
 	case "pending":
 		res.Message = "A proposal with this name is already waiting for the user's review; it was left as it was. Show the user review_url (if given)."
@@ -318,7 +325,7 @@ func (e *Engine) SuggestService(ctx context.Context, agent string, in ServiceSug
 	case "full":
 		res.Message = fmt.Sprintf("The user has %d proposed services waiting for review; ask them to review those first.", store.MaxSuggestedServices)
 	}
-	e.S.AddAudit(&store.Audit{OwnerID: owner, Agent: agent, Service: name, Method: "SUGGEST", Path: base, Decision: "suggest", Rule: "service " + res.Status})
+	e.S.AddAudit(&store.Audit{OwnerID: owner, Agent: agent, AgentID: caller(ctx), Service: name, Method: "SUGGEST", Path: base, Decision: "suggest", Rule: "service " + res.Status})
 	return res, nil
 }
 

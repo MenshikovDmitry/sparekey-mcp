@@ -26,6 +26,7 @@ import (
 	"sparekey-mcp/internal/core"
 	"sparekey-mcp/internal/mcpsrv"
 	"sparekey-mcp/internal/oauth"
+	"sparekey-mcp/internal/push"
 	"sparekey-mcp/internal/seal"
 	"sparekey-mcp/internal/store"
 )
@@ -113,6 +114,15 @@ func main() {
 	}
 	adm := &admin.Server{E: e, RequireEncrypted: os.Getenv("SPAREKEY_REQUIRE_ENCRYPTED_SECRETS") == "1",
 		CookieSecure: env("SPAREKEY_COOKIE_SECURE", "auto"), LocalLogin: cfg.local, SSOName: cfg.ssoName, SSOIcon: cfg.ssoIcon, BootstrapUser: adminUser, PublicURL: cfg.publicURL}
+	if os.Getenv("SPAREKEY_PUSH") != "off" {
+		// Browser notifications (Web Push) for calls waiting for approval.
+		pn, err := push.Load(st, e.Box, env("SPAREKEY_PUSH_SUBJECT", "https://github.com/MenshikovDmitry/sparekey-mcp"), e.P.PublicClient(15*time.Second))
+		if err != nil {
+			log.Printf("push: %v (browser notifications are off)", err)
+		} else {
+			e.Notify, adm.Push = pn.Notify, pn
+		}
+	}
 
 	mcpMux := http.NewServeMux()
 	if v, err := strconv.Atoi(os.Getenv("SPAREKEY_MAX_OUTPUT_CHARS")); err == nil && v >= 1000 {

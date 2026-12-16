@@ -175,12 +175,16 @@ func (s *Server) dropSessions(user string) {
 
 // listGrants shows the MCP clients the user connected with OAuth.
 func (s *Server) listGrants(w http.ResponseWriter, r *http.Request) {
-	g, err := s.E.S.Grants(s.owner(r))
+	gs, err := s.E.S.Grants(s.owner(r))
 	if err != nil {
 		fail(w, 500, err)
 		return
 	}
-	writeJSON(w, 200, g)
+	out := make([]grantView, len(gs))
+	for i, g := range gs {
+		out[i] = grantView{g, appOf(g.ClientName, g.Redirects)}
+	}
+	writeJSON(w, 200, out)
 }
 
 func (s *Server) revokeGrant(w http.ResponseWriter, r *http.Request) {
