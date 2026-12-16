@@ -114,6 +114,7 @@ type Proxy struct {
 	fetchRoots    *x509.CertPool // tests only
 	mu            sync.Mutex
 	clients       map[string]*http.Client
+	tokens        map[string]*tokenEntry // OAuth2 access tokens by service id
 }
 
 func New() *Proxy {
@@ -247,6 +248,7 @@ func (p *Proxy) Forget(svcID string) {
 			delete(p.clients, k)
 		}
 	}
+	delete(p.tokens, svcID)
 }
 
 // Frameworks such as Laravel, Symfony and Rails turn POST ...?_method=DELETE
@@ -354,7 +356,30 @@ func (p *Proxy) Fetch(ctx context.Context, svc *store.Service, raw string, max i
 	return io.ReadAll(io.LimitReader(resp.Body, max))
 }
 
+// Do sends one request. For an oauth2 service it gets the access token
+// first and, when the API answers 401 to a cached token, renews the token
+// and sends the request once more.
 func (p *Proxy) Do(ctx context.Context, svc *store.Service, sec Secrets, r Request) (*Response, error) {
+	if svc.AuthType != "oauth2" {
+		return p.do(ctx, svc, sec, r)
+	}
+	tok, fresh, err := p.accessToken(ctx, svc, sec, "")
+	if err != nil {
+		return nil, err
+	}
+	resp, err := p.do(ctx, svc, withToken(sec, tok), r)
+	if err != nil || resp.Status != http.StatusUnauthorized || fresh {
+		return resp, err
+	}
+	// A 401 means the API acted on nothing, so sending again is safe.
+	tok, _, err = p.accessToken(ctx, svc, sec, tok)
+	if err != nil {
+		return nil, err
+	}
+	return p.do(ctx, svc, withToken(sec, tok), r)
+}
+
+func (p *Proxy) do(ctx context.Context, svc *store.Service, sec Secrets, r Request) (*Response, error) {
 	base, err := ValidateBaseURL(svc)
 	if err != nil {
 		return nil, err
@@ -427,7 +452,7 @@ func (p *Proxy) Do(ctx context.Context, svc *store.Service, sec Secrets, r Reque
 	}
 	req.Header.Set("User-Agent", "sparekey-mcp/0.1")
 	switch svc.AuthType {
-	case "bearer":
+	case "bearer", "oauth2":
 		req.Header.Set("Authorization", "Bearer "+sec["token"])
 	case "header":
 		req.Header.Set(svc.AuthName, svc.AuthPrefix+sec["token"])

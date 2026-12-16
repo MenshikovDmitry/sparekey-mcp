@@ -432,10 +432,12 @@ func (s *Server) saveService(w http.ResponseWriter, r *http.Request) {
 		// Anything that changes where or how the token travels invalidates
 		// stored secrets, so a typo or a misused session cannot send the
 		// token somewhere new: auth type or header/param name, scheme or
-		// host (which covers moving to plain http), or the custom CA.
+		// host (which covers moving to plain http), the custom CA, or for
+		// oauth2 where the client secret goes (the token URL's origin).
 		wipe = old.AuthType != in.AuthType || !strings.EqualFold(old.AuthName, in.AuthName) ||
 			originOf(old.BaseURL) != originOf(strings.TrimRight(strings.TrimSpace(in.BaseURL), "/")) ||
-			strings.TrimSpace(old.CAPEM) != strings.TrimSpace(in.CAPEM)
+			strings.TrimSpace(old.CAPEM) != strings.TrimSpace(in.CAPEM) ||
+			(in.AuthType == "oauth2" && originOf(old.TokenURL) != originOf(strings.TrimSpace(in.TokenURL)))
 	} else {
 		in.ID = ""
 	}
@@ -446,8 +448,20 @@ func (s *Server) saveService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, ok := core.SecretFields[v.AuthType]; !ok {
-		fail(w, 400, errors.New("auth_type must be bearer, header, query, basic or none"))
+		fail(w, 400, errors.New("auth_type must be bearer, header, query, basic, oauth2 or none"))
 		return
+	}
+	if v.AuthType == "oauth2" {
+		v.TokenURL, v.TokenScope = strings.TrimSpace(v.TokenURL), strings.Join(strings.Fields(v.TokenScope), " ")
+		if v.TokenAuth == "" {
+			v.TokenAuth = "basic"
+		}
+		if err := proxy.ValidateTokenSettings(v); err != nil {
+			fail(w, 400, err)
+			return
+		}
+	} else {
+		v.TokenURL, v.TokenScope, v.TokenAuth = "", "", ""
 	}
 	if (v.AuthType == "header" || v.AuthType == "query") && strings.TrimSpace(v.AuthName) == "" {
 		fail(w, 400, errors.New("auth_name is required for header and query auth"))

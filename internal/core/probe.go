@@ -267,6 +267,9 @@ func (e *Engine) probeOnce(ctx context.Context, svc *store.Service, path string)
 	if err != nil {
 		res.Error = err.Error()
 		res.Hint = errHint(res.Error)
+		if ue := (*proxy.UpstreamError)(nil); errors.As(err, &ue) && ue.Kind == "token" {
+			res.Hint = strings.ReplaceAll(ue.Hint, "The user can", "You can")
+		}
 		return res, nil
 	}
 	res.Status, res.NoToken = resp.Status, missing
