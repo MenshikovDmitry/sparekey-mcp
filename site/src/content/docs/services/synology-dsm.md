@@ -4,7 +4,6 @@ description: Use a dedicated read-only DSM user. Path rules can't tell DSM's rea
 service: Synology DSM
 auth: Log in with username and password (session login)
 spec: none
-logos: [synology]
 status: untested
 ---
 
