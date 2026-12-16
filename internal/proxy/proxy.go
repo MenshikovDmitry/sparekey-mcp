@@ -17,6 +17,7 @@ import (
 	"mime/multipart"
 	"net"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"os"
 	"slices"
@@ -58,6 +59,46 @@ func ValidateExtraHeaders(svc *store.Service) error {
 		}
 	}
 	return nil
+}
+
+// ValidateDefaultHeaders checks a service's fixed headers ("Name: value")
+// and puts names in canonical form. They may not carry a credential or
+// change framing: the same names as extra headers are refused, and the
+// service's own credential header.
+func ValidateDefaultHeaders(svc *store.Service) error {
+	if len(svc.DefaultHeaders) > 10 {
+		return errors.New("at most 10 default headers")
+	}
+	seen := map[string]bool{}
+	for i, hl := range svc.DefaultHeaders {
+		k, v, ok := strings.Cut(hl, ":")
+		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+		l := strings.ToLower(k)
+		if !ok || !validHeaderName(k) || v == "" || len(v) > 1000 || strings.ContainsAny(hl, "\r\n") {
+			return fmt.Errorf("default header %q must be \"Name: value\"", hl)
+		}
+		if forbiddenIn[l] || l == "user-agent" || (svc.AuthType == "header" && l == strings.ToLower(svc.AuthName)) ||
+			(svc.AuthType == "session" && svc.Login != nil && svc.Login.SendAs == "header" && l == strings.ToLower(svc.Login.SendName)) {
+			return fmt.Errorf("header %q cannot be set as a default", k)
+		}
+		if seen[l] {
+			return fmt.Errorf("default header %q is listed twice", k)
+		}
+		seen[l] = true
+		svc.DefaultHeaders[i] = textproto.CanonicalMIMEHeaderKey(k) + ": " + v
+	}
+	return nil
+}
+
+// applyDefaultHeaders sets the service's fixed headers the agent did not send.
+func applyDefaultHeaders(req *http.Request, svc *store.Service) {
+	for _, hl := range svc.DefaultHeaders {
+		k, v, ok := strings.Cut(hl, ":")
+		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+		if ok && k != "" && !forbiddenIn[strings.ToLower(k)] && req.Header.Get(k) == "" {
+			req.Header.Set(k, v)
+		}
+	}
 }
 
 // reservedQuery reports whether a query parameter carries the credential,
@@ -476,6 +517,7 @@ func (p *Proxy) do(ctx context.Context, svc *store.Service, sec Secrets, r Reque
 		}
 	}
 	sort.Strings(dropped)
+	applyDefaultHeaders(req, svc)
 	if req.Header.Get("Content-Type") == "" && len(r.Body) > 0 {
 		req.Header.Set("Content-Type", "application/json")
 	}

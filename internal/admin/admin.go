@@ -493,6 +493,10 @@ func (s *Server) saveService(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, err)
 		return
 	}
+	if err := proxy.ValidateDefaultHeaders(v); err != nil {
+		fail(w, 400, err)
+		return
+	}
 	ft, err := proxy.NormTypes(v.FileTypes)
 	if err != nil {
 		fail(w, 400, fmt.Errorf("file_types: %w", err))
