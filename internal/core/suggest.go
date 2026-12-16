@@ -192,14 +192,22 @@ func (e *Engine) Suggest(ctx context.Context, agent string, in SuggestInput) (*S
 // ServiceSuggestInput is a service an agent proposes. It is only a proposal:
 // the user creates the service, and sets its credentials, in the admin UI.
 type ServiceSuggestInput struct {
-	Name        string        `json:"name" jsonschema:"short service name: lowercase a-z, 0-9, - or _ (max 40)"`
-	BaseURL     string        `json:"base_url,omitempty" jsonschema:"the API's base URL, e.g. https://git.example.com/api/v1 (needed to propose; leave out to check on an earlier proposal)"`
-	AuthType    string        `json:"auth_type,omitempty" jsonschema:"how the API authenticates, if you know: bearer, header, query, basic, oauth2, session or none"`
-	Description string        `json:"description,omitempty" jsonschema:"what the service is, in a few words"`
-	DocsURL     string        `json:"docs_url,omitempty" jsonschema:"link to the API docs or OpenAPI spec, if you know one"`
-	Note        string        `json:"note,omitempty" jsonschema:"anything that helps the user set it up, e.g. where to create a token or how its login works (max 200 characters)"`
-	Paths       []SuggestItem `json:"paths,omitempty" jsonschema:"endpoints you need (max 50), as in suggest_paths"`
-	Wait        int           `json:"wait,omitempty" jsonschema:"seconds (max 25) to wait for the user to review it before answering"`
+	Name           string        `json:"name" jsonschema:"short service name: lowercase a-z, 0-9, - or _ (max 40)"`
+	BaseURL        string        `json:"base_url,omitempty" jsonschema:"the API's base URL, e.g. https://git.example.com/api/v1 (needed to propose; leave out to check on an earlier proposal)"`
+	AuthType       string        `json:"auth_type,omitempty" jsonschema:"how the API authenticates: bearer (Authorization: Bearer <token>), header (a custom header such as X-API-Key: <token>; give auth_name and auth_prefix), query (?<auth_name>=<token>), basic (username and password), oauth2 (client credentials: client ID and secret swapped for a token at token_url), session (username and password posted to a login endpoint; give login) or none"`
+	AuthName       string        `json:"auth_name,omitempty" jsonschema:"header: the header name (e.g. X-API-Key, PRIVATE-TOKEN); query: the parameter name (e.g. api_key)"`
+	AuthPrefix     string        `json:"auth_prefix,omitempty" jsonschema:"header: text before the token in the header value, e.g. 'Token ' (often empty)"`
+	TokenURL       string        `json:"token_url,omitempty" jsonschema:"oauth2: the token endpoint, e.g. https://git.example.com/oauth/token (on the base URL's host where possible)"`
+	TokenScope     string        `json:"token_scope,omitempty" jsonschema:"oauth2: space separated scopes to request; ask for everything the API offers (sparekey's rules are the real limit), e.g. 'public read write upload'"`
+	TokenAuth      string        `json:"token_auth,omitempty" jsonschema:"oauth2: how the client ID and secret are sent to token_url: basic (HTTP basic, the default) or body (form fields)"`
+	DefaultHeaders []string      `json:"default_headers,omitempty" jsonschema:"headers the API needs on every call, as 'Name: value', e.g. 'Accept: application/vnd.manyfold.v0+json' (no credentials; max 10)"`
+	SpecURL        string        `json:"spec_url,omitempty" jsonschema:"URL of the API's OpenAPI or Swagger JSON, if it publishes one; sparekey imports it so search lists every endpoint"`
+	Login          *store.Login  `json:"login,omitempty" jsonschema:"session: how to log in. method, path (below base_url), body with {{username}} and {{password}} inside strings, body_type json|form, token_from json|cookie|header, token_key, send_as header|cookie|query, send_name, send_value (e.g. 'Bearer {{token}}')"`
+	Description    string        `json:"description,omitempty" jsonschema:"what the service is, in a few words"`
+	DocsURL        string        `json:"docs_url,omitempty" jsonschema:"link to the API docs or OpenAPI spec, if you know one"`
+	Note           string        `json:"note,omitempty" jsonschema:"anything that helps the user set it up, e.g. where to create a token or how its login works (max 200 characters)"`
+	Paths          []SuggestItem `json:"paths,omitempty" jsonschema:"endpoints you need (max 50), as in suggest_paths"`
+	Wait           int           `json:"wait,omitempty" jsonschema:"seconds (max 25) to wait for the user to review it before answering"`
 }
 
 type ServiceSuggestResult struct {
@@ -267,12 +275,16 @@ func (e *Engine) SuggestService(ctx context.Context, agent string, in ServiceSug
 	if !suggestAuth[at] {
 		return nil, &Denied{"auth_type must be bearer, header, query, basic, oauth2, session or none (or left out)"}
 	}
+	settings, err := suggestSettings(in, base, at)
+	if err != nil {
+		return nil, err
+	}
 	if len(in.Paths) > MaxSuggestPerCall {
 		return nil, &Denied{fmt.Sprintf("at most %d paths; suggest the rest with suggest_paths once the service exists", MaxSuggestPerCall)}
 	}
 	res := &ServiceSuggestResult{Name: name}
 	x := &store.SuggestedService{OwnerID: owner, Name: name, Description: cleanNote(in.Description), BaseURL: base, AuthType: at, DocsURL: docs,
-		Note: cleanNote(in.Note), Agent: agent, KeyID: KeyID(ctx), Paths: []store.Suggested{}}
+		Note: cleanNote(in.Note), Agent: agent, KeyID: KeyID(ctx), Paths: []store.Suggested{}, Settings: settings}
 	seen := map[string]bool{}
 	for _, p := range in.Paths {
 		m, err := rules.NormMethod(p.Method)
@@ -308,4 +320,55 @@ func (e *Engine) SuggestService(ctx context.Context, agent string, in ServiceSug
 	}
 	e.S.AddAudit(&store.Audit{OwnerID: owner, Agent: agent, Service: name, Method: "SUGGEST", Path: base, Decision: "suggest", Rule: "service " + res.Status})
 	return res, nil
+}
+
+// suggestSettings checks the non-secret settings of a proposal. They only
+// fill in the user's form; the user sees them and saves the service.
+func suggestSettings(in ServiceSuggestInput, base, at string) (*store.SuggestedSettings, error) {
+	x := &store.SuggestedSettings{AuthName: strings.TrimSpace(in.AuthName), AuthPrefix: in.AuthPrefix, TokenScope: strings.TrimSpace(in.TokenScope),
+		TokenAuth: strings.ToLower(strings.TrimSpace(in.TokenAuth)), DefaultHeaders: in.DefaultHeaders, Login: in.Login}
+	if len(x.AuthName) > 100 || len(x.AuthPrefix) > 40 || len(x.TokenScope) > 1000 {
+		return nil, &Denied{"auth_name, auth_prefix or token_scope is too long"}
+	}
+	probe := &store.Service{BaseURL: base, AuthType: at, AuthName: x.AuthName, TokenScope: x.TokenScope, TokenAuth: x.TokenAuth,
+		DefaultHeaders: append([]string{}, x.DefaultHeaders...), Login: x.Login, AllowHTTP: true}
+	if err := proxy.ValidateDefaultHeaders(probe); err != nil {
+		return nil, &Denied{err.Error()}
+	}
+	x.DefaultHeaders = probe.DefaultHeaders
+	if in.TokenURL != "" {
+		tu, err := suggestURL(in.TokenURL, true)
+		if err != nil {
+			return nil, &Denied{"token_url " + err.Error()}
+		}
+		probe.TokenURL = tu
+		if err := proxy.ValidateTokenSettings(probe); err != nil {
+			return nil, &Denied{err.Error()}
+		}
+		x.TokenURL = tu
+		b, _ := url.Parse(base)
+		t, _ := url.Parse(tu)
+		x.TokenURLForeign = b == nil || t == nil || !strings.EqualFold(b.Host, t.Host)
+	}
+	if in.SpecURL != "" {
+		su, err := suggestURL(in.SpecURL, true)
+		if err != nil {
+			return nil, &Denied{"spec_url " + err.Error()}
+		}
+		x.SpecURL = su
+	}
+	if x.Login != nil {
+		if at != "session" {
+			return nil, &Denied{"login applies to auth_type session only"}
+		}
+		if err := proxy.ValidateLogin(probe); err != nil {
+			return nil, &Denied{"login: " + err.Error()}
+		}
+		x.Login = probe.Login
+	}
+	if x.AuthName == "" && x.AuthPrefix == "" && x.TokenURL == "" && x.TokenScope == "" && x.TokenAuth == "" &&
+		len(x.DefaultHeaders) == 0 && x.SpecURL == "" && x.Login == nil {
+		return nil, nil
+	}
+	return x, nil
 }

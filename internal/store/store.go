@@ -116,7 +116,9 @@ CREATE TABLE IF NOT EXISTS suggested_services (
 ALTER TABLE oauth_grants ADD COLUMN services TEXT NOT NULL DEFAULT '';
 ALTER TABLE oauth_grants ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0;`,
 	// 8: headers sparekey sends on every call to a service ("Name: value" lines, JSON list)
-	`ALTER TABLE services ADD COLUMN default_headers TEXT NOT NULL DEFAULT '[]';`,
+	// and the non-secret settings an agent proposed with a service (JSON, '' = none)
+	`ALTER TABLE services ADD COLUMN default_headers TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE suggested_services ADD COLUMN settings TEXT NOT NULL DEFAULT '';`,
 }
 
 // SchemaVersion is the schema this build writes.
@@ -648,19 +650,37 @@ func (s *Store) SuggestedList(svc string) ([]Suggested, error) {
 const MaxSuggestedServices = 20
 
 type SuggestedService struct {
-	ID          string      `json:"id"`
-	OwnerID     string      `json:"-"`
-	Name        string      `json:"name"`
-	Description string      `json:"description,omitempty"`
-	BaseURL     string      `json:"base_url"`
-	AuthType    string      `json:"auth_type,omitempty"`
-	DocsURL     string      `json:"docs_url,omitempty"`
-	Note        string      `json:"note,omitempty"`
-	Paths       []Suggested `json:"paths"`
-	Agent       string      `json:"agent"`
-	KeyID       string      `json:"key_id,omitempty"`
-	Created     int64       `json:"created"`
-	Declined    int64       `json:"declined,omitempty"`
+	ID          string             `json:"id"`
+	OwnerID     string             `json:"-"`
+	Name        string             `json:"name"`
+	Description string             `json:"description,omitempty"`
+	BaseURL     string             `json:"base_url"`
+	AuthType    string             `json:"auth_type,omitempty"`
+	DocsURL     string             `json:"docs_url,omitempty"`
+	Note        string             `json:"note,omitempty"`
+	Paths       []Suggested        `json:"paths"`
+	Agent       string             `json:"agent"`
+	KeyID       string             `json:"key_id,omitempty"`
+	Created     int64              `json:"created"`
+	Declined    int64              `json:"declined,omitempty"`
+	Settings    *SuggestedSettings `json:"settings,omitempty"`
+}
+
+// SuggestedSettings are the non-secret settings an agent proposes with a
+// service, so the user's review form arrives filled in. No field holds a
+// secret; the user types those.
+type SuggestedSettings struct {
+	AuthName       string   `json:"auth_name,omitempty"`
+	AuthPrefix     string   `json:"auth_prefix,omitempty"`
+	TokenURL       string   `json:"token_url,omitempty"`
+	TokenScope     string   `json:"token_scope,omitempty"`
+	TokenAuth      string   `json:"token_auth,omitempty"`
+	DefaultHeaders []string `json:"default_headers,omitempty"`
+	SpecURL        string   `json:"spec_url,omitempty"`
+	Login          *Login   `json:"login,omitempty"`
+	// TokenURLForeign: the token URL is on another host than the base URL.
+	// The client secret goes there, so the UI makes the user confirm it.
+	TokenURLForeign bool `json:"token_url_foreign,omitempty"`
 }
 
 // AddSuggestedService records a proposed service. It reports "added",
@@ -694,20 +714,29 @@ func (s *Store) AddSuggestedService(x *SuggestedService) (string, error) {
 	}
 	x.ID, x.Created = NewID(), t
 	paths, _ := json.Marshal(x.Paths)
-	if _, err := tx.Exec(`INSERT INTO suggested_services(id,owner_id,name,description,base_url,auth_type,docs_url,note,paths,agent,key_id,created)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, x.ID, x.OwnerID, x.Name, x.Description, x.BaseURL, x.AuthType, x.DocsURL, x.Note, string(paths), x.Agent, x.KeyID, t); err != nil {
+	settings := ""
+	if x.Settings != nil {
+		b, _ := json.Marshal(x.Settings)
+		settings = string(b)
+	}
+	if _, err := tx.Exec(`INSERT INTO suggested_services(id,owner_id,name,description,base_url,auth_type,docs_url,note,paths,agent,key_id,created,settings)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, x.ID, x.OwnerID, x.Name, x.Description, x.BaseURL, x.AuthType, x.DocsURL, x.Note, string(paths), x.Agent, x.KeyID, t, settings); err != nil {
 		return "", err
 	}
 	return "added", tx.Commit()
 }
 
-const ssCols = `id,owner_id,name,description,base_url,auth_type,docs_url,note,paths,agent,key_id,created,declined`
+const ssCols = `id,owner_id,name,description,base_url,auth_type,docs_url,note,paths,agent,key_id,created,declined,settings`
 
 func scanSS(sc interface{ Scan(...any) error }) (*SuggestedService, error) {
 	var x SuggestedService
-	var paths string
-	if err := sc.Scan(&x.ID, &x.OwnerID, &x.Name, &x.Description, &x.BaseURL, &x.AuthType, &x.DocsURL, &x.Note, &paths, &x.Agent, &x.KeyID, &x.Created, &x.Declined); err != nil {
+	var paths, settings string
+	if err := sc.Scan(&x.ID, &x.OwnerID, &x.Name, &x.Description, &x.BaseURL, &x.AuthType, &x.DocsURL, &x.Note, &paths, &x.Agent, &x.KeyID, &x.Created, &x.Declined, &settings); err != nil {
 		return nil, err
+	}
+	if settings != "" {
+		x.Settings = &SuggestedSettings{}
+		json.Unmarshal([]byte(settings), x.Settings)
 	}
 	json.Unmarshal([]byte(paths), &x.Paths)
 	if x.Paths == nil {

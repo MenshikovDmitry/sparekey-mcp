@@ -361,7 +361,7 @@ func newServer(e *core.Engine, o Options, readOnly bool) *mcp.Server {
 			}
 			return text(res), nil, nil
 		}))
-	mcp.AddTool(s, &mcp.Tool{Name: "suggest_service", Title: "Propose a service", Description: "Propose an API the user hasn't set up yet: name, base URL, auth type if known, and the endpoints you need. The user reviews it and adds the credential in the sparekey UI (show them review_url); you never send or see one.",
+	mcp.AddTool(s, &mcp.Tool{Name: "suggest_service", Title: "Propose a service", Description: "Propose an API the user hasn't set up yet, filled in as completely as you can so the user only has to paste the secret. Look the API up first (its docs online if you can, otherwise what you know) and give: base URL, auth_type and its settings (auth_name/auth_prefix for header or query keys; token_url, token_scope and token_auth for oauth2 client credentials; login for session logins), default_headers the API needs on every call (such as a vendor Accept type), spec_url if it publishes OpenAPI, and the endpoints you need. Never include a token, password or secret: the user types those in the sparekey UI (show them review_url).",
 		Annotations: &mcp.ToolAnnotations{IdempotentHint: true}},
 		safe(func(ctx context.Context, req *mcp.CallToolRequest, in core.ServiceSuggestInput) (*mcp.CallToolResult, any, error) {
 			res, err := e.SuggestService(ctx, agentName(req), in)
