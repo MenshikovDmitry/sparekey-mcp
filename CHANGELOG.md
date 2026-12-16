@@ -4,6 +4,23 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Added
+- OAuth sign-in for claude.ai and ChatGPT: clients that identify with a client metadata document (an https `client_id`) sign in without registering first. sparekey fetches the document over the public internet only, with no redirects, 32 KB at most, and caches it for an hour. `SPAREKEY_OAUTH_CLIENT_METADATA=off` turns this off.
+- `offline_access` scope, and a checked `resource` parameter: a token asked for another resource is refused.
+- The consent page lets you pick which services an app may use (and whether services you add later count) and whether it may only read. It names the app, where its details come from and where it sends you back, and warns about an address sparekey doesn't know. **Connected apps** shows what each app may use.
+- Read-only agent keys (**Agent keys** > the key's service list). A read-only key or app gets no write tools and only GET and HEAD calls go through.
+- Tools `http_get` (marked read-only) and `http_write` (marked as changing data), so clients such as ChatGPT ask before writes only. Every tool has a title.
+- Clearer 401s: `WWW-Authenticate` carries `error="invalid_token"` and a reason (unknown key, revoked key, disabled user, expired token). A `GET` on `/mcp` answers 405 with a hint for clients set to the old SSE transport. The 401 body also names the client setup guide (`setup_guide`).
+- A quick start for every common client (`docs/quickstart.md`), generated from `internal/clients/clients.json`. The same file feeds **Connect a client** in the UI (after a key is created, and on each key) and `/setup` and `/setup.json` on the MCP listener, which agents can read to set themselves up (no secrets; `SPAREKEY_SETUP_PAGE=off` turns them off).
+- A startup warning when the admin and MCP public addresses share a host and path.
+
+### Changed
+- Database schema 7 adds read-only keys and the limits an OAuth sign-in was approved with. Back up `/data` before upgrading; to roll back, restore it.
+- The README diagram shows the two ways in: OAuth for cloud apps, agent keys for local agents.
+
+### Deprecated
+- `http_request`: use `http_get` or `http_write`. It still works and goes away in the next release.
+
 ## [0.2.0] - 2026-12-16
 
 ### Added

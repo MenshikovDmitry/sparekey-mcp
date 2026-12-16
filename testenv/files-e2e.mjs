@@ -13,7 +13,8 @@ const tool = async (name, args) => {
   const r = await c.callTool({ name, arguments: args });
   return { err: !!r.isError, text: r.content?.[0]?.text || '', content: r.content || [] };
 };
-const http = (args) => tool('http_request', { service: 'notes', ...args });
+const route = (a) => { const m = String(a.method || 'GET').toUpperCase(); if (m === 'GET' || m === 'HEAD') { const { method, ...rest } = a; return ['http_get', rest]; } return ['http_write', a]; };
+const http = (args) => tool(...route({ service: 'notes', ...args }));
 const fileId = (t) => (t.match(/f_[0-9a-f]{24}/) || [])[0];
 // The body in sparekey's compact form: "key: value" lines, one nested level.
 const body = (t) => {

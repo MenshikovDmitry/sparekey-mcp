@@ -1,0 +1,14 @@
+# sparekey
+
+> Self-hosted MCP server that lets AI agents call HTTP APIs without seeing the API tokens. One MCP endpoint per instance; sign in with OAuth or send an agent key (`Authorization: Bearer kh_...`).
+
+- [Quick start](https://github.com/MenshikovDmitry/sparekey-mcp/blob/main/docs/quickstart.md): connect claude.ai, ChatGPT, Claude Code, Codex, Cursor, VS Code and other clients; includes a section for agents setting themselves up.
+- [README](https://github.com/MenshikovDmitry/sparekey-mcp/blob/main/README.md): what it does, install, configuration, security.
+- A running instance serves `/setup` (Markdown) and `/setup.json` on its MCP host with its own URL filled in, and OAuth metadata at `/.well-known/oauth-protected-resource`.
+
+## Tools an agent gets
+
+- `list_services`, `search`: what the agent may use.
+- `http_get` (read), `http_write` (POST, PUT, PATCH, DELETE).
+- `suggest_paths`, `suggest_service`: propose endpoints or a service for the user to approve.
+- `upload_url`: one-time link to send a local file.

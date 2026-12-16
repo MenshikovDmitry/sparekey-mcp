@@ -49,6 +49,16 @@ func TestKeyLimitsAPI(t *testing.T) {
 	if st, _ := r.do(boss, "PUT", "/api/keys/"+key2+"/services", `{"all":false,"services":[]}`); st != 200 {
 		t.Fatalf("limit k2: %d", st)
 	}
+	// read-only is set with the same call, and left alone when not sent
+	if st, _ := r.do(boss, "PUT", "/api/keys/"+key1+"/services", `{"all":true,"read_only":true}`); st != 200 {
+		t.Fatalf("read-only k1: %d", st)
+	}
+	if st, _ := r.do(boss, "PUT", "/api/keys/"+key1+"/services", `{"all":true}`); st != 200 {
+		t.Fatal(st)
+	}
+	if k, err := r.s.E.S.AgentKey(key1); err != nil || !k.ReadOnly {
+		t.Fatalf("k1 read_only lost: %+v %v", k, err)
+	}
 	resp, _ := boss.Get(r.srv.URL + "/api/services/" + sid + "/keys")
 	var access []map[string]any
 	decode(t, resp, &access)

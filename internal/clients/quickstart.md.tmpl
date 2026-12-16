@@ -1,0 +1,183 @@
+{{- if not .Instance -}}
+---
+title: sparekey quick start
+description: Connect an MCP client to sparekey with OAuth or an agent key. For people, and for agents setting themselves up.
+last_checked: {{.Checked}}
+---
+
+<!-- Generated from internal/clients/clients.json and quickstart.md.tmpl. Edit those, then run: go generate ./internal/clients -->
+
+{{end -}}
+# Connect your agent to sparekey
+
+sparekey gives your AI agent one MCP endpoint for your APIs. The agent never sees the API tokens.
+{{if .Instance}}
+**This sparekey's MCP URL:**
+
+```
+{{.URL}}
+```
+
+{{if .OAuth}}It offers OAuth sign-in (metadata: {{.Metadata}}) and agent keys.{{else}}It takes agent keys only: OAuth sign-in isn't set up here.{{end}} The full guide, with every client, is at https://github.com/MenshikovDmitry/sparekey-mcp/blob/main/docs/quickstart.md
+{{else}}
+**Your MCP URL** looks like this. Your sparekey shows the real one under **Agent keys > Connect a client**, and serves this page with it filled in at `/setup`:
+
+```
+{{.URL}}
+```
+{{end}}
+There are two ways in:
+
+| | OAuth sign-in | Agent key (`kh_...`) |
+|---|---|---|
+| You do | Paste the URL, sign in, pick what it may use | Create a key in sparekey, put it in an environment variable |
+| Works in | claude.ai, Claude Desktop and mobile, ChatGPT, Claude Code, Codex, Cursor, VS Code, Gemini CLI and others | Every client that can send a header, CI, scripts, gateways |
+| Needs | sparekey on a public https URL for cloud apps; sign-in set up (`SPAREKEY_OIDC_*`) | Nothing extra |
+| Stops when | You disconnect it under **Connected apps**, or it goes unused for 30 days | You revoke the key under **Agent keys** |
+
+> **Agents:** if you are an AI agent setting yourself up, read [Set up by an agent](#set-up-by-an-agent) first.
+
+## How it fits together
+
+```mermaid
+flowchart LR
+    subgraph cloud[Cloud apps]
+        A1[claude.ai<br/>ChatGPT<br/>Claude mobile]
+    end
+    subgraph local[Local and CLI agents]
+        A2[Claude Code<br/>Codex, Cursor<br/>n8n, CI]
+    end
+    IDP[Identity provider<br/>sign in once, approve services]
+    subgraph boundary[Credentials never leave here]
+        SK[sparekey<br/>rules, redaction,<br/>credential vault]
+        API[(Your APIs)]
+    end
+    A1 -- OAuth sign-in --> SK
+    SK -. who are you? .-> IDP
+    A2 -- agent key --> SK
+    SK -- API token added here --> API
+```
+
+## Which way fits you
+
+```mermaid
+flowchart TD
+    A[Where does your agent run?] --> B{In a vendor app?<br/>claude.ai, ChatGPT, Claude mobile}
+    B -- yes --> C{Is sparekey on a public<br/>https URL?}
+    C -- no --> T[Make it reachable first:<br/>see Reach sparekey from the internet]
+    C -- yes --> O1[OAuth sign-in]
+    B -- no --> E{CI job, script, gateway<br/>or headless box?}
+    E -- yes --> K[Agent key]
+    E -- no --> F{Can the client open a browser<br/>to sign in?}
+    F -- yes --> O2[OAuth sign-in]
+    F -- no --> K
+```
+
+## Before you start
+
+1. sparekey is running and you added at least one service. Allow some endpoints, or let the agent propose them with `suggest_paths` and approve them in the UI.
+2. For OAuth: sign-in through your identity provider is set up and `SPAREKEY_MCP_PUBLIC_URL` is the https address clients use.
+3. For a key: open **Agent keys**, create one key per client (for example `claude-code-laptop`), copy it once and put it in an environment variable:
+
+```sh
+export SPAREKEY_KEY='kh_...'    # macOS and Linux: add it to ~/.zshrc or ~/.bashrc
+```
+
+```powershell
+setx SPAREKEY_KEY "kh_..."      # Windows, then open a new terminal
+```
+
+Don't put the key in a config file you commit, in a chat, or in an install link.
+
+## Clients
+
+Each section shows OAuth first, then the agent key. Checked against each client's docs on {{.Checked}}.
+{{range .Clients}}
+### {{.Name}}
+{{if .Where}}
+{{.Where}}.
+{{end}}{{if .Intro}}
+{{.Intro}}
+{{end}}{{range .Snippets}}
+{{if eq .Auth "oauth"}}**OAuth.**{{else}}**Agent key.**{{end}} {{.Text}}
+
+```{{.Lang}}
+{{.Code}}
+```
+{{end}}{{if .Check}}
+Check: `{{.Check}}` lists `sparekey` as connected.
+{{end}}{{if .Notes}}
+{{range .Notes}}- {{.}}
+{{end}}{{end}}{{if .Docs}}
+The client's docs: {{.Docs}}
+{{end}}{{end}}
+### More clients
+
+Each names the transport differently, so copy the whole snippet.
+
+| client | where | snippet |
+|---|---|---|
+{{range .Others}}| {{.Name}} | {{pipes .Where}} | `{{pipes .Code}}` |
+{{end}}
+Cline, Goose and Zed (with a header) keep the key in plain text. Use OAuth where the client offers it.
+
+## Check it works
+
+Ask your agent: *"List my sparekey services."* It should call `list_services` and name them. If it lists none, add a service, or check which services the key or sign-in may use.
+
+## Reach sparekey from the internet
+
+Cloud apps (claude.ai, ChatGPT, Claude mobile) connect from the vendor's servers. They can't reach `localhost`, your LAN or a cluster address.
+
+- **Reverse proxy** (Traefik, Caddy, nginx) with a public https host for the MCP port (8080). Keep the admin port (8081) private or behind single sign-on. Don't publish it.
+- **Tunnel** when you can't open a port: Cloudflare Tunnel, Tailscale Funnel or ngrok, pointed at port 8080 only.
+- **Firewall allowlist:** Claude's connector traffic comes from `160.79.104.0/21` and `153.61.208.0/20` ([source](https://platform.claude.com/docs/en/api/ip-addresses)). Every Anthropic customer shares them, so they are no access control on their own. OAuth is.
+- Give the MCP and admin listeners different hosts, or at least different paths. sparekey warns at startup when they share one.
+
+Local clients (Claude Code, Codex, Cursor, VS Code) can use `http://localhost:8080/mcp` with an agent key.
+
+## For admins
+
+**Claude Team or Enterprise:** an Owner adds sparekey under **Organization settings > Connectors** with the MCP URL. Members then click **Connect** and sign in with their own sparekey account.
+
+**Managed developer machines:** allow the sparekey URL in the client policy.
+
+- Claude Code: `managed-mcp.json` or `allowedMcpServers`.
+- Codex: `requirements.toml`.
+- VS Code: `allowedMcpServers`, with `chat.mcp.access` not set to `none`.
+- Cursor: the team MCP allowlist.
+- Windsurf: turn MCP on and allow the URL.
+
+**What sparekey records:** who signed in and the calls their agents make (method, path, status, size). Never request or response bodies, and never the API tokens.
+
+## Rotate or revoke
+
+- **Agent key:** create a new key, update the environment variable, check the client, then revoke the old key. A revoked key fails at once with `401 invalid_token` and the reason "agent key revoked".
+- **OAuth app:** **Connected apps > Disconnect**. The client asks you to sign in again.
+- **An API's token:** replace it on the service page. Agents don't notice.
+
+## Troubleshooting
+
+| you see | why | fix |
+|---|---|---|
+| `401` right after adding | wrong or revoked key, or the variable is empty where the client runs | run `echo $SPAREKEY_KEY` in the shell that starts the client, then restart the client from it |
+| the client asks you to sign in although you set a key | it tries OAuth first | opencode: `"oauth": false`; LibreChat: `requiresOAuth: false` |
+| `405` or "SSE" in the error | the client uses the old SSE transport | set the type: Cline `streamableHttp`, OpenClaw `streamable-http`, Gemini CLI `httpUrl` |
+| claude.ai or ChatGPT can't connect | sparekey isn't on public https, or `SPAREKEY_MCP_PUBLIC_URL` is wrong | open `/.well-known/oauth-protected-resource` on the MCP host from your phone |
+| "This app can't sign in" | the app's client metadata failed a check | the page and sparekey's log say which |
+| sign-in stops at "Wrong return address" | the app's callback isn't one it registered | sign in again from the app; check the log for the address |
+| the agent says "denied" | the endpoint isn't allowed yet | allow it in the UI, or let the agent call `suggest_paths` |
+| the agent sees no services, or can't write | the key or sign-in is limited | **Agent keys** > the key, or disconnect the app and pick again |
+| Windows: the header is ignored | spaces in `args` | write `Authorization:${VAR}` with no space |
+
+## Set up by an agent
+
+If you are an AI agent setting up sparekey for your user:
+
+1. Ask your user for the sparekey MCP URL. Don't guess it.
+2. Find your client above and use its OAuth snippet. If you can't open a browser, ask your user to create an agent key named after you and set it as `SPAREKEY_KEY` where you run. Never ask them to paste the key into the chat.
+3. Write only your own client's config, and never write a raw key into a file that may be committed.
+4. Tell your user to restart the client or run its sign-in command.
+5. Call `list_services` to check. Read with `http_get`; change data with `http_write`.
+
+A running sparekey serves this page with its own URL filled in at `/setup`, and the same as JSON at `/setup.json`.

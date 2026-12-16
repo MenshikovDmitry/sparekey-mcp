@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestBinaryUsesFileCap(t *testing.T) {
@@ -233,5 +234,20 @@ func TestTusHeadersAndDropped(t *testing.T) {
 	}
 	if strings.Join(resp.Dropped, ",") != "Cookie,X-Custom" {
 		t.Fatalf("dropped = %v", resp.Dropped)
+	}
+}
+
+// PublicClient (used for OAuth client metadata) never reaches this machine
+// or the LAN, and follows no redirects.
+func TestPublicClientRefusesPrivate(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("secret")) }))
+	defer ts.Close()
+	p := New()
+	p.AllowLoopback = false
+	for _, u := range []string{ts.URL, "http://10.0.0.1:9/x", "http://169.254.169.254/latest/meta-data", "http://[::1]:9/"} {
+		if resp, err := p.PublicClient(2 * time.Second).Get(u); err == nil {
+			resp.Body.Close()
+			t.Errorf("%s: reached", u)
+		}
 	}
 }

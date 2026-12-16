@@ -8,6 +8,8 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -44,20 +46,47 @@ func verifier(s *store.Store, oauth auth.TokenVerifier) auth.TokenVerifier {
 			if oauth != nil {
 				return oauth(ctx, token, r)
 			}
-			return nil, auth.ErrInvalidToken
+			return nil, invalid("not a sparekey agent key (they start with kh_)")
 		}
 		k, err := s.AgentKey(parts[1])
-		if err != nil || k == nil || k.Revoked || !s.ActiveUser(k.OwnerID) {
-			return nil, auth.ErrInvalidToken
+		if err != nil || k == nil {
+			return nil, invalid("unknown agent key")
 		}
 		sum := sha256.Sum256([]byte(token))
 		want, _ := hex.DecodeString(k.Hash)
 		if subtle.ConstantTimeCompare(sum[:], want) != 1 {
-			return nil, auth.ErrInvalidToken
+			return nil, invalid("unknown agent key")
+		}
+		// Only someone holding the whole key learns why it stopped working.
+		if k.Revoked {
+			return nil, invalid("agent key revoked; ask the sparekey user for a new one")
+		}
+		if !s.ActiveUser(k.OwnerID) {
+			return nil, invalid("the user this agent key belongs to is disabled")
 		}
 		go s.TouchAgentKey(k.ID)
-		return &auth.TokenInfo{UserID: k.Name, Expiration: time.Now().Add(time.Hour), Extra: map[string]any{"key_id": k.ID, "owner": k.OwnerID}}, nil
+		return &auth.TokenInfo{UserID: k.Name, Expiration: time.Now().Add(time.Hour),
+			Extra: map[string]any{"key_id": k.ID, "owner": k.OwnerID, "read_only": k.ReadOnly}}, nil
 	}
+}
+
+// invalid is a rejected token with the reason the client is told
+// (RFC 6750 error_description).
+func invalid(why string) error { return fmt.Errorf("%w: %s", auth.ErrInvalidToken, why) }
+
+// limitOf is the connection's limit: an OAuth grant's chosen services and
+// read-only flag, or a key's read-only flag. A key's service list is
+// checked through the key id.
+func limitOf(ti *auth.TokenInfo) core.Limit {
+	var l core.Limit
+	if ti == nil {
+		return l
+	}
+	l.ReadOnly, _ = ti.Extra["read_only"].(bool)
+	if svcs, ok := ti.Extra["services"].([]string); ok && svcs != nil {
+		l.Services = svcs
+	}
+	return l
 }
 
 func agentName(req *mcp.CallToolRequest) string {
@@ -122,6 +151,35 @@ type httpIn struct {
 	Form      map[string]string `json:"form,omitempty" jsonschema:"send multipart/form-data: text fields"`
 	FormFiles map[string]string `json:"form_files,omitempty" jsonschema:"multipart/form-data file fields: field name to file id (or https URL where allowed)"`
 }
+
+type getIn struct {
+	Service  string            `json:"service,omitempty" jsonschema:"service name from list_services"`
+	Path     string            `json:"path,omitempty" jsonschema:"path relative to the service base URL, starting with /; no query string"`
+	Query    map[string]any    `json:"query,omitempty" jsonschema:"query parameters"`
+	Headers  map[string]string `json:"headers,omitempty" jsonschema:"optional headers such as Accept; auth headers are ignored"`
+	Handle   string            `json:"handle,omitempty" jsonschema:"read more of an earlier long result (from http_get or http_write); other request fields are then ignored"`
+	Pick     string            `json:"pick,omitempty" jsonschema:"JSON only: return just this part. Dotted path: key, index (0, -1), slice (0:20); a key after a list maps over it (data.0:10.attributes.name); {a,b.c} at the end picks several fields and gives a table with short column names (data.{id,attributes.name}). After a mapped list, an index applies inside each element: items.lines.0.{sku,qty} is the first line of every item. * maps and flattens: items.*.lines.*.{sku,qty} gives one row per line"`
+	Tidy     bool              `json:"tidy,omitempty" jsonschema:"JSON only: shorten values: decimal strings become numbers without trailing zeros, midnight datetimes become dates"`
+	MaxChars int               `json:"max_chars,omitempty" jsonschema:"body budget in characters (default 6000)"`
+	Offset   int               `json:"offset,omitempty" jsonschema:"non-JSON bodies: start reading here"`
+}
+
+type writeIn struct {
+	Service   string            `json:"service" jsonschema:"service name from list_services"`
+	Method    string            `json:"method" jsonschema:"POST, PUT, PATCH or DELETE"`
+	Path      string            `json:"path" jsonschema:"path relative to the service base URL, starting with /; no query string"`
+	Query     map[string]any    `json:"query,omitempty" jsonschema:"query parameters"`
+	Headers   map[string]string `json:"headers,omitempty" jsonschema:"optional headers such as Content-Type or If-Match; auth headers are ignored"`
+	Body      any               `json:"body,omitempty" jsonschema:"request body: a JSON value, or a string sent as-is"`
+	BodyFile  string            `json:"body_file,omitempty" jsonschema:"send a file as the raw body: a file id (f_...), or an https URL where the service allows file URLs"`
+	Form      map[string]string `json:"form,omitempty" jsonschema:"send multipart/form-data: text fields"`
+	FormFiles map[string]string `json:"form_files,omitempty" jsonschema:"multipart/form-data file fields: field name to file id (or https URL where allowed)"`
+	Pick      string            `json:"pick,omitempty" jsonschema:"JSON only: return just this part of the answer (same syntax as http_get)"`
+	Tidy      bool              `json:"tidy,omitempty" jsonschema:"JSON only: shorten values"`
+	MaxChars  int               `json:"max_chars,omitempty" jsonschema:"body budget in characters (default 6000)"`
+}
+
+func ptr[T any](v T) *T { return &v }
 
 type searchIn struct {
 	Service string `json:"service,omitempty" jsonschema:"service name; * wildcards allowed (git*); omit for all services"`
@@ -209,11 +267,11 @@ func browse(ops []core.AllowedOp, prefix, search string) (string, []core.Allowed
 	}
 }
 
-func newServer(e *core.Engine, o Options) *mcp.Server {
+func newServer(e *core.Engine, o Options, readOnly bool) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "sparekey", Version: Version}, &mcp.ServerOptions{
-		Instructions: "sparekey calls HTTP APIs the user has set up, with credentials you never see. Start with list_services, find endpoints with search, call them with http_request. If an endpoint you need is not allowed, propose it with suggest_paths, or a whole API with suggest_service; the user approves it in the sparekey UI. Output is compact: lists are tab-separated tables with a header row; columns identical in every row are listed once above as 'same in every row'; strings that look like numbers are quoted. In operations, params read name(in,req) and body{a*,b} lists body fields (* = required); only what the API spec declares is shown.",
+		Instructions: "sparekey calls HTTP APIs the user has set up, with credentials you never see. Start with list_services, find endpoints with search, read with http_get and change data with http_write. If an endpoint you need is not allowed, propose it with suggest_paths, or a whole API with suggest_service; the user approves it in the sparekey UI. Output is compact: lists are tab-separated tables with a header row; columns identical in every row are listed once above as 'same in every row'; strings that look like numbers are quoted. In operations, params read name(in,req) and body{a*,b} lists body fields (* = required); only what the API spec declares is shown.",
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "list_services", Description: "List the APIs you can call, with how many operations each allows.",
+	mcp.AddTool(s, &mcp.Tool{Name: "list_services", Title: "List services", Description: "List the APIs you can call, with how many operations each allows.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
 		safe(func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
 			svcs, err := e.Services(ctx)
@@ -248,7 +306,7 @@ func newServer(e *core.Engine, o Options) *mcp.Server {
 			}
 			return text(out), nil, nil
 		}))
-	mcp.AddTool(s, &mcp.Tool{Name: "search", Description: "Find allowed operations. Filters are optional and take * wildcards. With just a service, small results list operations and large ones return path groups: pass a group as path to go down.",
+	mcp.AddTool(s, &mcp.Tool{Name: "search", Title: "Find endpoints", Description: "Find allowed operations. Filters are optional and take * wildcards. With just a service, small results list operations and large ones return path groups: pass a group as path to go down.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
 		safe(func(ctx context.Context, req *mcp.CallToolRequest, in searchIn) (*mcp.CallToolResult, any, error) {
 			waitForReview(ctx, e, in)
@@ -258,15 +316,39 @@ func newServer(e *core.Engine, o Options) *mcp.Server {
 			}
 			return text(res), nil, nil
 		}))
-	mcp.AddTool(s, &mcp.Tool{Name: "http_request", Description: "Call an allowed operation; sparekey adds the credential. A body over budget is cut or outlined and comes with a handle: call again with handle plus pick (JSON) or offset (text) to read more without calling the API again. Binary answers come back as a file id (images are also shown); send files with body_file or form_files."},
-		safe(func(ctx context.Context, req *mcp.CallToolRequest, in httpIn) (*mcp.CallToolResult, any, error) {
-			return httpRequest(ctx, e, req, in), nil, nil
+	mcp.AddTool(s, &mcp.Tool{Name: "http_get", Title: "Read from an API",
+		Description: "GET an allowed endpoint; sparekey adds the credential. A long answer is cut or outlined and comes with a handle: call again with handle plus pick (JSON) or offset (text) to read more without calling the API again. Binary answers come back as a file id.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: ptr(true)}},
+		safe(func(ctx context.Context, req *mcp.CallToolRequest, in getIn) (*mcp.CallToolResult, any, error) {
+			return httpRequest(ctx, e, req, httpIn{Service: in.Service, Method: "GET", Path: in.Path, Query: in.Query, Headers: in.Headers,
+				Handle: in.Handle, Pick: in.Pick, Tidy: in.Tidy, MaxChars: in.MaxChars, Offset: in.Offset}), nil, nil
 		}))
-	mcp.AddTool(s, &mcp.Tool{Name: "upload_url", Description: "Agents with a shell only: get a one-time URL to send a local file to sparekey. Gives a file id for http_request body_file or form_files."},
-		safe(func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
-			return uploadURL(e, req, o), nil, nil
-		}))
-	mcp.AddTool(s, &mcp.Tool{Name: "suggest_paths", Description: "Propose endpoints the API has (from its docs, source or what you know) that are not allowed yet. This only adds them to the user's review list; each stays blocked until the user approves it (paths are reviewed one by one; check search for pending_user_review and declined_by_user).",
+	if !readOnly {
+		mcp.AddTool(s, &mcp.Tool{Name: "http_write", Title: "Change data through an API",
+			Description: "POST, PUT, PATCH or DELETE on an allowed endpoint; sparekey adds the credential. Read more of a long answer with http_get and the handle it gives. Send files with body_file or form_files.",
+			Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(true), OpenWorldHint: ptr(true)}},
+			safe(func(ctx context.Context, req *mcp.CallToolRequest, in writeIn) (*mcp.CallToolResult, any, error) {
+				if core.ReadMethod(in.Method) {
+					return errorResult("bad_request", "use http_get for "+strings.ToUpper(in.Method)+"; http_write is for POST, PUT, PATCH and DELETE", false), nil, nil
+				}
+				return httpRequest(ctx, e, req, httpIn{Service: in.Service, Method: in.Method, Path: in.Path, Query: in.Query, Headers: in.Headers,
+					Body: in.Body, BodyFile: in.BodyFile, Form: in.Form, FormFiles: in.FormFiles, Pick: in.Pick, Tidy: in.Tidy, MaxChars: in.MaxChars}), nil, nil
+			}))
+		// Deprecated: kept for one release so existing setups keep working.
+		mcp.AddTool(s, &mcp.Tool{Name: "http_request", Title: "Call an API (deprecated)",
+			Description: "Deprecated, removed in the next release: use http_get or http_write.",
+			Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(true), OpenWorldHint: ptr(true)}},
+			safe(func(ctx context.Context, req *mcp.CallToolRequest, in httpIn) (*mcp.CallToolResult, any, error) {
+				return httpRequest(ctx, e, req, in), nil, nil
+			}))
+		mcp.AddTool(s, &mcp.Tool{Name: "upload_url", Title: "Get a file upload URL",
+			Description: "Agents with a shell only: get a one-time URL to send a local file to sparekey. Gives a file id for http_write body_file or form_files.",
+			Annotations: &mcp.ToolAnnotations{OpenWorldHint: ptr(false)}},
+			safe(func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
+				return uploadURL(e, req, o), nil, nil
+			}))
+	}
+	mcp.AddTool(s, &mcp.Tool{Name: "suggest_paths", Title: "Propose endpoints", Description: "Propose endpoints the API has (from its docs, source or what you know) that are not allowed yet. This only adds them to the user's review list; each stays blocked until the user approves it (paths are reviewed one by one; check search for pending_user_review and declined_by_user).",
 		Annotations: &mcp.ToolAnnotations{IdempotentHint: true}},
 		safe(func(ctx context.Context, req *mcp.CallToolRequest, in core.SuggestInput) (*mcp.CallToolResult, any, error) {
 			res, err := e.Suggest(ctx, agentName(req), in)
@@ -278,7 +360,7 @@ func newServer(e *core.Engine, o Options) *mcp.Server {
 			}
 			return text(res), nil, nil
 		}))
-	mcp.AddTool(s, &mcp.Tool{Name: "suggest_service", Description: "Propose an API the user hasn't set up yet: name, base URL, auth type if known, and the endpoints you need. The user reviews it and adds the credential in the sparekey UI (show them review_url); you never send or see one.",
+	mcp.AddTool(s, &mcp.Tool{Name: "suggest_service", Title: "Propose a service", Description: "Propose an API the user hasn't set up yet: name, base URL, auth type if known, and the endpoints you need. The user reviews it and adds the credential in the sparekey UI (show them review_url); you never send or see one.",
 		Annotations: &mcp.ToolAnnotations{IdempotentHint: true}},
 		safe(func(ctx context.Context, req *mcp.CallToolRequest, in core.ServiceSuggestInput) (*mcp.CallToolResult, any, error) {
 			res, err := e.SuggestService(ctx, agentName(req), in)
@@ -300,12 +382,83 @@ type Options struct {
 	ResourceMetadataURL string             // sent in WWW-Authenticate on a 401
 	UploadBase          string             // public base URL of this listener, for upload_url
 	AdminURL            string             // public admin UI address, for review links; "" leaves them out
+	SetupURL            string             // setup guide for clients, named in 401 bodies; "" leaves it out
 }
 
 // Handler returns the /mcp handler with bearer auth.
 func Handler(e *core.Engine, o Options) http.Handler {
-	srv := newServer(e, o)
-	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv },
-		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
-	return auth.RequireBearerToken(verifier(e.S, o.OAuth), &auth.RequireBearerTokenOptions{ResourceMetadataURL: o.ResourceMetadataURL})(h)
+	full, ro := newServer(e, o, false), newServer(e, o, true)
+	h := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
+		// A read-only connection isn't offered the tools that write.
+		if limitOf(auth.TokenInfoFromContext(r.Context())).ReadOnly {
+			return ro
+		}
+		return full
+	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	return requireAuth(verifier(e.S, o.OAuth), o, h)
+}
+
+type verifiedKey struct{}
+
+// requireAuth checks the bearer token and answers failures with a reason
+// (RFC 6750 error_description), so a client can tell "revoked" from "typo".
+// The SDK's middleware then puts the token info where the tools read it.
+func requireAuth(v auth.TokenVerifier, o Options, h http.Handler) http.Handler {
+	inner := auth.RequireBearerToken(func(ctx context.Context, tok string, r *http.Request) (*auth.TokenInfo, error) {
+		if ti, ok := r.Context().Value(verifiedKey{}).(*auth.TokenInfo); ok {
+			return ti, nil
+		}
+		return v(ctx, tok, r)
+	}, &auth.RequireBearerTokenOptions{ResourceMetadataURL: o.ResourceMetadataURL})(h)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		challenge := func(params ...string) {
+			if o.ResourceMetadataURL != "" {
+				params = append(params, fmt.Sprintf("resource_metadata=%q", o.ResourceMetadataURL))
+			}
+			if len(params) > 0 {
+				w.Header().Set("WWW-Authenticate", "Bearer "+strings.Join(params, ", "))
+			}
+		}
+		tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		tok = strings.TrimSpace(tok)
+		if !ok || tok == "" {
+			challenge()
+			how := "send an agent key as Authorization: Bearer kh_..."
+			if o.OAuth != nil {
+				how += ", or sign in with OAuth (the client finds it through WWW-Authenticate)"
+			}
+			authErr(w, 401, "unauthorized", "no credentials: "+how, o.SetupURL)
+			return
+		}
+		ti, err := v(r.Context(), tok, r)
+		if err != nil {
+			why := strings.TrimPrefix(strings.TrimPrefix(err.Error(), auth.ErrInvalidToken.Error()), ": ")
+			if !errors.Is(err, auth.ErrInvalidToken) || why == "" {
+				why = "invalid token"
+			}
+			challenge(`error="invalid_token"`, fmt.Sprintf("error_description=%q", why))
+			authErr(w, 401, "invalid_token", why, o.SetupURL)
+			return
+		}
+		if r.Method == http.MethodGet {
+			// Clients set to the old SSE transport open a GET stream first.
+			w.Header().Set("Allow", "POST")
+			http.Error(w, "sparekey speaks Streamable HTTP only: POST JSON-RPC to this URL. If your client is set to SSE, set the transport type to http (\"type\": \"http\", or claude mcp add --transport http).", http.StatusMethodNotAllowed)
+			return
+		}
+		inner.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), verifiedKey{}, ti)))
+	})
+}
+
+// authErr writes an RFC 6750 style error body. setup, when set, points an
+// agent that is helping its user at the client setup guide.
+func authErr(w http.ResponseWriter, code int, kind, desc, setup string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	body := map[string]string{"error": kind, "error_description": desc}
+	if setup != "" {
+		body["setup_guide"] = setup
+	}
+	json.NewEncoder(w).Encode(body)
 }

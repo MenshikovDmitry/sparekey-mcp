@@ -127,3 +127,15 @@ func (s *Store) GrantKeyService(owner, key, svc string) error {
 		SELECT k.id, v.id FROM agent_keys k, services v WHERE k.id=? AND k.owner_id=? AND k.all_services=0 AND v.id=? AND v.owner_id=?`, key, owner, svc, owner)
 	return err
 }
+
+// SetKeyReadOnly lets a key only read (GET and HEAD), or lifts that.
+func (s *Store) SetKeyReadOnly(owner, key string, ro bool) error {
+	r, err := s.DB.Exec(`UPDATE agent_keys SET read_only=? WHERE id=? AND owner_id=?`, ro, key, owner)
+	if err != nil {
+		return err
+	}
+	if n, _ := r.RowsAffected(); n == 0 {
+		return errors.New("no such key")
+	}
+	return nil
+}

@@ -23,3 +23,20 @@ func TestUploadBase(t *testing.T) {
 		}
 	}
 }
+
+func TestSameHost(t *testing.T) {
+	for _, c := range []struct {
+		admin, mcp string
+		warn       bool
+	}{
+		{"https://sk.example.com", "https://sk.example.com", true},
+		{"https://sk.example.com/", "https://sk.example.com", true},
+		{"https://sk-admin.example.com", "https://sk.example.com", false},
+		{"https://sk.example.com/admin", "https://sk.example.com", false},
+		{"", "https://sk.example.com", false},
+	} {
+		if got := sameHost(c.admin, c.mcp) != ""; got != c.warn {
+			t.Errorf("%s %s: warn=%v", c.admin, c.mcp, got)
+		}
+	}
+}

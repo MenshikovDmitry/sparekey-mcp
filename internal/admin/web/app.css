@@ -175,3 +175,9 @@ tbody tr:hover td{background:rgba(34,211,238,.035)}
 @media (max-width:700px){header{flex-wrap:wrap;padding:10px 14px}main{padding:16px 14px}.grid{grid-template-columns:1fr}}
 .msg{max-width:460px;margin:60px auto}
 .panel.inset{box-shadow:var(--sink);margin:8px 0;padding:10px 14px}
+/* connect a client */
+.connect .seg{flex-wrap:wrap;border-radius:14px}
+.connect pre.snip{background:var(--well);box-shadow:var(--sink);border-radius:10px;padding:10px 12px;overflow:auto;margin:6px 0;font-size:12.5px;white-space:pre}
+.connect .snip-h{display:flex;align-items:center;gap:8px;margin-top:10px}
+.connect .snip-h .mut{flex:1}
+.connect .seg button:disabled{opacity:.4;cursor:not-allowed}

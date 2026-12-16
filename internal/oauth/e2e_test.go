@@ -38,6 +38,9 @@ type env struct {
 	srv    *httptest.Server
 	admin  *store.User
 	issuer string
+	e      *core.Engine
+
+	lastConsent string // the last consent page shown
 }
 
 func setup(t *testing.T, accessTTL time.Duration) *env {
@@ -73,14 +76,18 @@ func setup(t *testing.T, accessTTL time.Duration) *env {
 	as := &Server{S: st, SSO: p, Issuer: srv.URL, AccessTTL: accessTTL, RefreshTTL: time.Hour, BootstrapUser: "admin"}
 	as.Routes(mux)
 	mux.Handle("/mcp", mcpsrv.Handler(e, mcpsrv.Options{OAuth: as.Verify, ResourceMetadataURL: as.MetadataURL()}))
-	return &env{t: t, idp: idp, st: st, as: as, srv: srv, admin: adm, issuer: srv.URL}
+	return &env{t: t, idp: idp, st: st, as: as, srv: srv, admin: adm, issuer: srv.URL, e: e}
 }
 
-var idRe = regexp.MustCompile(`name="id" value="([^"]+)"`)
+var (
+	idRe  = regexp.MustCompile(`name="id" value="([^"]+)"`)
+	boxRe = regexp.MustCompile(`<input type="checkbox" name="([a-z_]+)"(?: value="([^"]+)")?( checked)?>`)
+)
 
-// browser plays the user: it follows the sign-in, approves the consent page
-// and returns the query the app would get back.
-func (v *env) browser(authURL, action string) (url.Values, int, string) {
+// browser plays the user: it follows the sign-in, submits the consent form
+// as shown (ticked boxes stay ticked) after tweak, if any, and returns the
+// query the app would get back.
+func (v *env) browser(authURL, action string, tweak ...func(url.Values)) (url.Values, int, string) {
 	jar, _ := cookiejar.New(nil)
 	c := &http.Client{Jar: jar, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if strings.HasPrefix(req.URL.String(), redirectURL) {
@@ -105,7 +112,21 @@ func (v *env) browser(authURL, action string) (url.Values, int, string) {
 	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "form-action 'self' http://127.0.0.1:9") {
 		v.t.Errorf("consent page CSP does not allow the return address: %s", csp)
 	}
-	resp, err = c.PostForm(v.issuer+"/oauth/consent", url.Values{"id": {string(m[1])}, "action": {action}})
+	form := url.Values{"id": {string(m[1])}, "action": {action}}
+	for _, b := range boxRe.FindAllSubmatch(body, -1) {
+		if len(b[3]) > 0 {
+			val := "on"
+			if len(b[2]) > 0 {
+				val = string(b[2])
+			}
+			form.Add(string(b[1]), val)
+		}
+	}
+	for _, f := range tweak {
+		f(form)
+	}
+	v.lastConsent = string(body)
+	resp, err = c.PostForm(v.issuer+"/oauth/consent", form)
 	if err != nil {
 		v.t.Fatal(err)
 	}

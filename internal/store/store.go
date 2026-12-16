@@ -110,6 +110,11 @@ CREATE TABLE IF NOT EXISTS suggested_services (
   base_url TEXT NOT NULL, auth_type TEXT NOT NULL DEFAULT '', docs_url TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
   paths TEXT NOT NULL DEFAULT '[]', agent TEXT NOT NULL DEFAULT '', key_id TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL,
   declined INTEGER NOT NULL DEFAULT 0, UNIQUE(owner_id, name));`,
+	// 7: read-only agent keys, and limits an OAuth sign-in was approved with
+	// (services: JSON list of ids, '' = every service)
+	`ALTER TABLE agent_keys ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE oauth_grants ADD COLUMN services TEXT NOT NULL DEFAULT '';
+ALTER TABLE oauth_grants ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0;`,
 }
 
 // SchemaVersion is the schema this build writes.
@@ -409,6 +414,7 @@ type AgentKey struct {
 	// AllServices is true unless the key is limited to Services.
 	AllServices bool     `json:"all_services"`
 	Services    []string `json:"services"`
+	ReadOnly    bool     `json:"read_only"`
 }
 
 func (s *Store) AddAgentKey(k *AgentKey) error {
@@ -417,8 +423,8 @@ func (s *Store) AddAgentKey(k *AgentKey) error {
 }
 func (s *Store) AgentKey(id string) (*AgentKey, error) {
 	k := &AgentKey{}
-	err := s.DB.QueryRow(`SELECT id,owner_id,name,hash,created,last_used,revoked FROM agent_keys WHERE id=?`, id).
-		Scan(&k.ID, &k.OwnerID, &k.Name, &k.Hash, &k.Created, &k.LastUsed, &k.Revoked)
+	err := s.DB.QueryRow(`SELECT id,owner_id,name,hash,created,last_used,revoked,read_only FROM agent_keys WHERE id=?`, id).
+		Scan(&k.ID, &k.OwnerID, &k.Name, &k.Hash, &k.Created, &k.LastUsed, &k.Revoked, &k.ReadOnly)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -432,14 +438,14 @@ func (s *Store) TouchAgentKey(id string) {
 	s.DB.Exec(`UPDATE agent_keys SET last_used=? WHERE id=? AND (last_used IS NULL OR last_used < ?)`, t, id, t-60_000)
 }
 func (s *Store) AgentKeys(owner string) ([]AgentKey, error) {
-	rows, err := s.DB.Query(`SELECT id,name,created,last_used,revoked,all_services FROM agent_keys WHERE owner_id=? ORDER BY created DESC`, owner)
+	rows, err := s.DB.Query(`SELECT id,name,created,last_used,revoked,all_services,read_only FROM agent_keys WHERE owner_id=? ORDER BY created DESC`, owner)
 	if err != nil {
 		return nil, err
 	}
 	out := []AgentKey{}
 	for rows.Next() {
 		var k AgentKey
-		rows.Scan(&k.ID, &k.Name, &k.Created, &k.LastUsed, &k.Revoked, &k.AllServices)
+		rows.Scan(&k.ID, &k.Name, &k.Created, &k.LastUsed, &k.Revoked, &k.AllServices, &k.ReadOnly)
 		out = append(out, k)
 	}
 	rows.Close()

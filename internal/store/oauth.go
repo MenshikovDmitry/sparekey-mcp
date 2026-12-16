@@ -24,6 +24,16 @@ func (s *Store) AddOAuthClient(c *OAuthClient) error {
 	return err
 }
 
+// PutOAuthClient saves a client described by a metadata URL, or refreshes
+// its name and redirect URIs. It never sets a secret.
+func (s *Store) PutOAuthClient(c *OAuthClient) error {
+	b, _ := json.Marshal(c.RedirectURIs)
+	c.Created = now()
+	_, err := s.DB.Exec(`INSERT INTO oauth_clients(id,name,redirect_uris,secret_hash,created,created_by) VALUES(?,?,?,'',?,?)
+		ON CONFLICT(id) DO UPDATE SET name=excluded.name, redirect_uris=excluded.redirect_uris, secret_hash=''`, c.ID, c.Name, string(b), c.Created, c.CreatedBy)
+	return err
+}
+
 func (s *Store) OAuthClient(id string) (*OAuthClient, error) {
 	c := &OAuthClient{}
 	var uris string
@@ -64,6 +74,10 @@ type OAuthGrant struct {
 	Created    int64  `json:"created"`
 	LastUsed   int64  `json:"last_used"`
 	Revoked    bool   `json:"-"`
+	// Services the sign-in may use (nil: every service of the user), and
+	// whether it may only read. Chosen on the consent screen.
+	Services []string `json:"services"`
+	ReadOnly bool     `json:"read_only"`
 }
 
 // Tok is a token to store: only its hash is kept.
@@ -81,8 +95,13 @@ func (s *Store) NewGrant(g *OAuthGrant, toks ...Tok) error {
 	}
 	defer tx.Rollback()
 	g.ID, g.Created = NewID(), now()
-	if _, err := tx.Exec(`INSERT INTO oauth_grants(id,user_id,client_id,resource,scope,created,last_used) VALUES(?,?,?,?,?,?,?)`,
-		g.ID, g.UserID, g.ClientID, g.Resource, g.Scope, g.Created, g.Created); err != nil {
+	svcs := ""
+	if g.Services != nil {
+		b, _ := json.Marshal(g.Services)
+		svcs = string(b)
+	}
+	if _, err := tx.Exec(`INSERT INTO oauth_grants(id,user_id,client_id,resource,scope,created,last_used,services,read_only) VALUES(?,?,?,?,?,?,?,?,?)`,
+		g.ID, g.UserID, g.ClientID, g.Resource, g.Scope, g.Created, g.Created, svcs, g.ReadOnly); err != nil {
 		return err
 	}
 	for _, t := range toks {
@@ -117,15 +136,27 @@ func (s *Store) Rotate(old, grant string, toks ...Tok) (bool, error) {
 	return true, tx.Commit()
 }
 
-const grantCols = `g.id,g.user_id,g.client_id,c.name,g.resource,g.scope,g.created,g.last_used,g.revoked`
+const grantCols = `g.id,g.user_id,g.client_id,c.name,g.resource,g.scope,g.created,g.last_used,g.revoked,g.services,g.read_only`
 
 func scanGrant(sc interface{ Scan(...any) error }) (*OAuthGrant, error) {
 	g := &OAuthGrant{}
-	err := sc.Scan(&g.ID, &g.UserID, &g.ClientID, &g.ClientName, &g.Resource, &g.Scope, &g.Created, &g.LastUsed, &g.Revoked)
+	var svcs string
+	err := sc.Scan(&g.ID, &g.UserID, &g.ClientID, &g.ClientName, &g.Resource, &g.Scope, &g.Created, &g.LastUsed, &g.Revoked, &svcs, &g.ReadOnly)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
+	if err == nil {
+		err = grantServices(g, svcs)
+	}
 	return g, err
+}
+
+func grantServices(g *OAuthGrant, svcs string) error {
+	if svcs == "" {
+		return nil
+	}
+	g.Services = []string{}
+	return json.Unmarshal([]byte(svcs), &g.Services)
 }
 
 // Grants lists a user's live connections, newest first.
@@ -168,11 +199,12 @@ func (s *Store) OAuthToken(hash string) (*OAuthTokenInfo, error) {
 	t := &OAuthTokenInfo{}
 	var exp int64
 	var disabled bool
+	var svcs string
 	g := &t.Grant
 	err := s.DB.QueryRow(`SELECT t.kind,t.expires,t.used,`+grantCols+`,u.disabled FROM oauth_tokens t
 		JOIN oauth_grants g ON g.id=t.grant_id JOIN oauth_clients c ON c.id=g.client_id JOIN users u ON u.id=g.user_id
 		WHERE t.hash=?`, hash).
-		Scan(&t.Kind, &exp, &t.Used, &g.ID, &g.UserID, &g.ClientID, &g.ClientName, &g.Resource, &g.Scope, &g.Created, &g.LastUsed, &g.Revoked, &disabled)
+		Scan(&t.Kind, &exp, &t.Used, &g.ID, &g.UserID, &g.ClientID, &g.ClientName, &g.Resource, &g.Scope, &g.Created, &g.LastUsed, &g.Revoked, &svcs, &g.ReadOnly, &disabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -180,7 +212,7 @@ func (s *Store) OAuthToken(hash string) (*OAuthTokenInfo, error) {
 		return nil, err
 	}
 	t.Expires, t.UserOK = time.UnixMilli(exp), !disabled
-	return t, nil
+	return t, grantServices(g, svcs)
 }
 
 // TouchGrant records use at most once a minute.

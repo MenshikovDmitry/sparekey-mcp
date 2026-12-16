@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -53,6 +54,32 @@ func KeyID(ctx context.Context) string {
 	return id
 }
 
+type limitKey struct{}
+
+// Limit narrows a connection beyond the rules: an OAuth sign-in limited on
+// the consent screen, or a read-only agent key. The zero value limits nothing.
+type Limit struct {
+	Services []string // service ids; nil means every service
+	ReadOnly bool     // only GET and HEAD
+}
+
+// WithLimit marks ctx as acting under l.
+func WithLimit(ctx context.Context, l Limit) context.Context {
+	return context.WithValue(ctx, limitKey{}, l)
+}
+
+// LimitOf is the limit on ctx.
+func LimitOf(ctx context.Context) Limit {
+	l, _ := ctx.Value(limitKey{}).(Limit)
+	return l
+}
+
+// ReadMethod reports whether m only reads.
+func ReadMethod(m string) bool {
+	m = strings.ToUpper(m)
+	return m == "GET" || m == "HEAD"
+}
+
 // Service finds a service of ctx's owner by name or id, as the agent key on
 // ctx sees it: a service outside the key's list does not exist for it.
 func (e *Engine) Service(ctx context.Context, nameOrID string) (*store.Service, error) {
@@ -68,6 +95,9 @@ func (e *Engine) Service(ctx context.Context, nameOrID string) (*store.Service, 
 
 // Visible reports whether the agent key on ctx may see svc.
 func (e *Engine) Visible(ctx context.Context, svc *store.Service) (bool, error) {
+	if l := LimitOf(ctx); l.Services != nil && !slices.Contains(l.Services, svc.ID) {
+		return false, nil
+	}
 	k := KeyID(ctx)
 	if k == "" {
 		return true, nil
@@ -78,7 +108,7 @@ func (e *Engine) Visible(ctx context.Context, svc *store.Service) (bool, error) 
 // Services lists ctx's owner's services the agent key on ctx may see.
 func (e *Engine) Services(ctx context.Context) ([]*store.Service, error) {
 	all, err := e.S.Services(Owner(ctx))
-	if err != nil || KeyID(ctx) == "" {
+	if err != nil || (KeyID(ctx) == "" && LimitOf(ctx).Services == nil) {
 		return all, err
 	}
 	var out []*store.Service
@@ -95,6 +125,7 @@ func (e *Engine) Services(ctx context.Context) ([]*store.Service, error) {
 type decider struct {
 	svc, key []rules.Rule
 	keyAllow bool // the key has allow rules here: anything else is denied for it
+	readOnly bool // the connection may only read
 	fold     bool
 	service  *store.Service
 }
@@ -104,7 +135,7 @@ func (e *Engine) decider(ctx context.Context, svc *store.Service) (*decider, err
 	if err != nil {
 		return nil, err
 	}
-	d := &decider{svc: rs, fold: svc.CaseInsensitive, service: svc}
+	d := &decider{svc: rs, fold: svc.CaseInsensitive, service: svc, readOnly: LimitOf(ctx).ReadOnly}
 	if k := KeyID(ctx); k != "" {
 		if d.key, err = e.S.KeyRules(svc.ID, k); err != nil {
 			return nil, err
@@ -138,6 +169,9 @@ func (d *decider) decide(m, p string) (*rules.Rule, bool) {
 }
 
 func (d *decider) allowed(m, p string) bool {
+	if d.readOnly && !ReadMethod(m) {
+		return false
+	}
 	r, _ := d.decide(m, p)
 	return r != nil && r.Effect == rules.Allow
 }
@@ -231,7 +265,7 @@ func (e *Engine) secrets(svc *store.Service) (proxy.Secrets, error) {
 	return out, nil
 }
 
-// CallInput is what the agent sends through the http_request tool.
+// CallInput is what the agent sends through http_get or http_write.
 type CallInput struct {
 	Service string            `json:"service" jsonschema:"service name from list_services"`
 	Method  string            `json:"method" jsonschema:"GET, HEAD, POST, PUT, PATCH or DELETE"`
@@ -336,6 +370,9 @@ func (e *Engine) Call(ctx context.Context, agent string, in CallInput) (*proxy.R
 	if err != nil {
 		return fail("error", err)
 	}
+	if dc.readOnly && !ReadMethod(m) {
+		return fail("deny", &Denied{fmt.Sprintf("sparekey: %s %s on %s is blocked: this connection is read-only (the user chose that when they connected it). Only GET and HEAD work; do not propose writes with suggest_paths.", strings.ToUpper(in.Method), p, svc.Name)})
+	}
 	if proxy.LoginPath(svc, p) {
 		return fail("deny", &Denied{fmt.Sprintf("sparekey: %s %s on %s is blocked: %s.", strings.ToUpper(in.Method), p, svc.Name, loginPathWhy)})
 	}
@@ -353,7 +390,7 @@ func (e *Engine) Call(ctx context.Context, agent string, in CallInput) (*proxy.R
 			if pend := e.pendingFor(svc, m, p); pend != "" {
 				return fail("deny", &Denied{fmt.Sprintf("sparekey: %s %s on %s is not allowed for this agent key yet: it is already waiting for the user's review (suggested as %s). Ask the user to approve it in the sparekey UI.", strings.ToUpper(in.Method), p, svc.Name, pend)})
 			}
-			return fail("deny", &Denied{fmt.Sprintf("sparekey: %s %s on %s is not allowed for this agent key: the user limited this key to some endpoints. If you need it, propose it with suggest_paths (with a short note) and ask the user to approve it in the sparekey UI.", strings.ToUpper(in.Method), p, svc.Name)})
+			return fail("deny", &Denied{fmt.Sprintf("sparekey: %s %s on %s is not allowed for this agent key: the user limited this key to a set of endpoints, and this is not one of them (search shows what the key may call). If you need it, propose it with suggest_paths (with a short note) and ask the user to approve it in the sparekey UI.", strings.ToUpper(in.Method), p, svc.Name)})
 		}
 		if ExplicitDeny(r) {
 			return fail("deny", &Denied{fmt.Sprintf("sparekey: %s %s on %s is blocked: the user explicitly denied %s %s. Do not propose it with suggest_paths; if the task really needs it, tell the user why and let them decide.", strings.ToUpper(in.Method), p, svc.Name, r.Method, r.Pattern)})
@@ -432,7 +469,8 @@ func (e *Engine) AllowedOps(ctx context.Context, svc *store.Service, prefix, met
 	method = strings.ToUpper(method)
 	var out []AllowedOp
 	keep := func(m, p string) bool {
-		return (prefix == "" || strings.HasPrefix(p, prefix)) && (method == "" || method == m) && !proxy.LoginPath(svc, p)
+		return (prefix == "" || strings.HasPrefix(p, prefix)) && (method == "" || method == m) && !proxy.LoginPath(svc, p) &&
+			(!dc.readOnly || ReadMethod(m) || m == "*")
 	}
 	if len(svc.Ops) > 0 {
 		for _, op := range svc.Ops {
@@ -454,6 +492,21 @@ func (e *Engine) AllowedOps(ctx context.Context, svc *store.Service, prefix, met
 			}
 			if dc.allowed(r.Method, r.Pattern) {
 				out = append(out, AllowedOp{Method: r.Method, Path: r.Pattern, Summary: "allowed by rule (not in the API spec)"})
+			}
+		}
+		// A key's own exact allow rules inside a broader service rule, such as
+		// GET /notes/1 under GET /notes/**, are what that key may call.
+		listed := map[string]bool{}
+		for _, o := range out {
+			listed[o.Method+" "+o.Path] = true
+		}
+		for _, r := range dc.key {
+			if r.Effect != rules.Allow || r.Method == "*" || strings.Contains(r.Pattern, "*") || listed[r.Method+" "+r.Pattern] || !keep(r.Method, r.Pattern) {
+				continue
+			}
+			if dc.allowed(r.Method, r.Pattern) {
+				listed[r.Method+" "+r.Pattern] = true
+				out = append(out, AllowedOp{Method: r.Method, Path: r.Pattern, Summary: "allowed for this key"})
 			}
 		}
 		return out, nil
