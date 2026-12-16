@@ -174,7 +174,8 @@ func New(s *store.Store, kek *seal.KEK) (*Engine, error) {
 }
 
 var SecretFields = map[string][]string{
-	"bearer": {"token"}, "header": {"token"}, "query": {"token"}, "basic": {"username", "password"}, "none": {},
+	"bearer": {"token"}, "header": {"token"}, "query": {"token"}, "basic": {"username", "password"},
+	"oauth2": {"client_id", "client_secret"}, "none": {},
 }
 
 // ctx binds a sealed credential to its owner, row and field, so a value

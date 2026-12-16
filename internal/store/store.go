@@ -85,6 +85,11 @@ var migrations = []string{
 	// and which file types the service accepts ('' = any)
 	`ALTER TABLE services ADD COLUMN file_urls INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE services ADD COLUMN file_types TEXT NOT NULL DEFAULT '';`,
+	// 5: OAuth2 client credentials: the token endpoint, scope and how the
+	// client authenticates there (basic | body); the ID and secret are credentials
+	`ALTER TABLE services ADD COLUMN token_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE services ADD COLUMN token_scope TEXT NOT NULL DEFAULT '';
+ALTER TABLE services ADD COLUMN token_auth TEXT NOT NULL DEFAULT '';`,
 }
 
 // SchemaVersion is the schema this build writes.
@@ -161,7 +166,7 @@ type Service struct {
 	Name            string   `json:"name"`
 	Description     string   `json:"description"`
 	BaseURL         string   `json:"base_url"`
-	AuthType        string   `json:"auth_type"`   // bearer | header | query | basic | none
+	AuthType        string   `json:"auth_type"`   // bearer | header | query | basic | oauth2 | none
 	AuthName        string   `json:"auth_name"`   // header or query param name
 	AuthPrefix      string   `json:"auth_prefix"` // e.g. "token " for header type
 	CaseInsensitive bool     `json:"case_insensitive"`
@@ -169,8 +174,11 @@ type Service struct {
 	AllowHTTP       bool     `json:"allow_http"`
 	CAPEM           string   `json:"ca_pem"`
 	ExtraHeaders    []string `json:"extra_headers"`
-	FileURLs        bool     `json:"file_urls"`  // agents may send files sparekey fetched from URLs
-	FileTypes       string   `json:"file_types"` // accepted file types, comma separated ("" = any)
+	FileURLs        bool     `json:"file_urls"`   // agents may send files sparekey fetched from URLs
+	FileTypes       string   `json:"file_types"`  // accepted file types, comma separated ("" = any)
+	TokenURL        string   `json:"token_url"`   // oauth2: client credentials token endpoint
+	TokenScope      string   `json:"token_scope"` // oauth2: space separated scopes ("" = none sent)
+	TokenAuth       string   `json:"token_auth"`  // oauth2: basic (default) | body
 	Ops             []Op     `json:"-"`
 	OpsCount        int      `json:"ops_count"`
 	MaxRespKB       int      `json:"max_resp_kb"`
@@ -179,13 +187,13 @@ type Service struct {
 	Secrets         []string `json:"secrets_set"`       // names of fields that hold a value; never the value
 }
 
-const svcCols = `id,owner_id,name,description,base_url,auth_type,auth_name,auth_prefix,case_insensitive,allow_private,allow_http,ca_pem,extra_headers,ops,max_resp_kb,timeout_s,file_urls,file_types`
+const svcCols = `id,owner_id,name,description,base_url,auth_type,auth_name,auth_prefix,case_insensitive,allow_private,allow_http,ca_pem,extra_headers,ops,max_resp_kb,timeout_s,file_urls,file_types,token_url,token_scope,token_auth`
 
 func scanSvc(sc interface{ Scan(...any) error }) (*Service, error) {
 	v := &Service{}
 	var eh, ops string
 	if err := sc.Scan(&v.ID, &v.OwnerID, &v.Name, &v.Description, &v.BaseURL, &v.AuthType, &v.AuthName, &v.AuthPrefix,
-		&v.CaseInsensitive, &v.AllowPrivate, &v.AllowHTTP, &v.CAPEM, &eh, &ops, &v.MaxRespKB, &v.TimeoutS, &v.FileURLs, &v.FileTypes); err != nil {
+		&v.CaseInsensitive, &v.AllowPrivate, &v.AllowHTTP, &v.CAPEM, &eh, &ops, &v.MaxRespKB, &v.TimeoutS, &v.FileURLs, &v.FileTypes, &v.TokenURL, &v.TokenScope, &v.TokenAuth); err != nil {
 		return nil, err
 	}
 	json.Unmarshal([]byte(eh), &v.ExtraHeaders)
@@ -230,15 +238,15 @@ func (s *Store) SaveService(v *Service) error {
 	ops, _ := json.Marshal(v.Ops)
 	if v.ID == "" {
 		v.ID = NewID()
-		_, err := s.DB.Exec(`INSERT INTO services(`+svcCols+`,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		_, err := s.DB.Exec(`INSERT INTO services(`+svcCols+`,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			v.ID, v.OwnerID, v.Name, v.Description, v.BaseURL, v.AuthType, v.AuthName, v.AuthPrefix, v.CaseInsensitive,
-			v.AllowPrivate, v.AllowHTTP, v.CAPEM, string(eh), string(ops), v.MaxRespKB, v.TimeoutS, v.FileURLs, v.FileTypes, now(), now())
+			v.AllowPrivate, v.AllowHTTP, v.CAPEM, string(eh), string(ops), v.MaxRespKB, v.TimeoutS, v.FileURLs, v.FileTypes, v.TokenURL, v.TokenScope, v.TokenAuth, now(), now())
 		return err
 	}
 	_, err := s.DB.Exec(`UPDATE services SET name=?,description=?,base_url=?,auth_type=?,auth_name=?,auth_prefix=?,case_insensitive=?,
-		allow_private=?,allow_http=?,ca_pem=?,extra_headers=?,ops=?,max_resp_kb=?,timeout_s=?,file_urls=?,file_types=?,updated=? WHERE id=? AND owner_id=?`,
+		allow_private=?,allow_http=?,ca_pem=?,extra_headers=?,ops=?,max_resp_kb=?,timeout_s=?,file_urls=?,file_types=?,token_url=?,token_scope=?,token_auth=?,updated=? WHERE id=? AND owner_id=?`,
 		v.Name, v.Description, v.BaseURL, v.AuthType, v.AuthName, v.AuthPrefix, v.CaseInsensitive, v.AllowPrivate, v.AllowHTTP,
-		v.CAPEM, string(eh), string(ops), v.MaxRespKB, v.TimeoutS, v.FileURLs, v.FileTypes, now(), v.ID, v.OwnerID)
+		v.CAPEM, string(eh), string(ops), v.MaxRespKB, v.TimeoutS, v.FileURLs, v.FileTypes, v.TokenURL, v.TokenScope, v.TokenAuth, now(), v.ID, v.OwnerID)
 	return err
 }
 

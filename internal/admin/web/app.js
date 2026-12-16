@@ -202,12 +202,13 @@ function privateHost(h) {
 }
 
 // ---------- one service ----------
-const AUTH = { bearer: ['token'], header: ['token'], query: ['token'], basic: ['username', 'password'], none: [] };
+const AUTH = { bearer: ['token'], header: ['token'], query: ['token'], basic: ['username', 'password'], oauth2: ['client_id', 'client_secret'], none: [] };
+const AUTH_HINT = { bearer: 'Authorization: Bearer <token>', header: 'your header: <prefix><token>', query: '?<param>=<token>', basic: 'HTTP basic auth', oauth2: 'client ID and secret; sparekey gets and renews the token', none: 'no credential' };
 
 async function viewService(id) {
   const isNew = id === 'new';
   const tree = isNew ? null : await api('GET', `/api/services/${id}/tree`);
-  const s = isNew ? { name: '', description: '', base_url: '', auth_type: 'bearer', auth_name: '', auth_prefix: '', extra_headers: [], max_resp_kb: 1024, timeout_s: 30, ca_pem: '', file_urls: false, file_types: '', secrets_set: [] } : tree.service;
+  const s = isNew ? { name: '', description: '', base_url: '', auth_type: 'bearer', auth_name: '', auth_prefix: '', extra_headers: [], max_resp_kb: 1024, timeout_s: 30, ca_pem: '', file_urls: false, file_types: '', token_url: '', token_scope: '', token_auth: 'basic', secrets_set: [] } : tree.service;
   const f = {};
   const inp = (k, attrs = {}) => (f[k] = h('input', { value: s[k] ?? '', ...attrs }));
   const chk = (k) => (f[k] = h('input', { type: 'checkbox', checked: s[k] }));
@@ -217,7 +218,20 @@ async function viewService(id) {
   f.ca_pem = h('textarea', { placeholder: '-----BEGIN CERTIFICATE----- (only for a private CA)' }, s.ca_pem || '');
   const authNameRow = h('div', { style: 'display:contents' }, h('label', {}, 'Header / param name'), inp('auth_name', { placeholder: 'X-Api-Key or api_key' }),
     h('label', {}, 'Value prefix'), inp('auth_prefix', { placeholder: 'e.g. "token " (header auth only)' }));
-  const syncAuth = () => { authNameRow.style.display = ['header', 'query'].includes(f.auth_type.value) ? 'contents' : 'none'; };
+  f.token_auth = h('select', { 'aria-label': 'How the client authenticates' }, ...[['basic', 'ID and secret as basic auth'], ['body', 'ID and secret in the form body']].map(([v, t]) => h('option', { value: v, selected: v === (s.token_auth || 'basic') || null }, t)));
+  const tokenRow = h('div', { style: 'display:contents' },
+    h('label', {}, 'Token URL'), inp('token_url', { class: 'mono', placeholder: 'https://idp.example.com/oauth/token', style: 'width:100%' }),
+    h('label', {}, 'Scope'), h('div', { class: 'row' }, inp('token_scope', { placeholder: 'e.g. read write (optional)' }), f.token_auth));
+  const authHint = h('span', { class: 'mut' });
+  const syncAuth = () => {
+    const t = f.auth_type.value;
+    authNameRow.style.display = ['header', 'query'].includes(t) ? 'contents' : 'none';
+    tokenRow.style.display = t === 'oauth2' ? 'contents' : 'none';
+    authHint.textContent = AUTH_HINT[t] || '';
+    tokenLabel.textContent = t === 'oauth2' ? 'Credential' : 'Token';
+    tokenNote.textContent = t === 'oauth2' ? 'Set the client ID and secret on the next page.' : tokenNote.dataset.text;
+    token.style.display = t === 'oauth2' ? 'none' : '';
+  };
 
   const collect = () => ({
     name: f.name.value, description: f.description.value, base_url: f.base_url.value, auth_type: f.auth_type.value,
@@ -226,6 +240,7 @@ async function viewService(id) {
     extra_headers: f.extra_headers.value.split(',').map((x) => x.trim()).filter(Boolean),
     max_resp_kb: +f.max_resp_kb.value, timeout_s: +f.timeout_s.value,
     file_urls: f.file_urls.checked, file_types: f.file_types.value,
+    token_url: f.token_url.value, token_scope: f.token_scope.value, token_auth: f.token_auth.value,
   });
   const save = async () => {
     const body = collect();
@@ -239,6 +254,9 @@ async function viewService(id) {
   // New service: just a URL and a token. Name, http and private-network switches are filled in from the URL.
   let touched = new Set();
   const token = h('input', { type: 'password', autocomplete: 'new-password', placeholder: 'API token', style: 'width:100%' });
+  const tokenLabel = h('label', {}, 'Token');
+  const noteText = window.crypto && crypto.subtle ? 'Encrypted in this browser before it is sent. Never shown again.' : 'Sent over this connection as is (page is not https). Never shown again.';
+  const tokenNote = h('div', { class: 'mut', style: 'font-size:12px', 'data-text': noteText }, noteText);
   const autoFill = () => {
     let u; try { u = new URL(f.base_url.value); } catch { return; }
     const host = u.hostname.replace(/^\[|\]$/g, '');
@@ -256,7 +274,7 @@ async function viewService(id) {
   const more = h('details', { open: isNew ? null : true }, h('summary', { class: 'mut' }, isNew ? 'More options (auth type, network, limits)' : 'Auth, network and limits'),
     h('div', { class: 'grid', style: 'margin-top:8px' },
       isNew ? null : h('label', {}, 'Description'), isNew ? null : f.description,
-      h('label', {}, 'Auth'), h('div', { class: 'row' }, f.auth_type, h('span', { class: 'mut' }, 'bearer = Authorization: Bearer <token>')), authNameRow,
+      h('label', {}, 'Auth'), h('div', { class: 'row' }, f.auth_type, authHint), authNameRow, tokenRow,
       h('label', {}, 'Network'), h('div', { class: 'row' },
         h('label', { title: 'needed for LAN / cluster addresses; set from the URL' }, f.allow_private, ' private/LAN address'),
         h('label', {}, f.allow_http, ' allow plain http'),
@@ -291,7 +309,7 @@ async function viewService(id) {
       h('p', { class: 'mut', style: 'margin-top:0' }, 'All sparekey needs is where the API lives and a token. Your agent can then suggest the endpoints it needs, and you approve them.'),
       h('div', { class: 'grid' },
         h('label', {}, 'API base URL'), f.base_url,
-        h('label', {}, 'Token'), h('div', {}, token, h('div', { class: 'mut', style: 'font-size:12px' }, window.crypto && crypto.subtle ? 'Encrypted in this browser before it is sent. Never shown again.' : 'Sent over this connection as is (page is not https). Never shown again.')),
+        tokenLabel, h('div', {}, token, tokenNote),
         h('label', {}, 'Name'), h('div', {}, f.name, h('div', { class: 'mut', style: 'font-size:12px' }, 'what the agent calls it; filled in from the URL')),
         h('label', {}, 'What is it?'), f.description),
       more,
@@ -368,7 +386,8 @@ function secretPanel(s) {
       secure ? h('span', { class: 'ok' }, 'Encrypted in this browser before sending.') :
         h('span', { class: 'warn' }, 'This page is not on https, so the browser cannot encrypt it first; it is sent as plain JSON.')),
     ...fields.map((fld) => {
-      const i = h('input', { type: fld === 'username' ? 'text' : 'password', autocomplete: fld === 'username' ? 'off' : 'new-password', placeholder: fld, style: 'width:360px' });
+      const plain = fld === 'username' || fld === 'client_id';
+      const i = h('input', { type: plain ? 'text' : 'password', autocomplete: plain ? 'off' : 'new-password', placeholder: fld, 'aria-label': fld, style: 'width:360px' });
       const set = async () => {
         if (!i.value) return;
         const purpose = `credential:${s.id}:${fld}`;
@@ -376,7 +395,7 @@ function secretPanel(s) {
         await api('PUT', `/api/services/${s.id}/secret/${fld}`, env ? { envelope: env } : { value: i.value });
         i.value = ''; toast(`${fld} saved${env ? ' (encrypted in browser)' : ''}`); route();
       };
-      return h('div', { class: 'row' }, h('span', { style: 'width:80px' }, fld), i, h('button', { onclick: set }, 'Set'),
+      return h('div', { class: 'row' }, h('span', { style: 'width:100px' }, fld), i, h('button', { onclick: set }, 'Set'),
         s.secrets_set.includes(fld) ? h('span', { class: 'ok' }, '✓ stored') : h('span', { class: 'bad' }, 'not set'));
     }), probeRow(s));
 }

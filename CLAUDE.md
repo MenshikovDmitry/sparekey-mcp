@@ -26,7 +26,7 @@ browser ─▶ admin (API + embedded web UI) ─▶ core / store
 | `internal/store` | SQLite schema and queries: services, credentials, rules (service and per-key), suggestions, declined, discovered (tried) paths, audit, agent keys and their service lists, users, OAuth clients, grants and tokens |
 | `internal/rules` | `Canonical` (path check), `NormMethod`, `ValidatePattern`, `Decide` (most specific rule wins, default deny) |
 | `internal/spec` | OpenAPI 3 / Swagger 2 import into operations with param and body summaries |
-| `internal/proxy` | the upstream call: URL building, header allowlists, `_method` refusal, address guard (dial-time IP check), size cap, `Redactor`, error classification (`UpstreamError`, `RequestError`); `files.go`: binary bodies, file URL fetch, multipart building; `memory.go`: the file memory budget; `content.go`: content checks and allowed types |
+| `internal/proxy` | the upstream call: URL building, header allowlists, `_method` refusal, address guard (dial-time IP check), size cap, `Redactor`, error classification (`UpstreamError`, `RequestError`); `files.go`: binary bodies, file URL fetch, multipart building; `memory.go`: the file memory budget; `content.go`: content checks and allowed types; `token.go`: OAuth2 client credentials (fetch, cache, renew once on 401) |
 | `internal/core` | `Engine`: `Call` (rules, secrets, proxy, audit), `AllowedOps`, `Suggest`, connection probe |
 | `internal/mcpsrv` | the five MCP tools, compact output (`shape.go`), handles for big results, files and upload links (`files.go`), agent-facing errors (`errs.go`) |
 | `internal/admin` | admin HTTP API, login and sessions, users and connected apps, per-key limits, embedded UI in `web/` (plain JS and CSS, no build step) |

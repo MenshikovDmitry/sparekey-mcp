@@ -133,3 +133,38 @@ func TestMigrateFileSettings(t *testing.T) {
 		t.Fatalf("after migration: %+v %v", got, err)
 	}
 }
+
+// Schema 5 adds the OAuth2 client credentials settings; a schema 4 service
+// keeps working and round-trips the new fields.
+func TestMigrateTokenSettings(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "s.db")
+	db, err := sql.Open("sqlite", "file:"+p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations[:4] {
+		if _, err := db.Exec(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Exec(`PRAGMA user_version=4`)
+	db.Exec(`INSERT INTO services(id,owner_id,name,description,base_url,auth_type,created,updated) VALUES('s4','','old','','https://api.example.com','bearer',0,0)`)
+	db.Close()
+	s, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.DB.Close()
+	got, err := s.Service("", "old")
+	if err != nil || got == nil || got.TokenURL != "" || got.AuthType != "bearer" {
+		t.Fatalf("after migration: %+v %v", got, err)
+	}
+	got.AuthType, got.TokenURL, got.TokenScope, got.TokenAuth = "oauth2", "https://idp.example.com/token", "read write", "body"
+	if err := s.SaveService(got); err != nil {
+		t.Fatal(err)
+	}
+	again, _ := s.Service("", "old")
+	if again.TokenURL != got.TokenURL || again.TokenScope != "read write" || again.TokenAuth != "body" {
+		t.Fatalf("round trip: %+v", again)
+	}
+}

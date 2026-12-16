@@ -19,6 +19,7 @@ Status: early MVP (v0.1). Single admin user. It has had an internal security rev
 | In use | Decrypted in sparekey's memory for each call and added to the request to the service's API. |
 | Answers to the agent | Never included. Echoes of it in API responses are replaced with `[REDACTED]`. |
 | Logs and audit log | Never written. |
+| OAuth2 client credentials | The client ID and secret are stored and handled like a token. sparekey swaps them for an access token at the token URL, keeps that token in memory only and renews it; it is redacted the same way. |
 
 | who | can read the token? |
 |---|---|
@@ -94,7 +95,8 @@ A service can also list the file types it takes (`image/*, model/stl`); other fi
 
 ## What you get (admin UI, port 8081)
 
-- Services: base URL, auth (bearer, custom header, query param, basic, none), limits, private-network and plain-http switches, extra pass-through headers, private CA.
+- Services: base URL, auth (bearer, custom header, query param, basic, OAuth2 client credentials, none), limits, private-network and plain-http switches, extra pass-through headers, private CA.
+- For an API that hands out a client ID and secret instead of a token (OAuth2 client credentials, as Doorkeeper, Keycloak or Auth0 machine-to-machine apps do), pick `oauth2` and set the token URL (often `/oauth/token`), the scope, and whether the ID and secret go as basic auth (the default) or in the form body. sparekey gets and renews the access token itself.
 - Credentials are write-only. In a secure context (https or localhost) the browser encrypts the token to the server's public key before sending it.
 - Spec import by URL or paste (OpenAPI 3.x or Swagger 2.0, JSON or YAML).
 - Rules as a tree with four columns: **GET · POST · PUT/PATCH · DELETE**. Click a cell to cycle inherit → allow → deny. Buttons: Allow all, Deny all, Read-only (GET), Clear, Suggest `{id}` templates, filter, and a test box.
@@ -230,7 +232,7 @@ Single sign-on and OAuth (all optional; see the section above):
 - **At rest:** each token is encrypted with AES-256-GCM using a data key; the data key is itself encrypted with the master key, which is never written to the database. Every ciphertext is bound to its row and field, so a value copied to another row will not decrypt.
 - **In the browser:** with https (or localhost) the token is encrypted to the server's public key (ECDH P-256 + AES-GCM) before it leaves the page, so it stays out of proxy, ingress and HAR logs. It does not protect against a compromised server, XSS or a malicious browser extension.
 - **On the way to the API:** the agent cannot set `Authorization`, `Cookie`, `Host`, forwarding or method-override headers, nor `_method` in the query or body; only an allowlist of request headers passes (standard ones plus the tus upload headers; an admin can add more per service), and the agent is told which headers were not sent. Redirects are not followed. Responses are size-capped, `Set-Cookie` is dropped, only an allowlist of response headers comes back, and echoes of the token are replaced with `[REDACTED]`: raw, percent-encoded (any case), JSON-escaped, hex, base64 or base64url at any alignment (also `Bearer …` and basic-auth forms), in headers, text and binary bodies, at the size cap, and once more over the final answer. Not covered: a token the API hashes, splits or double-encodes, and secrets shorter than 6 characters.
-- **Network:** link-local and cloud-metadata addresses (including AWS IPv6, Alibaba and Azure ones) are always blocked, also when hidden in NAT64, 6to4 or IPv4-compatible IPv6; loopback is blocked; private/LAN addresses and plain http need an explicit per-service switch. Changing a service's host, scheme, auth type or name, or CA clears its stored credentials.
+- **Network:** link-local and cloud-metadata addresses (including AWS IPv6, Alibaba and Azure ones) are always blocked, also when hidden in NAT64, 6to4 or IPv4-compatible IPv6; loopback is blocked; private/LAN addresses and plain http need an explicit per-service switch. Changing a service's host, scheme, auth type or name, or CA clears its stored credentials, and so does moving an OAuth2 token URL to another origin. The token request uses the same network rules as the service and never follows redirects.
 - **Suggestions are inert.** `suggest_paths` only fills a review list (at most 100 per service, concrete paths only, no wildcards or `{param}` as the first segment). Only the admin UI turns a suggestion into a rule, and it asks for confirmation when you allow writes or deletes.
 - **Agent keys** are stored as SHA-256 hashes and compared in constant time. The admin password uses argon2id, with a per-address login limit and a cap on parallel checks. Admin sessions are HttpOnly, SameSite=Strict cookies with cross-origin request protection and a strict CSP.
 
