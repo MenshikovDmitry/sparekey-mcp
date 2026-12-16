@@ -3,12 +3,14 @@ package main
 import (
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/url"
 	"os"
 	"strings"
 	"time"
 
+	"sparekey-mcp/internal/admin"
 	"sparekey-mcp/internal/sso"
 )
 
@@ -16,6 +18,7 @@ type authCfg struct {
 	sso                   *sso.Provider
 	publicURL, mcpURL     string
 	local                 bool
+	ssoName, ssoIcon      string
 	accessTTL, refreshTTL time.Duration
 }
 
@@ -108,6 +111,11 @@ func loadAuth() (*authCfg, error) {
 	}
 	if c.publicURL == "" && !c.local {
 		return nil, errors.New("SPAREKEY_LOCAL_LOGIN=0 with no SPAREKEY_PUBLIC_URL would leave no way into the admin UI")
+	}
+	var ok bool
+	c.ssoName, c.ssoIcon, ok = admin.ResolveProvider(os.Getenv("SPAREKEY_OIDC_PROVIDER_NAME"), os.Getenv("SPAREKEY_OIDC_PROVIDER_ICON"), iss)
+	if !ok {
+		log.Printf("SPAREKEY_OIDC_PROVIDER_ICON: no logo named %q, using the generic one; known: %s", os.Getenv("SPAREKEY_OIDC_PROVIDER_ICON"), strings.Join(admin.ProviderIcons(), ", "))
 	}
 	c.sso = sso.New(cfg)
 	return c, nil

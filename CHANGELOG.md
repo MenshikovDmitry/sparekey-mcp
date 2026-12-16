@@ -4,6 +4,12 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Added
+- `SPAREKEY_OIDC_PROVIDER_NAME` and `SPAREKEY_OIDC_PROVIDER_ICON`: the sign-in button names your identity provider and shows its logo (**Sign in with Authentik**). 18 logos are built in (GitHub, Google, Microsoft, Apple, Okta, Auth0, Authentik, Keycloak, Authelia, GitLab and others); both are guessed from the issuer when unset.
+
+### Changed
+- New sign-in page: centered card with the sparekey mark, a full-width provider button, labelled fields, a clear message on a wrong password, and a phone layout.
+
 ## [0.4.0] - 2026-12-16
 
 ### Removed

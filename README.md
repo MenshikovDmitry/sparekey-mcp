@@ -284,6 +284,8 @@ Single sign-on and OAuth (all optional; see the section above):
 | `SPAREKEY_OIDC_CLIENT_ID` | – | client id at the provider |
 | `SPAREKEY_OIDC_CLIENT_SECRET_FILE` / `SPAREKEY_OIDC_CLIENT_SECRET` | – | client secret |
 | `SPAREKEY_OIDC_SCOPES` | `openid email profile` | scopes to ask for |
+| `SPAREKEY_OIDC_PROVIDER_NAME` | guessed | name on the sign-in button: **Sign in with Authentik**. Unset: the logo's name (from the issuer, e.g. Google, Keycloak), else the issuer's host |
+| `SPAREKEY_OIDC_PROVIDER_ICON` | guessed | logo on the button: `apple`, `auth0`, `authelia`, `authentik`, `cloudflare`, `discord`, `facebook`, `forgejo`, `gitea`, `github`, `gitlab`, `google`, `keycloak`, `microsoft`, `nextcloud`, `okta`, `ory`, `twitch`, or `none`. Unset: from the name, else the issuer |
 | `SPAREKEY_OIDC_GROUPS_CLAIM` | `groups` | claim with the user's groups |
 | `SPAREKEY_OIDC_ALLOWED_GROUPS` | – | comma-separated groups that may sign in |
 | `SPAREKEY_OIDC_ALLOWED_DOMAINS` | – | email domains that may sign in (verified emails only) |

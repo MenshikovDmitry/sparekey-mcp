@@ -16,9 +16,9 @@ with sync_playwright() as p:
     br = p.chromium.launch()
     pg = br.new_page(viewport={"width": 1280, "height": 800}, device_scale_factor=2)
     pg.on("dialog", lambda d: d.accept())
-    pg.goto(B); pg.wait_for_selector("input[placeholder=password]")
-    if not pg.input_value("input[placeholder=user]"): pg.fill("input[placeholder=user]", "admin")
-    pg.fill("input[placeholder=password]", "test-admin-pass-1"); pg.click("button:has-text('Log in')")
+    pg.goto(B); pg.wait_for_selector("#li-pw")
+    if not pg.input_value("#li-user"): pg.fill("#li-user", "admin")
+    pg.fill("#li-pw", "test-admin-pass-1"); pg.click("button:has-text('Log in')")
     pg.wait_for_selector("text=Services")
     r = pg.request
     k = r.post(B + "/api/keys", data={"name": "claude-code"}).json(); os.environ["KEY"] = k["key"]

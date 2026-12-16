@@ -29,10 +29,11 @@ with sync_playwright() as p:
         pg.screenshot(path="/out/" + name + ".png", full_page=full)
 
     pg.goto(B)
-    pg.wait_for_selector("text=Sign in with single sign-on")
-    ok("login offers SSO and a local form", pg.locator("input[placeholder=password]").count() == 1)
+    pg.wait_for_selector("a.sso")
+    ok("SSO button names the provider", pg.inner_text("a.sso").strip() == "Sign in with Dex", pg.inner_text("a.sso"))
+    ok("login offers SSO and a local form", pg.locator("#li-pw").count() == 1)
     shot("sso-1-login", False)
-    pg.click("text=Sign in with single sign-on"); dex_login(pg, "admin@example.com")
+    pg.click("a.sso"); dex_login(pg, "admin@example.com")
     pg.wait_for_selector("#who:has-text('admin')", timeout=10000)
     ok("SSO admin takes over the 0.1 admin's data", pg.locator("a.card:has-text('notes')").count() > 0)
     ok("nav shows the user and role", "(admin)" in pg.inner_text("#who"), pg.inner_text("#who"))
@@ -78,7 +79,7 @@ with sync_playwright() as p:
         # a second person signs in and sees none of the admin's things
         c2 = br.new_context(viewport={"width": 1280, "height": 900}); p2 = c2.new_page()
         p2.on("pageerror", lambda e: errs.append(str(e)))
-        p2.goto(B); p2.click("text=Sign in with single sign-on"); dex_login(p2, "friend@example.com")
+        p2.goto(B); p2.click("a.sso"); dex_login(p2, "friend@example.com")
         p2.wait_for_selector("#who:has-text('friend')", timeout=10000)
         p2.wait_for_timeout(500)
         ok("second user sees no services of the admin", p2.locator("a.card:has-text('notes')").count() == 0)

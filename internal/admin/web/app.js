@@ -101,34 +101,63 @@ async function sealSecret(value, purpose) {
 let me = null;
 function setMe(m) {
   me = m;
+  document.body.classList.remove('signin');
   $('#nav').hidden = false;
   $('#nav-users').hidden = me?.user?.role !== 'admin';
   $('#who').textContent = me?.user ? me.user.name + (me.user.role === 'admin' ? ' (admin)' : '') : '';
 }
+function icon(paths) {
+  return sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, paths.map((p) => sv('path', { d: p.d, fill: p.fill || 'currentColor' })));
+}
+// The generic sign-in mark when the provider has no known logo: a person.
+const PERSON = [{ d: 'M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9Zm0 2c-4.4 0-8 2.3-8 5.2V21h16v-1.8c0-2.9-3.6-5.2-8-5.2Z', fill: '#3b82f6' }];
+function logo() {
+  // The header's key mark, larger.
+  const t = document.querySelector('header .logo svg').cloneNode(true);
+  t.setAttribute('class', 'mark'); t.querySelector('linearGradient').id = 'lg2';
+  for (const e of t.querySelectorAll('[stroke]')) e.setAttribute('stroke', 'url(#lg2)');
+  return t;
+}
 async function showLogin() {
   $('#nav').hidden = true;
+  document.body.classList.add('signin');
   // A review link an agent showed the user survives the sign-in round trip.
   if (location.hash.length > 2) sessionStorage.setItem('kh_return', location.hash);
   const cfg = await api('GET', '/api/auth-config').catch(() => ({ sso: false, local: true }));
-  const err = h('div', { class: 'bad' });
-  const parts = [h('h2', {}, 'Sign in')];
-  if (cfg.sso) parts.push(h('div', { class: 'row' }, h('a', { class: 'btn pri', href: '/auth/login' }, 'Sign in with single sign-on')));
+  const err = h('div', { class: 'err', role: 'alert', hidden: true });
+  const card = [h('h1', {}, 'Sign in')];
+  if (cfg.sso) {
+    const pv = cfg.provider || {};
+    card.push(h('a', { class: 'btn sso', href: '/auth/login' },
+      h('span', { class: 'badge' }, icon(pv.icon?.paths || PERSON)), h('span', {}, 'Sign in with ' + (pv.name || 'your identity provider'))));
+  }
   let pw;
   if (cfg.local) {
-    const user = h('input', { value: cfg.sso ? '' : 'admin', autocomplete: 'username', placeholder: 'user', 'aria-label': 'User' });
-    pw = h('input', { type: 'password', autocomplete: 'current-password', placeholder: 'password', 'aria-label': 'Password' });
+    const user = h('input', { id: 'li-user', value: cfg.sso ? '' : 'admin', autocomplete: 'username', required: true, autocapitalize: 'off', spellcheck: 'false' });
+    pw = h('input', { id: 'li-pw', type: 'password', autocomplete: 'current-password', required: true });
+    const btn = h('button', { class: cfg.sso ? 'wide' : 'pri wide' }, 'Log in');
     const go = async (e) => {
       e.preventDefault();
+      btn.disabled = true; btn.textContent = 'Signing in…';
       try { await api('POST', '/api/login', { user: user.value, password: pw.value }); setMe(await api('GET', '/api/me')); route(); }
-      catch (x) { err.textContent = x.message; }
+      catch (x) {
+        err.textContent = x.message.charAt(0).toUpperCase() + x.message.slice(1) + '.';
+        err.hidden = false; pw.setAttribute('aria-invalid', 'true'); pw.select();
+        btn.disabled = false; btn.textContent = 'Log in';
+      }
     };
-    if (cfg.sso) parts.push(h('p', { class: 'mut' }, 'or with a local account'));
-    parts.push(h('form', { onsubmit: go }, h('div', { class: 'row' }, user), h('div', { class: 'row' }, pw),
-      h('div', { class: 'row' }, h('button', { class: cfg.sso ? '' : 'pri' }, 'Log in'))));
-  }
-  if (!cfg.sso && !cfg.local) parts.push(h('p', { class: 'mut' }, 'No way to sign in is turned on. Set SPAREKEY_OIDC_ISSUER or SPAREKEY_LOCAL_LOGIN.'));
-  parts.push(err);
-  $('#main').replaceChildren(h('div', { class: 'panel', style: 'max-width:340px' }, ...parts));
+    pw.addEventListener('input', () => { pw.removeAttribute('aria-invalid'); err.hidden = true; });
+    if (cfg.sso) card.push(h('div', { class: 'or' }, h('span', {}, 'or use a local account')));
+    card.push(h('form', { onsubmit: go },
+      h('label', { for: 'li-user' }, 'User name'), user,
+      h('label', { for: 'li-pw' }, 'Password'), pw, err, btn));
+  } else card.push(err);
+  if (!cfg.sso && !cfg.local) card.push(h('p', { class: 'mut' }, 'No way to sign in is turned on. Set SPAREKEY_OIDC_ISSUER or SPAREKEY_LOCAL_LOGIN.'));
+  $('#main').replaceChildren(h('div', { class: 'signin-wrap' },
+    h('div', { class: 'brand' }, logo(), h('div', { class: 'word' }, 'sparekey'),
+      h('p', {}, 'Your agents call the APIs. You keep the keys.')),
+    h('div', { class: 'panel box' }, ...card),
+    h('p', { class: 'foot' }, h('a', { href: 'https://github.com/MenshikovDmitry/sparekey-mcp', target: '_blank', rel: 'noopener' }, 'sparekey'), ' · open source, self-hosted')));
   if (pw && !cfg.sso) pw.focus();
 }
 
