@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/MenshikovDmitry/sparekey-mcp/releases"><img src="https://img.shields.io/github/v/release/MenshikovDmitry/sparekey-mcp?color=22d3ee&label=release" alt="Latest release"></a>
-  <a href="https://github.com/MenshikovDmitry/sparekey-mcp/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/MenshikovDmitry/sparekey-mcp/ci.yml?branch=main&label=CI" alt="CI"></a>
+  <a href="https://github.com/MenshikovDmitry/sparekey-mcp/actions/workflows/ci.yml"><img src="https://github.com/MenshikovDmitry/sparekey-mcp/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <img src="https://img.shields.io/badge/image-~8%20MB-a3e635" alt="Image about 8 MB">
   <img src="https://img.shields.io/badge/RAM%20idle-~20%20MiB-a3e635" alt="About 20 MiB of memory when idle">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-3b82f6" alt="AGPL-3.0"></a>
