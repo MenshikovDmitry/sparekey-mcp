@@ -336,12 +336,6 @@ func newServer(e *core.Engine, o Options, readOnly bool) *mcp.Server {
 					Body: in.Body, BodyFile: in.BodyFile, Form: in.Form, FormFiles: in.FormFiles, Pick: in.Pick, Tidy: in.Tidy, MaxChars: in.MaxChars}), nil, nil
 			}))
 		// Deprecated: kept for one release so existing setups keep working.
-		mcp.AddTool(s, &mcp.Tool{Name: "http_request", Title: "Call an API (deprecated)",
-			Description: "Deprecated, removed in the next release: use http_get or http_write.",
-			Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(true), OpenWorldHint: ptr(true)}},
-			safe(func(ctx context.Context, req *mcp.CallToolRequest, in httpIn) (*mcp.CallToolResult, any, error) {
-				return httpRequest(ctx, e, req, in), nil, nil
-			}))
 		mcp.AddTool(s, &mcp.Tool{Name: "upload_url", Title: "Get a file upload URL",
 			Description: "Agents with a shell only: get a one-time URL to send a local file to sparekey. Gives a file id for http_write body_file or form_files.",
 			Annotations: &mcp.ToolAnnotations{OpenWorldHint: ptr(false)}},

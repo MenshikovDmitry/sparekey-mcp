@@ -230,7 +230,7 @@ func TestConsentLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tl := range tools.Tools {
-		if tl.Name == "http_write" || tl.Name == "http_request" || tl.Name == "upload_url" {
+		if tl.Name == "http_write" || tl.Name == "upload_url" {
 			t.Errorf("read-only sign-in offered %s", tl.Name)
 		}
 	}

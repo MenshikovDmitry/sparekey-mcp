@@ -44,11 +44,7 @@ for (const [name, key] of [['no key', null], ['wrong key', 'kh_abc_def'], ['garb
 }
 const c = await connect(process.env.KEY);
 const tools = (await c.listTools()).tools.map((t) => t.name).sort();
-check('lists 8 tools', JSON.stringify(tools) === '["http_get","http_request","http_write","list_services","search","suggest_paths","suggest_service","upload_url"]', tools.join(','));
-{ // the deprecated alias still works
-  const r = await c.callTool({ name: 'http_request', arguments: { service: 'notes', method: 'GET', path: '/notes/1' } });
-  check('http_request alias works', !r.isError, r.content?.[0]?.text?.slice(0, 80));
-}
+check('lists 7 tools', JSON.stringify(tools) === '["http_get","http_write","list_services","search","suggest_paths","suggest_service","upload_url"]', tools.join(','));
 
 const ls = (await c.callTool({ name: 'list_services', arguments: {} })).content[0].text;
 check('list_services shows notes, grouped by method', /notes:/.test(ls) && /GET: \/[^\n]/.test(ls) && /DELETE: none/.test(ls), ls.slice(0, 200));

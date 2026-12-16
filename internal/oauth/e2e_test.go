@@ -209,7 +209,7 @@ func TestOtherUserIsIsolated(t *testing.T) {
 	if u == nil || u.Role != store.RoleUser || u.ID == v.admin.ID {
 		t.Fatalf("friend: %+v", u)
 	}
-	r, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "http_request", Arguments: map[string]any{"service": "demo", "method": "GET", "path": "/x"}})
+	r, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "http_get", Arguments: map[string]any{"service": "demo", "path": "/x"}})
 	if err != nil {
 		t.Fatal(err)
 	}
