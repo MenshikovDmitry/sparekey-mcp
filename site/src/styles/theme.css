@@ -1,0 +1,59 @@
+/* Colours from sparekey's admin UI (internal/admin/web/app.css). */
+:root,
+:root[data-theme='dark'] {
+	--sl-color-accent-low: #0b2a3a;
+	--sl-color-accent: #22d3ee;
+	--sl-color-accent-high: #a5f3fc;
+	--sl-color-white: #ffffff;
+	--sl-color-gray-1: #e8edff;
+	--sl-color-gray-2: #c3cbe6;
+	--sl-color-gray-3: #93a0c6;
+	--sl-color-gray-4: #6b789f;
+	--sl-color-gray-5: #243055;
+	--sl-color-gray-6: #131b36;
+	--sl-color-black: #0a0f1f;
+	--sk-lime: #a3e635;
+	--sk-rose: #fb7185;
+	--sk-orange: #fb923c;
+}
+:root[data-theme='light'] {
+	--sl-color-accent-low: #cff4fc;
+	--sl-color-accent: #0e7490;
+	--sl-color-accent-high: #083344;
+	--sl-color-white: #0a0f1f;
+	--sl-color-gray-1: #131b36;
+	--sl-color-gray-2: #243055;
+	--sl-color-gray-3: #4b5780;
+	--sl-color-gray-4: #6b789f;
+	--sl-color-gray-5: #c3cbe6;
+	--sl-color-gray-6: #e8edff;
+	--sl-color-gray-7: #f4f6ff;
+	--sl-color-black: #ffffff;
+	--sk-lime: #3f6212;
+	--sk-rose: #be123c;
+	--sk-orange: #c2410c;
+}
+:root[data-theme='dark'] body {
+	background: radial-gradient(1200px 600px at 85% -10%, rgba(59, 130, 246, 0.14), transparent 60%),
+		radial-gradient(900px 500px at -10% 110%, rgba(34, 211, 238, 0.08), transparent 60%), var(--sl-color-black);
+	background-attachment: fixed;
+}
+:root[data-theme='dark'] .hero .action.primary {
+	background: linear-gradient(135deg, #22d3ee, #3b82f6);
+	color: #04121f;
+	border: 0;
+}
+.diagram {
+	border-radius: 14px;
+	border: 1px solid var(--sl-color-gray-5);
+}
+.status {
+	display: inline-block;
+	font-size: var(--sl-text-xs);
+	font-weight: 600;
+	padding: 0.1rem 0.55rem;
+	border-radius: 999px;
+	border: 1px solid currentColor;
+}
+.status.tested { color: var(--sk-lime); }
+.status.untested { color: var(--sk-orange); }

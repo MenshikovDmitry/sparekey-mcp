@@ -1,0 +1,59 @@
+---
+// Adds the tested-with strip under the title of a service recipe.
+import Default from '@astrojs/starlight/components/PageTitle.astro';
+const data = Astro.locals.starlightRoute.entry.data;
+---
+
+<Default />
+{
+	data.service && (
+		<dl class="recipe-meta">
+			<div>
+				<dt>Status</dt>
+				<dd>
+					<span class={`status ${data.status ?? 'untested'}`}>{data.status ?? 'untested'}</span>
+				</dd>
+			</div>
+			{data.tested && (
+				<div>
+					<dt>Tested with</dt>
+					<dd>{data.tested}</dd>
+				</div>
+			)}
+			{data.auth && (
+				<div>
+					<dt>Auth</dt>
+					<dd>{data.auth}</dd>
+				</div>
+			)}
+			{data.spec && (
+				<div>
+					<dt>API spec</dt>
+					<dd>{data.spec}</dd>
+				</div>
+			)}
+		</dl>
+	)
+}
+
+<style>
+	.recipe-meta {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+		gap: 0.5rem 1.5rem;
+		margin-top: 1rem;
+		padding: 0.75rem 1rem;
+		border: 1px solid var(--sl-color-gray-5);
+		border-radius: 12px;
+		font-size: var(--sl-text-sm);
+	}
+	.recipe-meta dt {
+		color: var(--sl-color-gray-3);
+		font-size: var(--sl-text-xs);
+		text-transform: uppercase;
+		letter-spacing: 0.04em;
+	}
+	.recipe-meta dd {
+		margin: 0;
+	}
+</style>
