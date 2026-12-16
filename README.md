@@ -1,6 +1,6 @@
 # sparekey
 
-A small self-hosted MCP server that lets AI agents call any HTTP API, self-hosted or public, **without ever seeing the API tokens**.
+An ultra-light self-hosted MCP server that lets AI agents call any HTTP API, self-hosted or public, **without ever seeing the API tokens**.
 
 You add a service in a web UI (just a base URL and a token; an OpenAPI/Swagger spec is optional), let the agent propose the endpoints it needs, approve them with a click, and hand the agent one MCP endpoint. sparekey checks every call against your rules, injects the token server-side, strips anything that could leak it, and writes an audit log.
 
@@ -140,6 +140,8 @@ Prefer an API token where the app has one (Portainer and Jellyfin do): a session
 Default is deny. A rule is `METHOD pattern → allow|deny`. In patterns, `{name}` or `*` matches one path segment and a trailing `/**` matches everything below. When several rules match, the most specific one wins: compared segment by segment, a literal beats `{param}` beats `*`; then the longer pattern; then an exact method beats `*`. A tie is a deny. `HEAD` counts as `GET`. Paths are canonicalised before checking and forwarded exactly as checked; encoded slashes or dots, `..`, `//`, backslashes and similar tricks are rejected outright.
 
 ## Install
+
+Ultra light: one static Go binary on `distroless/static` (no shell, no package manager). The image is about 8 MB to download (20 MB on disk); a running instance idles at about 20 MiB of memory and near-zero CPU. Data is one SQLite file.
 
 Three ways, all from the same image. Each pins or names a release tag; see Versioning.
 
