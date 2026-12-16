@@ -5,6 +5,7 @@ service: qBittorrent, Pi-hole v6, Portainer, Jellyfin
 auth: Log in with username and password (session login)
 spec: optional; import the app's own OpenAPI file where it has one
 tested: local containers with sparekey 0.3, 2026-12-16 (app versions not recorded)
+logos: [qbittorrent, pihole, portainer, jellyfin]
 status: tested
 ---
 

@@ -38,7 +38,8 @@ Nobody reads a stored token back, you included. You can only replace it.
 ## Rules
 
 - Default deny. Rule = method + path pattern → allow or deny, e.g. `GET /repos/** → allow`.
-- Most specific match wins. A tie is a deny.
+- Patterns: `*` or `{name}` = one path segment. A trailing `/**` = everything below.
+- Several match? The most specific wins, whatever the order: a literal segment beats `{name}` beats `*`, then the longer pattern, then an exact method beats `*`. A tie is a deny.
 - Method and path only, not query or body. See [Security](../security/).
 - Path tricks (`..`, `//`, encoded slashes) are refused, not "fixed". sparekey sends exactly the path it checked.
 
@@ -50,7 +51,9 @@ Nobody reads a stored token back, you included. You can only replace it.
 | `suggest_paths` | endpoints not yet allowed | **Allow** / **Decline** under **Suggested endpoints** |
 | a denied call | shows as "tried" in the rules tree | allow with one click |
 
-Nothing an agent sends becomes a rule until you approve it.
+Nothing an agent sends becomes a rule until you approve it. The agent can wait up to 25 s for your answer (`wait` on `search` and `suggest_service`), no polling.
+
+All agent tools: `list_services`, `search`, `http_get`, `http_write`, `suggest_paths`, `suggest_service`, `upload_url`.
 
 ## Answers built for agents
 

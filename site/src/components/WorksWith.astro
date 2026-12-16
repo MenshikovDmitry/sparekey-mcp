@@ -1,10 +1,25 @@
 ---
 // "Works with" grid: only agents and apps sparekey has actually been run with.
+import Logo from './Logo.astro';
 const groups = [
-	{ title: 'Agents', items: ['Claude (web, Desktop, mobile)', 'Claude Code'] },
+	{
+		title: 'Agents',
+		items: [
+			{ name: 'Claude (web, Desktop, mobile)', logo: 'claude' },
+			{ name: 'Claude Code', logo: 'claude' },
+		],
+	},
 	{
 		title: 'Apps',
-		items: ['Gitea', 'Firefly III', 'Manyfold', 'qBittorrent', 'Pi-hole', 'Portainer', 'Jellyfin'],
+		items: [
+			{ name: 'Gitea', logo: 'gitea' },
+			{ name: 'Firefly III', logo: 'fireflyiii' },
+			{ name: 'Manyfold' },
+			{ name: 'qBittorrent', logo: 'qbittorrent' },
+			{ name: 'Pi-hole', logo: 'pihole' },
+			{ name: 'Portainer', logo: 'portainer' },
+			{ name: 'Jellyfin', logo: 'jellyfin' },
+		],
 	},
 ];
 ---
@@ -16,7 +31,10 @@ const groups = [
 				<h3>{g.title}</h3>
 				<ul>
 					{g.items.map((i) => (
-						<li>{i}</li>
+						<li>
+							<Logo id={i.logo} name={i.name} />
+							<span>{i.name}</span>
+						</li>
 					))}
 				</ul>
 			</section>
@@ -58,7 +76,10 @@ const groups = [
 	}
 	.works-with li {
 		margin: 0;
-		padding: 0.4rem 0.75rem;
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
+		padding: 0.45rem 0.75rem;
 		border: 1px solid var(--sl-color-gray-5);
 		border-radius: 8px;
 		font-size: var(--sl-text-sm);

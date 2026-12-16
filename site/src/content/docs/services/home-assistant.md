@@ -4,6 +4,7 @@ description: Agent reads states and calls chosen services, without your long-liv
 service: Home Assistant
 auth: Bearer token (long-lived access token)
 spec: none published
+logos: [homeassistant]
 status: untested
 ---
 

@@ -1,6 +1,7 @@
 ---
 // Lists every service recipe from its front matter, tested ones first.
 import { getCollection } from 'astro:content';
+import Logo from './Logo.astro';
 const order = { tested: 0, community: 1, untested: 2 };
 const recipes = (await getCollection('docs', (e) => e.id.startsWith('services/') && e.data.service)).sort(
 	(a, b) =>
@@ -15,6 +16,11 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 		recipes.map((r) => (
 			<li>
 				<a href={`${base}/${r.id}/`}>
+					<span class="logos">
+						{(r.data.logos ?? [undefined]).map((id) => (
+							<Logo id={id} name={r.data.service!} size="1.6rem" />
+						))}
+					</span>
 					<span class="name">{r.data.service}</span>
 					<span class={`status ${r.data.status ?? 'untested'}`}>{r.data.status ?? 'untested'}</span>
 					<span class="auth">{r.data.auth}</span>
@@ -48,6 +54,11 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 	}
 	.service-grid a:hover {
 		border-color: var(--sl-color-accent);
+	}
+	.service-grid .logos {
+		display: flex;
+		gap: 0.5rem;
+		margin-bottom: 0.25rem;
 	}
 	.service-grid .name {
 		font-weight: 600;

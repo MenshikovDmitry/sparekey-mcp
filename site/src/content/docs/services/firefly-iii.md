@@ -5,6 +5,7 @@ service: Firefly III
 auth: Bearer token
 spec: Firefly III API documentation (OpenAPI)
 tested: Firefly III (version not recorded) with sparekey 0.1 to 0.3, December 2026
+logos: [fireflyiii]
 status: tested
 ---
 

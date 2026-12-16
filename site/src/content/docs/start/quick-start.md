@@ -13,7 +13,7 @@ description: Run sparekey with Docker Compose, connect Claude Code and approve i
 mkdir -p sparekey/secrets && cd sparekey
 curl -fsSLO https://raw.githubusercontent.com/MenshikovDmitry/sparekey-mcp/main/deploy/compose/compose.yaml
 docker run --rm ghcr.io/menshikovdmitry/sparekey-mcp:0.4.1 genkey > secrets/master_key
-printf 'a-long-admin-password' > secrets/admin_password
+printf 'your-own-long-password' > secrets/admin_password
 docker compose up -d
 ```
 
@@ -26,13 +26,21 @@ docker compose up -d
 `secrets/master_key` decrypts every stored token. Keep a copy off the server.
 :::
 
+- `secrets/admin_password` holds the admin password. Put your own in it.
 - Pin the version (`0.4.1`), never `latest`.
-- Back up the `sparekey-data` volume before upgrading. The database only migrates forward.
+- Back up the data before upgrading. The database only migrates forward:
+
+```sh
+docker compose stop
+docker run --rm -v sparekey_sparekey-data:/data:ro -v "$PWD":/backup alpine \
+  tar czf /backup/sparekey-data.tgz -C /data .
+docker compose start
+```
 
 ## 2. Create an agent key
 
-1. Open **http://localhost:8081**, sign in as `admin`.
-2. **Access** > create a key, one per client (e.g. `claude-code-laptop`).
+1. Open the admin UI at **http://localhost:8081**. Sign in as `admin` with the password from `secrets/admin_password`.
+2. **Access** > create a key, one per client (e.g. `claude-code-laptop`). Agent keys start with `kh_`.
 3. Copy it once:
 
 ```sh
@@ -66,20 +74,22 @@ Ask: *"List my sparekey services."* None yet. That's expected.
 Ask: *"Set up my Gitea at https://gitea.example.com and list my repositories."*
 
 1. The agent calls `suggest_service`, filled in from the API's docs.
-2. **Services** > review it > paste the token > **Save and check**.
+2. **Services** > review it > paste the token > **Save and check** (sparekey saves it and tests the connection).
 3. The agent never sends or sees the token.
+
+Or add it yourself: **Services** > add, with the values from the app's [recipe](../../services/).
 
 ![The review form for a service the agent proposed: everything is filled in except the secret](../../../assets/proposal.webp)
 
-:::note[API on your LAN?]
-Private addresses and plain http are off by default. Turn them on per service under **Advanced**.
+:::note[App on your LAN or the same host?]
+`localhost` won't work from inside the container. See [Apps on your LAN](../../services/any-api/#apps-on-your-lan).
 :::
 
 ## 5. Approve the first call
 
 1. The agent asks for endpoints with `suggest_paths` (e.g. `GET /user/repos`).
 2. Open the service > **Suggested endpoints** > **Allow** or **Decline**.
-3. The agent gets a compact table. It waits for you with `search` + `wait`, no polling.
+3. While you decide, the agent can wait up to 25 s (`wait` on `search`), no polling. Once allowed, it gets a compact table.
 4. **Audit log** shows the call. Bodies and tokens are never logged.
 
 ![Suggested endpoints waiting above the rules tree, each with Allow and Decline](../../../assets/service.webp)
