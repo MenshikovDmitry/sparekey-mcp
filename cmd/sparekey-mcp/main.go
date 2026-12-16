@@ -156,8 +156,15 @@ func main() {
 	mo.AdminURL = cfg.publicURL
 	mo.UploadBase = uploadBase(cmp.Or(strings.TrimSpace(os.Getenv("SPAREKEY_UPLOAD_URL")), cfg.mcpURL), os.Getenv("SPAREKEY_UPLOAD_ALLOW_HTTP") == "true")
 	e.P.Mem = mcpsrv.FileMemory()
+	setupOn := os.Getenv("SPAREKEY_SETUP_PAGE") != "off"
+	if setupOn {
+		mo.SetupURL = "/setup"
+		if adm.MCPURL != "" {
+			mo.SetupURL = strings.TrimSuffix(adm.MCPURL, "/mcp") + "/setup"
+		}
+	}
 	mcpMux.Handle("/mcp", mcpsrv.Handler(e, mo))
-	if os.Getenv("SPAREKEY_SETUP_PAGE") != "off" {
+	if setupOn {
 		setup := clients.Setup(adm.MCPURL, mo.ResourceMetadataURL)
 		mcpMux.Handle("GET /setup", setup)
 		mcpMux.Handle("GET /setup.json", setup)

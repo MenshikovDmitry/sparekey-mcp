@@ -22,7 +22,7 @@ func authRig(t *testing.T) (srv *httptest.Server, newKey func(readOnly bool) (pl
 	if _, err := e.S.DB.Exec(`UPDATE services SET owner_id=? WHERE id=?`, u.ID, svc.ID); err != nil {
 		t.Fatal(err)
 	}
-	srv = httptest.NewServer(Handler(e, Options{ResourceMetadataURL: "https://mcp.example.com/.well-known/oauth-protected-resource/mcp"}))
+	srv = httptest.NewServer(Handler(e, Options{ResourceMetadataURL: "https://mcp.example.com/.well-known/oauth-protected-resource/mcp", SetupURL: "https://mcp.example.com/setup"}))
 	t.Cleanup(srv.Close)
 	newKey = func(ro bool) (string, string) {
 		plain, k := NewAgentKey(u.ID, "test")
@@ -64,7 +64,8 @@ func TestAuthErrorsSayWhy(t *testing.T) {
 
 	resp, body := rawMCP(t, srv.URL, "POST", "")
 	if resp.StatusCode != 401 || !strings.Contains(resp.Header.Get("WWW-Authenticate"), `resource_metadata="https://mcp.example.com/`) ||
-		strings.Contains(resp.Header.Get("WWW-Authenticate"), "error=") || !strings.Contains(body, "Bearer kh_") {
+		strings.Contains(resp.Header.Get("WWW-Authenticate"), "error=") || !strings.Contains(body, "Bearer kh_") ||
+		!strings.Contains(body, `"setup_guide":"https://mcp.example.com/setup"`) {
 		t.Fatalf("no token: %d %q %s", resp.StatusCode, resp.Header.Get("WWW-Authenticate"), body)
 	}
 	// a key with the right id but the wrong secret says nothing about the key

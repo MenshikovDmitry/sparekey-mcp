@@ -43,7 +43,7 @@ type searchRow struct {
 
 func search(ctx context.Context, e *core.Engine, in searchIn) (any, error) {
 	if in.Path == "" && in.Keyword == "" && in.Service == "" && in.Method == "" {
-		return nil, errors.New("give at least one of service, path, keyword or method")
+		return nil, errors.New("give at least one of service, path, keyword or method; list_services shows what there is")
 	}
 	svcs, err := e.Services(ctx)
 	if err != nil {
@@ -134,6 +134,8 @@ func search(ctx context.Context, e *core.Engine, in searchIn) (any, error) {
 		switch {
 		case len(h.all) == 0 && len(pend) > 0:
 			res = append(res, kv{"hint", fmt.Sprintf("Nothing is allowed on this service yet, and %d suggested paths are waiting for the user's review. Ask the user to approve them in the sparekey UI (search with wait=25 returns as soon as they do); do not propose them again.", len(pend))})
+		case len(h.all) == 0 && len(h.svc.Ops) > 0:
+			res = append(res, kv{"hint", fmt.Sprintf("Nothing is allowed for you on this service yet. Its API spec lists %d endpoints; propose the ones you need with suggest_paths (real paths from the API docs or what you know), and the user approves them in the sparekey UI.", len(h.svc.Ops))})
 		case len(h.all) == 0:
 			res = append(res, kv{"hint", "Nothing is allowed on this service yet. Work out the endpoints you need (API docs, source code or what you know) and propose them with suggest_paths; the user approves them in the sparekey UI."})
 		}

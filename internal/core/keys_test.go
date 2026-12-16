@@ -147,3 +147,24 @@ func TestSuggestRecordsKey(t *testing.T) {
 		t.Fatalf("got %+v", l)
 	}
 }
+
+// With a spec, search still shows a key's exact allow rules that sit inside a
+// broader service rule, and nothing outside the service rules.
+func TestKeyRulesListedWithSpec(t *testing.T) {
+	e, a, _ := keyRig(t)
+	ctx := context.Background()
+	a.Ops = []store.Op{{Method: "GET", Path: "/items/{id}", Summary: "one item"}, {Method: "GET", Path: "/admin"}}
+	if err := e.S.ReplaceKeyRules(ctx, a.ID, "k1", []rules.Rule{
+		{Method: "GET", Pattern: "/items/1", Effect: rules.Allow},
+		{Method: "GET", Pattern: "/admin", Effect: rules.Allow},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ops, err := e.AllowedOps(WithKey(ctx, "k1"), a, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ops) != 1 || ops[0].Path != "/items/1" || ops[0].Summary != "allowed for this key" {
+		t.Fatalf("AllowedOps for k1 with a spec: %+v", ops)
+	}
+}

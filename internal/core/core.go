@@ -390,7 +390,7 @@ func (e *Engine) Call(ctx context.Context, agent string, in CallInput) (*proxy.R
 			if pend := e.pendingFor(svc, m, p); pend != "" {
 				return fail("deny", &Denied{fmt.Sprintf("sparekey: %s %s on %s is not allowed for this agent key yet: it is already waiting for the user's review (suggested as %s). Ask the user to approve it in the sparekey UI.", strings.ToUpper(in.Method), p, svc.Name, pend)})
 			}
-			return fail("deny", &Denied{fmt.Sprintf("sparekey: %s %s on %s is not allowed for this agent key: the user limited this key to some endpoints. If you need it, propose it with suggest_paths (with a short note) and ask the user to approve it in the sparekey UI.", strings.ToUpper(in.Method), p, svc.Name)})
+			return fail("deny", &Denied{fmt.Sprintf("sparekey: %s %s on %s is not allowed for this agent key: the user limited this key to a set of endpoints, and this is not one of them (search shows what the key may call). If you need it, propose it with suggest_paths (with a short note) and ask the user to approve it in the sparekey UI.", strings.ToUpper(in.Method), p, svc.Name)})
 		}
 		if ExplicitDeny(r) {
 			return fail("deny", &Denied{fmt.Sprintf("sparekey: %s %s on %s is blocked: the user explicitly denied %s %s. Do not propose it with suggest_paths; if the task really needs it, tell the user why and let them decide.", strings.ToUpper(in.Method), p, svc.Name, r.Method, r.Pattern)})
@@ -492,6 +492,21 @@ func (e *Engine) AllowedOps(ctx context.Context, svc *store.Service, prefix, met
 			}
 			if dc.allowed(r.Method, r.Pattern) {
 				out = append(out, AllowedOp{Method: r.Method, Path: r.Pattern, Summary: "allowed by rule (not in the API spec)"})
+			}
+		}
+		// A key's own exact allow rules inside a broader service rule, such as
+		// GET /notes/1 under GET /notes/**, are what that key may call.
+		listed := map[string]bool{}
+		for _, o := range out {
+			listed[o.Method+" "+o.Path] = true
+		}
+		for _, r := range dc.key {
+			if r.Effect != rules.Allow || r.Method == "*" || strings.Contains(r.Pattern, "*") || listed[r.Method+" "+r.Pattern] || !keep(r.Method, r.Pattern) {
+				continue
+			}
+			if dc.allowed(r.Method, r.Pattern) {
+				listed[r.Method+" "+r.Pattern] = true
+				out = append(out, AllowedOp{Method: r.Method, Path: r.Pattern, Summary: "allowed for this key"})
 			}
 		}
 		return out, nil

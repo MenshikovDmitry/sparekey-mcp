@@ -382,6 +382,7 @@ type Options struct {
 	ResourceMetadataURL string             // sent in WWW-Authenticate on a 401
 	UploadBase          string             // public base URL of this listener, for upload_url
 	AdminURL            string             // public admin UI address, for review links; "" leaves them out
+	SetupURL            string             // setup guide for clients, named in 401 bodies; "" leaves it out
 }
 
 // Handler returns the /mcp handler with bearer auth.
@@ -426,7 +427,7 @@ func requireAuth(v auth.TokenVerifier, o Options, h http.Handler) http.Handler {
 			if o.OAuth != nil {
 				how += ", or sign in with OAuth (the client finds it through WWW-Authenticate)"
 			}
-			authErr(w, 401, "unauthorized", "no credentials: "+how)
+			authErr(w, 401, "unauthorized", "no credentials: "+how, o.SetupURL)
 			return
 		}
 		ti, err := v(r.Context(), tok, r)
@@ -436,7 +437,7 @@ func requireAuth(v auth.TokenVerifier, o Options, h http.Handler) http.Handler {
 				why = "invalid token"
 			}
 			challenge(`error="invalid_token"`, fmt.Sprintf("error_description=%q", why))
-			authErr(w, 401, "invalid_token", why)
+			authErr(w, 401, "invalid_token", why, o.SetupURL)
 			return
 		}
 		if r.Method == http.MethodGet {
@@ -449,9 +450,15 @@ func requireAuth(v auth.TokenVerifier, o Options, h http.Handler) http.Handler {
 	})
 }
 
-func authErr(w http.ResponseWriter, code int, kind, desc string) {
+// authErr writes an RFC 6750 style error body. setup, when set, points an
+// agent that is helping its user at the client setup guide.
+func authErr(w http.ResponseWriter, code int, kind, desc, setup string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(code)
-	json.NewEncoder(w).Encode(map[string]string{"error": kind, "error_description": desc})
+	body := map[string]string{"error": kind, "error_description": desc}
+	if setup != "" {
+		body["setup_guide"] = setup
+	}
+	json.NewEncoder(w).Encode(body)
 }
