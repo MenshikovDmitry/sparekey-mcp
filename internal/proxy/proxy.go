@@ -550,12 +550,20 @@ func (p *Proxy) do(ctx context.Context, svc *store.Service, sec Secrets, r Reque
 		if nv, hit := red.Apply(v); hit {
 			out.Headers[k], out.Redacted = nv, true
 		}
+		if nv, hit := RedactSignedURLs(out.Headers[k]); hit {
+			out.Headers[k], out.Redacted = nv, true
+		}
 	}
 	if name := fileName(resp.Header.Get("Content-Disposition"), ""); name != "" {
 		out.Filename, _ = red.Apply(name)
 	}
 	s, hit := red.Apply(string(data))
 	out.Redacted = out.Redacted || hit
+	if len(data) > 0 && isText(ct, []byte(s)) {
+		if ns, hit := RedactSignedURLs(s); hit {
+			s, out.Redacted = ns, true
+		}
+	}
 	if len(data) > 0 && !isText(ct, []byte(s)) {
 		// Binary: kept as bytes. A cut file is useless, so Truncated tells
 		// the caller not to hand it on.
