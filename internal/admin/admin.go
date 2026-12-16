@@ -24,6 +24,7 @@ import (
 
 	"golang.org/x/crypto/argon2"
 
+	"sparekey-mcp/internal/clients"
 	"sparekey-mcp/internal/core"
 	"sparekey-mcp/internal/mcpsrv"
 	"sparekey-mcp/internal/proxy"
@@ -223,6 +224,10 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("PUT /api/keys/{key}/services", s.putKeyServices)
 	api.HandleFunc("GET /api/services/{id}/keys", s.keyAccess)
 	api.HandleFunc("PUT /api/services/{id}/keys/{key}/rules", s.putKeyRules)
+	api.HandleFunc("GET /api/clients", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write(clients.Raw())
+	})
 	api.HandleFunc("GET /api/audit", s.audit)
 	api.HandleFunc("GET /api/usage", s.usage)
 
@@ -771,6 +776,7 @@ func (s *Server) putKeyServices(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		All      bool     `json:"all"`
 		Services []string `json:"services"`
+		ReadOnly *bool    `json:"read_only"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		fail(w, 400, err)
@@ -779,6 +785,12 @@ func (s *Server) putKeyServices(w http.ResponseWriter, r *http.Request) {
 	if err := s.E.S.SetKeyServices(s.owner(r), k.ID, in.All, in.Services); err != nil {
 		fail(w, 400, err)
 		return
+	}
+	if in.ReadOnly != nil {
+		if err := s.E.S.SetKeyReadOnly(s.owner(r), k.ID, *in.ReadOnly); err != nil {
+			fail(w, 400, err)
+			return
+		}
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }

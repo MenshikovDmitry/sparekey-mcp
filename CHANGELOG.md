@@ -5,6 +5,14 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 ## [Unreleased]
 
 ### Added
+- OAuth sign-in for claude.ai and ChatGPT: clients that identify with a client metadata document (an https `client_id`) sign in without registering first. sparekey fetches the document over the public internet only, with no redirects, 32 KB at most, and caches it for an hour. `SPAREKEY_OAUTH_CLIENT_METADATA=off` turns this off.
+- `offline_access` scope, and a checked `resource` parameter: a token asked for another resource is refused.
+- The consent page lets you pick which services an app may use (and whether services you add later count) and whether it may only read. It names the app, where its details come from and where it sends you back, and warns about an address sparekey doesn't know. **Connected apps** shows what each app may use.
+- Read-only agent keys (**Agent keys** > the key's service list). A read-only key or app gets no write tools and only GET and HEAD calls go through.
+- Tools `http_get` (marked read-only) and `http_write` (marked as changing data), so clients such as ChatGPT ask before writes only. Every tool has a title.
+- Clearer 401s: `WWW-Authenticate` carries `error="invalid_token"` and a reason (unknown key, revoked key, disabled user, expired token). A `GET` on `/mcp` answers 405 with a hint for clients set to the old SSE transport.
+- A quick start for every common client (`docs/quickstart.md`), generated from `internal/clients/clients.json`. The same file feeds **Connect a client** in the UI (after a key is created, and on each key) and `/setup` and `/setup.json` on the MCP listener, which agents can read to set themselves up (no secrets; `SPAREKEY_SETUP_PAGE=off` turns them off).
+- A startup warning when the admin and MCP public addresses share a host and path.
 - Files and images. Image answers come back as MCP image content; other binary answers are kept by sparekey and the agent gets a file id with name, type, size and SHA-256. `http_request` sends files with `body_file` (a file id or an https URL sparekey downloads) or as `multipart/form-data` with `form` and `form_files`. New tool `upload_url` gives agents with a shell a one-time link to upload a local file. New settings `SPAREKEY_MAX_FILE_MB`, `SPAREKEY_FILE_STORE_MB`, `SPAREKEY_MAX_IMAGE_KB`, `SPAREKEY_FILE_URLS` and `SPAREKEY_UPLOAD_URL`.
 - `testenv/files-e2e.mjs`: downloads, images, uploads and file URLs end to end.
 - tus resumable uploads: the `Tus-Resumable` and `Upload-*` request headers pass, and the tus response headers (`Upload-Offset`, `Upload-Expires` and others) come back.
@@ -25,6 +33,8 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 - `suggest_paths` and `suggest_service` answer with a `review_url` to the review page when `SPAREKEY_PUBLIC_URL` is set. Opening it changes nothing; approving needs a signed-in button press. After sign-in, the UI returns to the page the link opened.
 
 ### Changed
+- Database schema 7 adds read-only keys and the limits an OAuth sign-in was approved with. Back up `/data` before upgrading; to roll back, restore it.
+- The README diagram shows the two ways in: OAuth for cloud apps, agent keys for local agents.
 - Files are refused when their first bytes contradict their type (an executable or HTML page as an image, a PDF that is really a zip): at upload, after a URL download and before sending.
 - Held files and files in transit share the `SPAREKEY_FILE_STORE_MB` budget, with at most `SPAREKEY_MAX_TRANSFERS` large transfers at once; past that the agent gets a retryable `busy` error instead of memory running out.
 - File URLs are fetched only for a service that allows them and a call its rules allow. `SPAREKEY_FILE_URLS` is now the ceiling for that switch.
@@ -44,6 +54,9 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 - `search`: `wait` is capped at 25 s (many MCP clients time out at 30 s). With nothing allowed but suggestions pending, the hint says how many wait for review; a service without an API spec gets a hint to import one.
 - A denied call on a path that already waits for review says so, instead of asking the agent to propose it again.
 - Check connection: sparekey tries your path, then a few common ones that need a token, with `/api` and `/v1` added or removed, then a couple of health paths. At most 8 requests, one a second, on the service's own origin, stopping at the first clear answer: Connected, Token refused, Server reached but no API found, or Can't connect. When the API answers below another base URL, one click fixes it. Once connected, it looks for an OpenAPI description at two common places and offers to import it. The paths tried are under a details toggle.
+
+### Deprecated
+- `http_request`: use `http_get` or `http_write`. It still works and goes away in the next release.
 
 ## [0.1.0] - 2026-12-15
 

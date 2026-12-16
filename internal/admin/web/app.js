@@ -799,14 +799,16 @@ function rulesPanel(tree) {
 
 // ---------- agent keys ----------
 async function viewKeys() {
-  const name = h('input', { placeholder: 'e.g. metamcp-default', 'aria-label': 'Key name' });
+  const name = h('input', { placeholder: 'e.g. claude-code-laptop', 'aria-label': 'Key name' });
   const shown = h('div');
   const create = async () => {
     const k = await api('POST', '/api/keys', { name: name.value });
     const code = h('input', { value: k.key, readonly: true, class: 'mono', style: 'width:100%', 'aria-label': 'New agent key' });
     shown.replaceChildren(h('div', { class: 'panel newkey' }, h('h3', {}, 'Copy this key now. It is not shown again.'), code,
       h('div', { class: 'row' }, h('button', { class: 'pri', onclick: () => { navigator.clipboard?.writeText(k.key); toast('Copied'); } }, 'Copy'),
-        h('span', { class: 'mut' }, 'Use it as "Authorization: Bearer <key>" for the MCP endpoint (/mcp on the MCP port).'))));
+        h('button', { onclick: () => { navigator.clipboard?.writeText(`export SPAREKEY_KEY='${k.key}'`); toast('Copied'); } }, 'Copy as export line'),
+        h('span', { class: 'mut' }, 'Put it in the SPAREKEY_KEY environment variable where the client runs. The snippets below read it from there.')),
+      h('h3', {}, 'Connect a client'), await connectPanel(k)));
     name.value = ''; refresh();
   };
   const list = h('div', { class: 'cards' });
@@ -816,16 +818,19 @@ async function viewKeys() {
     const svcName = Object.fromEntries(all.map((x) => [x.id, x.name]));
     const limiter = (k) => {
       const allBox = h('input', { type: 'checkbox', checked: k.all_services });
+      const roBox = h('input', { type: 'checkbox', checked: !!k.read_only });
       const boxes = all.map((x) => h('input', { type: 'checkbox', value: x.id, checked: k.all_services || (k.services || []).includes(x.id) }));
       const sync = () => boxes.forEach((b) => { b.disabled = allBox.checked; });
       allBox.addEventListener('change', sync); sync();
       const save = async () => {
-        try { await api('PUT', `/api/keys/${k.id}/services`, { all: allBox.checked, services: boxes.filter((b) => b.checked).map((b) => b.value) }); toast('Saved'); refresh(); }
+        try { await api('PUT', `/api/keys/${k.id}/services`, { all: allBox.checked, services: boxes.filter((b) => b.checked).map((b) => b.value), read_only: roBox.checked }); toast('Saved'); refresh(); }
         catch (x) { toast(x.message, 5000); }
       };
-      return h('details', {}, h('summary', { class: 'mut' }, k.all_services ? 'Can use all services' : `Limited to ${(k.services || []).length} of ${all.length} services`),
+      const what = (k.all_services ? 'Can use all services' : `Limited to ${(k.services || []).length} of ${all.length} services`) + (k.read_only ? ', read only' : '');
+      return h('details', {}, h('summary', { class: 'mut' }, what),
         h('div', { class: 'row' }, h('label', {}, allBox, ' all services, including new ones')),
         h('div', { class: 'row' }, ...all.map((x, i) => h('label', {}, boxes[i], ' ' + x.name))),
+        h('div', { class: 'row' }, h('label', {}, roBox, ' read only (GET and HEAD calls; the agent gets no write tools)')),
         h('div', { class: 'row' }, h('button', { class: 'sm pri', onclick: save }, 'Save'), h('span', { class: 'mut' }, 'Hidden services look unknown to the agent. Narrow a key further on a service page.')));
     };
     const live = (k) => !k.revoked && k.last_used && Date.now() - k.last_used < 86400e3;
@@ -840,6 +845,7 @@ async function viewKeys() {
           h('span', { class: 'url mono', title: 'key id' }, k.id),
           h('div', { class: 'chips' }, svcs.length ? svcs.map((x) => h('span', { class: 'chip c' }, x)) : h('span', { class: 'chip' }, 'no calls in 30 days')),
           k.revoked ? null : limiter(k),
+          k.revoked ? null : (() => { const d = h('details', {}, h('summary', { class: 'mut' }, 'Connect a client')); d.addEventListener('toggle', async () => { if (d.open && d.children.length < 2) d.append(await connectPanel()); }); return d; })(),
           h('div', { class: 'row dim', style: 'font-size:12px;margin-bottom:0' }, `created ${ago(k.created)} · used ${ago(k.last_used)}`,
             k.revoked ? null : h('span', { class: 'sp', style: 'flex:1' }),
             k.revoked ? null : h('button', { class: 'sm danger', onclick: async () => { if (confirm('Revoke ' + k.name + '?')) { await api('DELETE', '/api/keys/' + k.id); refresh(); } } }, 'Revoke'))));
@@ -847,9 +853,63 @@ async function viewKeys() {
     if (!ks.length) list.replaceChildren(h('p', { class: 'mut' }, 'No keys yet.'));
   };
   $('#main').replaceChildren(h('div', { class: 'head' }, h('h2', {}, 'Agent keys')),
-    h('p', { class: 'mut' }, 'One key per MCP client (behind MetaMCP: one per MetaMCP namespace). The key name is what the audit log shows as the agent. A key can use every service unless you limit it here, and you can narrow one key further on a service page.'),
+    h('p', { class: 'mut' }, 'One key per MCP client and machine, such as claude-code-laptop. Apps that can sign in (claude.ai, ChatGPT) need no key: see Connected apps. The key name is what the audit log shows as the agent. A key can use every service unless you limit it here, and you can narrow one key further on a service page.'),
     h('div', { class: 'row' }, name, h('button', { class: 'pri', onclick: create }, 'Create key')), shown, list);
   refresh();
+}
+
+// ---------- connect a client ----------
+// One panel for every client sparekey knows (internal/clients/clients.json).
+// fresh: the key just created; its raw value never goes into a snippet.
+let clientList;
+async function connectPanel(fresh) {
+  clientList = clientList || await api('GET', '/api/clients');
+  const pub = me?.mcp_url || '';
+  const addrs = [pub && ['Public address', pub], ['This computer (Docker port)', 'http://localhost:8080/mcp'], ['Same Docker network or cluster', 'http://sparekey:8080/mcp']].filter(Boolean);
+  const pick = h('select', { 'aria-label': 'Where the client reaches sparekey' }, ...addrs.map(([t, u]) => h('option', { value: u }, `${t}: ${u}`)));
+  const url = h('input', { class: 'mono', value: addrs[0][1], 'aria-label': 'MCP URL', style: 'flex:1;min-width:260px' });
+  pick.addEventListener('change', () => { url.value = pick.value; draw(); });
+  url.addEventListener('input', () => draw());
+  const tabs = h('div', { class: 'seg', role: 'tablist', 'aria-label': 'Client' });
+  const body = h('div', { role: 'tabpanel' });
+  const shown = clientList.clients.filter((c) => c.panel !== false && (!fresh || c.auth.includes('key')));
+  let cur = shown.find((c) => c.kind === 'local') || shown[0];
+  const hostedOK = () => me?.oauth && /^https:\/\//.test(url.value) && !/^https:\/\/(localhost|127\.|\[::1\])/.test(url.value);
+  const fill = (code) => code.split('{{URL}}').join(JSON.stringify(url.value).slice(1, -1));
+  const copyBtn = (text) => h('button', { class: 'sm', onclick: () => { navigator.clipboard?.writeText(text); toast('Copied'); } }, 'Copy');
+  const install = (c) => {
+    // only the OAuth config goes in a link, never a key
+    const sn = c.snippets.find((x) => x.auth === 'oauth');
+    if (c.install !== 'cursor' || !sn || !me?.oauth) return null;
+    let cfg; try { cfg = JSON.parse(fill(sn.code)).mcpServers.sparekey; } catch { return null; }
+    const link = 'cursor://anysphere.cursor-deeplink/mcp/install?name=sparekey&config=' + encodeURIComponent(btoa(JSON.stringify(cfg)));
+    return h('p', { class: 'mut' }, h('a', { href: link }, `Add to ${c.name}`), ' opens the app on this computer and adds sparekey with OAuth sign-in. No key goes in the link.');
+  };
+  const draw = () => {
+    tabs.replaceChildren(...shown.map((c) => {
+      const off = c.kind === 'hosted' && !hostedOK();
+      return h('button', { role: 'tab', 'aria-selected': c === cur ? 'true' : 'false', 'aria-pressed': c === cur ? 'true' : 'false', disabled: off,
+        title: off ? (me?.oauth ? 'Needs a public https address for sparekey' : 'Needs OAuth sign-in, which is not set up here') : null,
+        onclick: () => { cur = c; draw(); } }, c.name);
+    }));
+    if (cur.kind === 'hosted' && !hostedOK()) cur = shown.find((c) => c.kind === 'local');
+    const order = fresh ? ['key', 'oauth'] : ['oauth', 'key'];
+    const sns = [...cur.snippets].sort((a, b) => order.indexOf(a.auth) - order.indexOf(b.auth)).filter((x) => x.auth === 'key' || me?.oauth);
+    body.replaceChildren(...[
+      cur.where ? h('p', { class: 'mut' }, cur.where.replaceAll('`', '')) : null,
+      cur.intro ? h('p', { class: 'mut' }, cur.intro.replaceAll('`', '')) : null,
+      ...sns.map((x) => [h('div', { class: 'snip-h' }, h('strong', {}, x.auth === 'oauth' ? 'OAuth sign-in' : 'Agent key'), h('span', { class: 'mut' }, x.text.replaceAll('`', '').replaceAll('**', '')), copyBtn(fill(x.code))),
+        h('pre', { class: 'snip mono' }, fill(x.code))]).flat(),
+      cur.kind === 'local' ? install(cur) : null,
+      cur.check ? h('p', { class: 'mut' }, 'Check: ', h('code', {}, cur.check)) : null,
+      ...(cur.notes || []).map((n) => h('p', { class: 'mut' }, n.replaceAll('`', '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1'))),
+      !fresh && cur.key_name && cur.auth.includes('key') ? h('p', { class: 'mut' }, `For a key, name it after the client and machine, for example ${cur.key_name}.`) : null].filter(Boolean));
+  };
+  draw();
+  return h('div', { class: 'connect' },
+    h('div', { class: 'row' }, pick, url),
+    tabs, body,
+    h('p', { class: 'mut' }, 'Agents can read the same instructions at /setup on the MCP address. Every client: docs/quickstart.md in the sparekey repository.'));
 }
 
 // ---------- users (admins only) ----------
@@ -883,11 +943,16 @@ async function viewUsers() {
 async function viewApps() {
   const list = h('div', { class: 'cards' });
   const load = async () => {
-    const gs = await api('GET', '/api/grants');
+    const [gs, all] = await Promise.all([api('GET', '/api/grants'), api('GET', '/api/services')]);
+    const svcName = Object.fromEntries(all.map((x) => [x.id, x.name]));
+    const limits = (g) => [
+      ...(g.services ? (g.services.length ? g.services.map((id) => h('span', { class: 'chip c' }, svcName[id] || 'removed service')) : [h('span', { class: 'chip' }, 'no services')]) : [h('span', { class: 'chip c' }, 'all services')]),
+      g.read_only ? h('span', { class: 'chip' }, 'read only') : null];
     list.replaceChildren(...(gs.length ? gs.map((g) => h('div', { class: 'card' },
       h('div', { class: 'body' },
         h('div', { class: 'title' }, g.client_name || 'MCP client'),
         h('span', { class: 'url mono', title: 'client id' }, g.client_id),
+        h('div', { class: 'chips', 'aria-label': 'What it may use' }, ...limits(g)),
         h('div', { class: 'row dim', style: 'font-size:12px;margin-bottom:0' }, `connected ${ago(g.created)} · used ${g.last_used ? ago(g.last_used) : 'never'}`,
           h('span', { class: 'sp', style: 'flex:1' }),
           h('button', { class: 'sm danger', onclick: async () => { if (confirm(`Disconnect ${g.client_name || 'this app'}? Its tokens stop working at once.`)) { await api('DELETE', '/api/grants/' + g.id); load(); } } }, 'Disconnect')))))
@@ -895,9 +960,9 @@ async function viewApps() {
   };
   const url = me?.mcp_url || '';
   $('#main').replaceChildren(h('div', { class: 'head' }, h('h2', {}, 'Connected apps')),
-    h('p', { class: 'mut' }, 'MCP clients that signed in as you (for example a Claude connector). They get your services with your rules; per-key limits don\'t apply to them.'),
+    h('p', { class: 'mut' }, 'MCP clients that signed in as you, such as claude.ai or ChatGPT. Each uses the services you picked when you approved it, with your rules. To change that, disconnect it and sign in again.'),
     url ? h('div', { class: 'panel' }, h('h3', { style: 'margin-top:0' }, 'Add an app'),
-      h('p', { class: 'mut' }, 'Give the app this server URL. It opens a sign-in page here and asks you to approve it.'),
+      h('p', { class: 'mut' }, 'Give the app this server URL. It opens a sign-in page here, where you pick which services it may use. claude.ai and ChatGPT need sparekey on a public https address.'),
       h('div', { class: 'row' }, h('input', { class: 'mono', value: url, readonly: true, style: 'flex:1', 'aria-label': 'MCP server URL' }),
         h('button', { onclick: () => { navigator.clipboard?.writeText(url); toast('Copied'); } }, 'Copy'))) : null,
     list);

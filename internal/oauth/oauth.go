@@ -14,10 +14,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -35,8 +37,12 @@ type Server struct {
 	AccessTTL     time.Duration
 	RefreshTTL    time.Duration
 	BootstrapUser string
+	// Fetch gets client metadata documents (CIMD). It must refuse private
+	// addresses; nil turns CIMD off.
+	Fetch *http.Client
 
 	mu       sync.Mutex
+	cimd     map[string]*cimdEntry
 	consents map[string]*consent
 	codes    map[string]*code
 	hits     map[string][]time.Time // token requests per client, for the limit
@@ -44,6 +50,7 @@ type Server struct {
 
 type authReq struct {
 	ClientID, ClientName, RedirectURI, Challenge, State string
+	Offline                                             bool // asked for offline_access
 }
 
 type consent struct {
@@ -51,11 +58,13 @@ type consent struct {
 	user    string
 	binding string
 	exp     time.Time
+	svcs    []string // the user's service ids when the page was shown
 }
 
 type code struct {
 	req   *authReq
 	user  string
+	lim   limits
 	exp   time.Time
 	used  bool
 	grant string // set once used, so a replayed code revokes what it made
@@ -80,7 +89,7 @@ const (
 func (s *Server) init() {
 	s.mu.Lock()
 	if s.codes == nil {
-		s.codes, s.consents, s.hits = map[string]*code{}, map[string]*consent{}, map[string][]time.Time{}
+		s.codes, s.consents, s.hits, s.cimd = map[string]*code{}, map[string]*consent{}, map[string][]time.Time{}, map[string]*cimdEntry{}
 	}
 	s.mu.Unlock()
 }
@@ -123,6 +132,11 @@ func (s *Server) Prune() {
 	for k, c := range s.consents {
 		if now.After(c.exp) {
 			delete(s.consents, k)
+		}
+	}
+	for k, e := range s.cimd {
+		if now.After(e.exp) {
+			delete(s.cimd, k)
 		}
 	}
 	for k, ts := range s.hits {
@@ -193,13 +207,20 @@ func (s *Server) prm(resource string) http.HandlerFunc {
 			"resource":                 resource,
 			"authorization_servers":    []string{s.Issuer},
 			"bearer_methods_supported": []string{"header"},
+			"scopes_supported":         scopes,
 			"resource_name":            "sparekey",
 		})
 	}
 }
 
+// scopes: mcp is everything a sign-in allows; offline_access is accepted
+// for clients that ask for it (refresh tokens are issued either way).
+var scopes = []string{"mcp", "offline_access"}
+
 func (s *Server) asMeta(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{
+		"scopes_supported":                               scopes,
+		"client_id_metadata_document_supported":          s.Fetch != nil,
 		"issuer":                                         s.Issuer,
 		"authorization_endpoint":                         s.Issuer + "/oauth/authorize",
 		"token_endpoint":                                 s.Issuer + "/oauth/token",
@@ -321,7 +342,12 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	c, err := s.S.OAuthClient(q.Get("client_id"))
+	c, err := s.lookupClient(r.Context(), q.Get("client_id"))
+	if isCIMD(q.Get("client_id")) && err != nil {
+		log.Printf("oauth: client metadata %s: %v", q.Get("client_id"), err)
+		page(w, 400, "This app can't sign in", "sparekey could not use the app's client metadata: "+err.Error()+".", "")
+		return
+	}
 	if err != nil || c == nil {
 		page(w, 400, "Unknown app", "This app is not registered with sparekey, or its registration expired. Remove the connector in the app and add it again.", "")
 		return
@@ -359,7 +385,8 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		back("server_error", "sign-in is not configured on this sparekey")
 		return
 	}
-	req := &authReq{ClientID: c.ID, ClientName: c.Name, RedirectURI: ru, Challenge: ch, State: q.Get("state")}
+	req := &authReq{ClientID: c.ID, ClientName: c.Name, RedirectURI: ru, Challenge: ch, State: q.Get("state"),
+		Offline: slices.Contains(strings.Fields(q.Get("scope")), "offline_access")}
 	u, binding, err := s.SSO.Start(r.Context(), s.Issuer+"/oauth/callback", req)
 	if err != nil {
 		log.Printf("oauth: %v", err)
@@ -424,14 +451,24 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cid := rnd()
+	svcs, err := s.S.Services(u.ID)
+	if err != nil {
+		log.Printf("oauth: %v", err)
+		page(w, 500, "Sign-in failed", "sparekey could not read your services; see the server log.", "")
+		return
+	}
+	c := &consent{req: req, user: u.ID, binding: cookie(r), exp: time.Now().Add(consentTTL)}
+	for _, v := range svcs {
+		c.svcs = append(c.svcs, v.ID)
+	}
 	s.mu.Lock()
-	s.consents[cid] = &consent{req: req, user: u.ID, binding: cookie(r), exp: time.Now().Add(consentTTL)}
+	s.consents[cid] = c
 	s.mu.Unlock()
 	who := u.Email
 	if who == "" {
 		who = u.Name
 	}
-	consentPage(w, req, who, cid)
+	consentPage(w, req, who, cid, svcs)
 }
 
 func (s *Server) consent(w http.ResponseWriter, r *http.Request) {
@@ -454,8 +491,9 @@ func (s *Server) consent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	k := rnd()
+	lim := chosenLimits(r.PostForm, c.svcs)
 	s.mu.Lock()
-	s.codes[hash(k)] = &code{req: c.req, user: c.user, exp: time.Now().Add(codeTTL)}
+	s.codes[hash(k)] = &code{req: c.req, user: c.user, lim: lim, exp: time.Now().Add(codeTTL)}
 	s.mu.Unlock()
 	redirectBack(w, r, c.req.RedirectURI, s.Issuer, url.Values{"code": {k}, "state": {c.req.State}})
 }
@@ -524,9 +562,16 @@ func (s *Server) issue() (access, refresh string, toks []store.Tok) {
 		{Hash: hash(refresh), Kind: "refresh", Exp: now.Add(s.RefreshTTL)}}
 }
 
-func (s *Server) tokenResponse(w http.ResponseWriter, access, refresh string) {
+func (s *Server) tokenResponse(w http.ResponseWriter, access, refresh, scope string) {
 	writeJSON(w, 200, map[string]any{"access_token": access, "token_type": "Bearer", "expires_in": int(s.AccessTTL.Seconds()),
-		"refresh_token": refresh, "scope": "mcp"})
+		"refresh_token": refresh, "scope": scope})
+}
+
+func grantScope(offline bool) string {
+	if offline {
+		return "mcp offline_access"
+	}
+	return "mcp"
 }
 
 func (s *Server) token(w http.ResponseWriter, r *http.Request) {
@@ -582,7 +627,8 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		access, refresh, toks := s.issue()
-		g := &store.OAuthGrant{UserID: k.user, ClientID: c.ID, Resource: s.Resource(), Scope: "mcp"}
+		g := &store.OAuthGrant{UserID: k.user, ClientID: c.ID, Resource: s.Resource(), Scope: grantScope(k.req.Offline),
+			Services: k.lim.services, ReadOnly: k.lim.readOnly}
 		if err := s.S.NewGrant(g, toks...); err != nil {
 			log.Printf("oauth: grant: %v", err)
 			oauthErr(w, 500, "server_error", "could not save the grant")
@@ -591,7 +637,7 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		k.grant = g.ID
 		s.mu.Unlock()
-		s.tokenResponse(w, access, refresh)
+		s.tokenResponse(w, access, refresh, g.Scope)
 	case "refresh_token":
 		h := hash(f.Get("refresh_token"))
 		t, err := s.S.OAuthToken(h)
@@ -614,7 +660,7 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 			oauthErr(w, 400, "invalid_grant", "this refresh token was already used")
 			return
 		}
-		s.tokenResponse(w, access, refresh)
+		s.tokenResponse(w, access, refresh, t.Grant.Scope)
 	default:
 		oauthErr(w, 400, "unsupported_grant_type", "use authorization_code or refresh_token")
 	}
@@ -638,14 +684,44 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
 
 // Verify checks an OAuth access token on /mcp.
 func (s *Server) Verify(_ context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
+	bad := func(why string) error { return fmt.Errorf("%w: %s", auth.ErrInvalidToken, why) }
 	if !strings.HasPrefix(token, accessPrefix) {
-		return nil, auth.ErrInvalidToken
+		return nil, bad("not a sparekey agent key or access token")
 	}
 	t, err := s.S.OAuthToken(hash(token))
-	if err != nil || t == nil || t.Kind != "access" || t.Grant.Revoked || !t.UserOK || time.Now().After(t.Expires) || t.Grant.Resource != s.Resource() {
-		return nil, auth.ErrInvalidToken
+	switch {
+	case err != nil || t == nil || t.Kind != "access" || t.Grant.Revoked || t.Grant.Resource != s.Resource():
+		return nil, bad("unknown or disconnected access token; sign in again")
+	case !t.UserOK:
+		return nil, bad("the user this sign-in belongs to is disabled")
+	case time.Now().After(t.Expires):
+		return nil, bad("access token expired; refresh it or sign in again")
 	}
 	go s.S.TouchGrant(t.Grant.ID)
 	return &auth.TokenInfo{UserID: t.Grant.ClientName, Expiration: t.Expires, Scopes: []string{"mcp"},
-		Extra: map[string]any{"key_id": "oauth-" + strings.ToLower(t.Grant.ID), "owner": t.Grant.UserID, "oauth": true}}, nil
+		Extra: map[string]any{"key_id": "oauth-" + strings.ToLower(t.Grant.ID), "owner": t.Grant.UserID, "oauth": true,
+			"services": t.Grant.Services, "read_only": t.Grant.ReadOnly}}, nil
+}
+
+// limits are what the user chose on the consent page.
+type limits struct {
+	services []string // nil: every service, including ones added later
+	readOnly bool
+}
+
+// chosenLimits reads the consent form. Only services the user had when the
+// page was shown count; unticking any of them, or "later", limits the grant.
+func chosenLimits(f url.Values, had []string) limits {
+	l := limits{readOnly: f.Get("read_only") == "on"}
+	picked := []string{}
+	for _, id := range f["svc"] {
+		if slices.Contains(had, id) && !slices.Contains(picked, id) {
+			picked = append(picked, id)
+		}
+	}
+	if f.Get("later") == "on" && len(picked) == len(had) {
+		return l
+	}
+	l.services = picked
+	return l
 }

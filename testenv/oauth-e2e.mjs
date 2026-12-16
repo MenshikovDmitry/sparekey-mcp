@@ -47,10 +47,10 @@ if (step === 'start') {
   const c = new Client({ name: 'e2e', version: '1' });
   await c.connect(transport());
   const tools = (await c.listTools()).tools.map((x) => x.name);
-  check('lists tools', tools.includes('http_request') && tools.includes('list_services'), tools);
+  check('lists tools', tools.includes('http_get') && tools.includes('list_services'), tools);
   const svcs = text(await c.callTool({ name: 'list_services', arguments: {} }));
   check('sees its user\'s services', /notes/.test(svcs), svcs);
-  const r = await c.callTool({ name: 'http_request', arguments: { service: 'notes', method: 'GET', path: '/notes/2' } });
+  const r = await c.callTool({ name: 'http_get', arguments: { service: 'notes', path: '/notes/2' } });
   check('per-key limits do not apply to OAuth', !r.isError, text(r));
   await c.close();
   // a refreshed token works and the old refresh token is spent
@@ -72,9 +72,9 @@ if (step === 'start') {
   // the agent key, limited to GET /notes/1 on notes by the UI test
   const c = new Client({ name: 'e2e', version: '1' });
   await c.connect(new StreamableHTTPClientTransport(new URL(MCP), { requestInit: { headers: { Authorization: 'Bearer ' + process.env.KEY } } }));
-  const r1 = await c.callTool({ name: 'http_request', arguments: { service: 'notes', method: 'GET', path: '/notes/1' } });
+  const r1 = await c.callTool({ name: 'http_get', arguments: { service: 'notes', path: '/notes/1' } });
   check('key allow passes', !r1.isError, text(r1));
-  const r2 = await c.callTool({ name: 'http_request', arguments: { service: 'notes', method: 'GET', path: '/notes/2' } });
+  const r2 = await c.callTool({ name: 'http_get', arguments: { service: 'notes', path: '/notes/2' } });
   check('key limit blocks', r2.isError && /agent key/.test(text(r2)), text(r2));
   await c.close();
 } else {

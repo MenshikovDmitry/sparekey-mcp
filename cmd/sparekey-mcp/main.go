@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"sparekey-mcp/internal/admin"
+	"sparekey-mcp/internal/clients"
 	"sparekey-mcp/internal/core"
 	"sparekey-mcp/internal/mcpsrv"
 	"sparekey-mcp/internal/oauth"
@@ -131,6 +132,9 @@ func main() {
 		}
 		if cfg.mcpURL != "" {
 			as := &oauth.Server{S: st, SSO: cfg.sso, Issuer: cfg.mcpURL, AccessTTL: cfg.accessTTL, RefreshTTL: cfg.refreshTTL, BootstrapUser: adminUser}
+			if os.Getenv("SPAREKEY_OAUTH_CLIENT_METADATA") != "off" {
+				as.Fetch = e.P.PublicClient(10 * time.Second) // CIMD: claude.ai, ChatGPT
+			}
 			as.Routes(mcpMux)
 			mo = mcpsrv.Options{OAuth: as.Verify, ResourceMetadataURL: as.MetadataURL()}
 			adm.OAuthEnabled, adm.MCPURL = true, as.Resource()
@@ -143,10 +147,21 @@ func main() {
 			log.Printf("oauth: MCP clients can sign in at %s (access tokens %s, refresh tokens %s)", as.Resource(), cfg.accessTTL, cfg.refreshTTL)
 		}
 	}
+	if cfg.mcpURL != "" && adm.MCPURL == "" {
+		adm.MCPURL = strings.TrimRight(cfg.mcpURL, "/") + "/mcp"
+	}
+	if w := sameHost(cfg.publicURL, cfg.mcpURL); w != "" {
+		log.Printf("WARNING: %s", w)
+	}
 	mo.AdminURL = cfg.publicURL
 	mo.UploadBase = uploadBase(cmp.Or(strings.TrimSpace(os.Getenv("SPAREKEY_UPLOAD_URL")), cfg.mcpURL), os.Getenv("SPAREKEY_UPLOAD_ALLOW_HTTP") == "true")
 	e.P.Mem = mcpsrv.FileMemory()
 	mcpMux.Handle("/mcp", mcpsrv.Handler(e, mo))
+	if os.Getenv("SPAREKEY_SETUP_PAGE") != "off" {
+		setup := clients.Setup(adm.MCPURL, mo.ResourceMetadataURL)
+		mcpMux.Handle("GET /setup", setup)
+		mcpMux.Handle("GET /setup.json", setup)
+	}
 	mcpMux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 
 	servers := []*http.Server{
@@ -262,4 +277,19 @@ func fileConfig(e *core.Engine) error {
 		return fmt.Errorf("SPAREKEY_FILE_URLS must be public, private or off")
 	}
 	return nil
+}
+
+// sameHost spots SPAREKEY_PUBLIC_URL and SPAREKEY_MCP_PUBLIC_URL pointing
+// at one address: the admin UI and MCP are separate listeners, so a reverse
+// proxy can only serve both there by path, and then the URLs need paths.
+func sameHost(admin, mcp string) string {
+	a, err1 := url.Parse(admin)
+	m, err2 := url.Parse(mcp)
+	if admin == "" || mcp == "" || err1 != nil || err2 != nil || a.Host != m.Host || a.Scheme != m.Scheme {
+		return ""
+	}
+	if strings.Trim(a.Path, "/") == strings.Trim(m.Path, "/") {
+		return fmt.Sprintf("SPAREKEY_PUBLIC_URL and SPAREKEY_MCP_PUBLIC_URL are both %s://%s with no path to tell them apart; the admin UI (:8081) and MCP (:8080) are separate listeners. Use two hostnames, or route by path and put the paths in the URLs.", a.Scheme, a.Host)
+	}
+	return ""
 }

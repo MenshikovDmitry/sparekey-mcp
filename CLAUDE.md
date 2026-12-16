@@ -27,11 +27,12 @@ browser ─▶ admin (API + embedded web UI) ─▶ core / store
 | `internal/rules` | `Canonical` (path check), `NormMethod`, `ValidatePattern`, `Decide` (most specific rule wins, default deny) |
 | `internal/spec` | OpenAPI 3 / Swagger 2 import into operations with param and body summaries |
 | `internal/proxy` | the upstream call: URL building, header allowlists, `_method` refusal, address guard (dial-time IP check), size cap, `Redactor`, error classification (`UpstreamError`, `RequestError`); `files.go`: binary bodies, file URL fetch, multipart building; `memory.go`: the file memory budget; `content.go`: content checks and allowed types; `token.go`: OAuth2 client credentials (fetch, cache, renew once on 401); `session.go`: session login (template, token extraction, renewal, `LoginPath`) |
-| `internal/core` | `Engine`: `Call` (rules, secrets, proxy, audit), `AllowedOps`, `Suggest`, connection probe |
-| `internal/mcpsrv` | the six MCP tools, compact output (`shape.go`), handles for big results, files and upload links (`files.go`), agent-facing errors (`errs.go`) |
+| `internal/core` | `Engine`: `Call` (rules, secrets, proxy, audit), `AllowedOps`, `Suggest`, connection probe; `Limit` in the context (services, read-only) for OAuth grants and keys |
+| `internal/mcpsrv` | the MCP tools (`http_get`, `http_write`, deprecated `http_request` and the rest; a read-only connection gets a server without the write tools), bearer checks with reasons (`requireAuth`), compact output (`shape.go`), handles for big results, files and upload links (`files.go`), agent-facing errors (`errs.go`) |
+| `internal/clients` | `clients.json`: how each MCP client connects. Generates `docs/quickstart.md` (`go generate ./internal/clients`; a test fails when it is stale), feeds the admin Connect panel and `/setup` |
 | `internal/admin` | admin HTTP API, login and sessions, users and connected apps, per-key limits, embedded UI in `web/` (plain JS and CSS, no build step) |
 | `internal/sso` | OpenID Connect sign-in (code + PKCE), who may sign in and who is admin (`Decide`), mapping identities to users; `ssotest` is a fake provider for tests |
-| `internal/oauth` | OAuth authorization server for MCP clients: metadata, dynamic client registration, authorize (through `sso`) and consent, token and refresh rotation, revoke; tokens stored as SHA-256 |
+| `internal/oauth` | OAuth authorization server for MCP clients: metadata, dynamic client registration and client metadata documents (`cimd.go`, fetched through `proxy.PublicClient`), known-client names for consent (`known.go`), authorize (through `sso`) and consent, token and refresh rotation, revoke; tokens stored as SHA-256 |
 | `testenv/` | docker compose test environment: sample API with nasty endpoints, MCP e2e, suggestion e2e, Playwright UI test |
 | `deploy/compose/` | Docker Compose install (tested: up, sealed secrets, Gitea smoke, restart keeps data) |
 | `deploy/kubernetes/` | example manifest (tested on k3s: apply, then create the secret) |
@@ -54,7 +55,7 @@ browser ─▶ admin (API + embedded web UI) ─▶ core / store
 3. **The token never reaches an agent or a log.** Credentials are write-only in
    the admin API. Everything upstream sends back goes through the service's
    `Redactor` (headers, text and binary bodies, before the size cut), and
-   `http_request` runs it once more over the final rendered answer, including
+   the HTTP tools run it once more over the final rendered answer, including
    handle reads. Audit rows hold no bodies and mask secret-looking query
    values. Agent-facing errors carry a kind and a hint, never Go error text
    with addresses.

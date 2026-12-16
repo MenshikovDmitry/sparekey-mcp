@@ -13,8 +13,10 @@ async function connect(key) {
   await c.connect(t);
   return c;
 }
+const route = (a) => { const m = String(a.method || 'GET').toUpperCase(); if (m === 'GET' || m === 'HEAD') { const { method, ...rest } = a; return ['http_get', rest]; } return ['http_write', a]; };
 const call = async (c, args) => {
-  const r = await c.callTool({ name: 'http_request', arguments: args });
+  const [name, a] = route(args);
+  const r = await c.callTool({ name, arguments: a });
   const text = r.content?.[0]?.text || '';
   return { err: !!r.isError, text, json: parse(text) };
 };
@@ -42,7 +44,11 @@ for (const [name, key] of [['no key', null], ['wrong key', 'kh_abc_def'], ['garb
 }
 const c = await connect(process.env.KEY);
 const tools = (await c.listTools()).tools.map((t) => t.name).sort();
-check('lists 6 tools', JSON.stringify(tools) === '["http_request","list_services","search","suggest_paths","suggest_service","upload_url"]', tools.join(','));
+check('lists 8 tools', JSON.stringify(tools) === '["http_get","http_request","http_write","list_services","search","suggest_paths","suggest_service","upload_url"]', tools.join(','));
+{ // the deprecated alias still works
+  const r = await c.callTool({ name: 'http_request', arguments: { service: 'notes', method: 'GET', path: '/notes/1' } });
+  check('http_request alias works', !r.isError, r.content?.[0]?.text?.slice(0, 80));
+}
 
 const ls = (await c.callTool({ name: 'list_services', arguments: {} })).content[0].text;
 check('list_services shows notes', /^\s*notes\t/m.test(ls), ls.slice(0, 120));

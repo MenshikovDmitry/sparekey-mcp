@@ -1,0 +1,157 @@
+{
+  "checked": "2026-12-16",
+  "clients": [
+    {
+      "id": "claude-ai",
+      "name": "claude.ai",
+      "kind": "hosted",
+      "auth": ["oauth"],
+      "where": "claude.ai, Claude Desktop and the Claude mobile apps",
+      "intro": "Claude connects from Anthropic's cloud, so sparekey must be on a public https URL.",
+      "snippets": [
+        {"auth": "oauth", "text": "In claude.ai or Claude Desktop open **Customize > Connectors > Add custom connector**. Name it `sparekey`, paste this URL, click **Connect**, sign in to sparekey and approve.", "lang": "", "code": "{{URL}}"}
+      ],
+      "notes": [
+        "Mobile: add it on the web or in Claude Desktop first. It then shows in the iOS and Android apps.",
+        "On a Team or Enterprise plan an Owner adds custom connectors. See [For admins](#for-admins)."
+      ],
+      "docs": "https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp"
+    },
+    {
+      "id": "chatgpt",
+      "name": "ChatGPT",
+      "kind": "hosted",
+      "auth": ["oauth"],
+      "where": "ChatGPT on the web",
+      "intro": "ChatGPT can't send an API key, so it signs in with OAuth. sparekey must be on a public https URL.",
+      "snippets": [
+        {"auth": "oauth", "text": "Open **Plugins**, click **+**, then **Add custom MCP server**. Paste this URL, pick **OAuth**, create and install it, then sign in to sparekey and approve.", "lang": "", "code": "{{URL}}"}
+      ],
+      "notes": [
+        "ChatGPT asks you to confirm each `http_write` call. `http_get` is marked read-only, so it doesn't.",
+        "On Business and Enterprise, workspace settings decide who may add custom servers."
+      ],
+      "docs": "https://developers.openai.com/api/docs/guides/developer-mode"
+    },
+    {
+      "id": "claude-code",
+      "name": "Claude Code",
+      "kind": "local",
+      "auth": ["oauth", "key"],
+      "key_name": "claude-code-laptop",
+      "snippets": [
+        {"auth": "oauth", "text": "Add it, then type `/mcp` in Claude Code, pick `sparekey` and sign in:", "lang": "sh", "code": "claude mcp add --transport http sparekey {{URL}}"},
+        {"auth": "key", "text": "With an agent key in `SPAREKEY_KEY`, in `.mcp.json` (safe to commit: the key stays in your environment):", "lang": "json", "code": "{\n  \"mcpServers\": {\n    \"sparekey\": {\n      \"type\": \"http\",\n      \"url\": \"{{URL}}\",\n      \"headers\": { \"Authorization\": \"Bearer ${SPAREKEY_KEY}\" }\n    }\n  }\n}"}
+      ],
+      "check": "claude mcp list",
+      "notes": ["With an `Authorization` header set, Claude Code doesn't fall back to OAuth if the key is refused."],
+      "docs": "https://code.claude.com/docs/en/mcp"
+    },
+    {
+      "id": "codex",
+      "name": "Codex",
+      "kind": "local",
+      "auth": ["oauth", "key"],
+      "key_name": "codex-laptop",
+      "where": "Codex CLI, IDE extension and desktop app (all read `~/.codex/config.toml`)",
+      "snippets": [
+        {"auth": "oauth", "text": "Add it and sign in:", "lang": "sh", "code": "codex mcp add sparekey --url {{URL}}\ncodex mcp login sparekey"},
+        {"auth": "key", "text": "With an agent key in `SPAREKEY_KEY`, in `~/.codex/config.toml`:", "lang": "toml", "code": "[mcp_servers.sparekey]\nurl = \"{{URL}}\"\nbearer_token_env_var = \"SPAREKEY_KEY\""}
+      ],
+      "check": "codex mcp list",
+      "docs": "https://learn.chatgpt.com/docs/extend/mcp"
+    },
+    {
+      "id": "cursor",
+      "name": "Cursor",
+      "kind": "local",
+      "auth": ["oauth", "key"],
+      "key_name": "cursor-laptop",
+      "where": "`~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` (one project)",
+      "install": "cursor",
+      "snippets": [
+        {"auth": "oauth", "text": "Leave out `headers` and Cursor asks you to sign in:", "lang": "json", "code": "{ \"mcpServers\": { \"sparekey\": { \"url\": \"{{URL}}\" } } }"},
+        {"auth": "key", "text": "With an agent key in `SPAREKEY_KEY`:", "lang": "json", "code": "{\n  \"mcpServers\": {\n    \"sparekey\": {\n      \"url\": \"{{URL}}\",\n      \"headers\": { \"Authorization\": \"Bearer ${env:SPAREKEY_KEY}\" }\n    }\n  }\n}"}
+      ],
+      "docs": "https://docs.grok.com/build/agents-window/mcp"
+    },
+    {
+      "id": "vscode",
+      "name": "VS Code",
+      "kind": "local",
+      "auth": ["oauth", "key"],
+      "key_name": "vscode-laptop",
+      "where": "GitHub Copilot in VS Code, `.vscode/mcp.json`",
+      "install": "vscode",
+      "snippets": [
+        {"auth": "oauth", "text": "VS Code asks you to sign in on first use:", "lang": "json", "code": "{ \"servers\": { \"sparekey\": { \"type\": \"http\", \"url\": \"{{URL}}\" } } }"},
+        {"auth": "key", "text": "With an agent key. VS Code asks for it once and stores it securely:", "lang": "json", "code": "{\n  \"inputs\": [\n    { \"id\": \"sparekey-key\", \"type\": \"promptString\", \"description\": \"sparekey agent key\", \"password\": true }\n  ],\n  \"servers\": {\n    \"sparekey\": {\n      \"type\": \"http\",\n      \"url\": \"{{URL}}\",\n      \"headers\": { \"Authorization\": \"Bearer ${input:sparekey-key}\" }\n    }\n  }\n}"}
+      ],
+      "notes": ["If nothing happens, your organisation may have turned MCP off (`chat.mcp.access`)."],
+      "docs": "https://code.visualstudio.com/docs/copilot/reference/mcp-configuration"
+    },
+    {
+      "id": "claude-desktop-config",
+      "name": "Claude Desktop (config file)",
+      "kind": "local",
+      "auth": ["key"],
+      "key_name": "claude-desktop",
+      "where": "`claude_desktop_config.json` (macOS `~/Library/Application Support/Claude/`, Windows `%APPDATA%\\Claude\\`)",
+      "intro": "Use the Connectors UI (see claude.ai) when sparekey is public. For a sparekey only your computer can reach, bridge it with `mcp-remote`.",
+      "snippets": [
+        {"auth": "key", "text": "Write `Authorization:${SPAREKEY_AUTH}` with no space: Claude Desktop and Windows split arguments on spaces. Add `--allow-http` only for a plain-http local URL.", "lang": "json", "code": "{\n  \"mcpServers\": {\n    \"sparekey\": {\n      \"command\": \"npx\",\n      \"args\": [\"-y\", \"mcp-remote\", \"{{URL}}\",\n               \"--header\", \"Authorization:${SPAREKEY_AUTH}\"],\n      \"env\": { \"SPAREKEY_AUTH\": \"Bearer kh_...\" }\n    }\n  }\n}"}
+      ],
+      "notes": ["This file holds the key in plain text. Keep it out of backups you share."],
+      "docs": "https://github.com/geelen/mcp-remote"
+    },
+    {
+      "id": "windsurf",
+      "name": "Windsurf",
+      "kind": "local",
+      "auth": ["oauth", "key"],
+      "panel": false,
+      "where": "`~/.config/devin/mcp_config.json` (older versions: `~/.codeium/windsurf/mcp_config.json`)",
+      "snippets": [
+        {"auth": "key", "text": "Leave out `headers` for OAuth:", "lang": "json", "code": "{\n  \"mcpServers\": {\n    \"sparekey\": {\n      \"serverUrl\": \"{{URL}}\",\n      \"headers\": { \"Authorization\": \"Bearer ${env:SPAREKEY_KEY}\" }\n    }\n  }\n}"}
+      ],
+      "notes": ["On Teams and Enterprise, MCP is off until an admin allows it."],
+      "docs": "https://docs.devin.ai/windsurf/plugins/cascade/mcp"
+    },
+    {
+      "id": "gemini-cli",
+      "name": "Gemini CLI",
+      "kind": "local",
+      "auth": ["oauth", "key"],
+      "panel": false,
+      "snippets": [
+        {"auth": "oauth", "text": "Sign-in starts on first use, or run `/mcp auth sparekey`:", "lang": "sh", "code": "gemini mcp add --transport http sparekey {{URL}}"},
+        {"auth": "key", "text": "With an agent key, in `~/.gemini/settings.json`. Use `httpUrl`: `url` means the old SSE transport, which sparekey doesn't speak. This keeps the key in plain text.", "lang": "json", "code": "{\n  \"mcpServers\": {\n    \"sparekey\": {\n      \"httpUrl\": \"{{URL}}\",\n      \"headers\": { \"Authorization\": \"Bearer kh_...\" }\n    }\n  }\n}"}
+      ],
+      "docs": "https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md"
+    },
+    {
+      "id": "other",
+      "name": "Other clients and scripts",
+      "kind": "local",
+      "auth": ["key"],
+      "key_name": "my-agent",
+      "intro": "Anything that speaks Streamable HTTP and can send a header works with the URL and `Authorization: Bearer kh_...`. Check a key from a terminal:",
+      "snippets": [
+        {"auth": "key", "text": "You should see `list_services`, `search`, `http_get`, `http_write` and `suggest_paths`.", "lang": "sh", "code": "curl -s {{URL}} \\\n  -H \"Authorization: Bearer $SPAREKEY_KEY\" \\\n  -H \"Content-Type: application/json\" \\\n  -H \"Accept: application/json, text/event-stream\" \\\n  -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}'"}
+      ],
+      "notes": ["Clients that only run local (stdio) servers can use the `mcp-remote` bridge shown under Claude Desktop."]
+    }
+  ],
+  "others": [
+    {"name": "opencode", "where": "`opencode.json`", "code": "\"mcp\": {\"servers\": {\"sparekey\": {\"type\": \"remote\", \"url\": \"{{URL}}\", \"oauth\": false, \"headers\": {\"Authorization\": \"Bearer {env:SPAREKEY_KEY}\"}}}}"},
+    {"name": "OpenClaw", "where": "`openclaw mcp set sparekey '<json>'`", "code": "{\"url\": \"{{URL}}\", \"transport\": \"streamable-http\", \"headers\": {\"Authorization\": \"Bearer ${SPAREKEY_KEY}\"}}"},
+    {"name": "Hermes Agent", "where": "`~/.hermes/config.yaml`", "code": "mcp_servers: {sparekey: {url: \"{{URL}}\", headers: {Authorization: \"Bearer ${SPAREKEY_KEY}\"}}}"},
+    {"name": "Cline", "where": "`cline_mcp_settings.json`", "code": "{\"mcpServers\": {\"sparekey\": {\"type\": \"streamableHttp\", \"url\": \"{{URL}}\", \"headers\": {\"Authorization\": \"Bearer kh_...\"}}}}"},
+    {"name": "Goose", "where": "`~/.config/goose/config.yaml`", "code": "extensions: {sparekey: {type: streamable_http, uri: \"{{URL}}\", headers: {Authorization: \"Bearer kh_...\"}}}"},
+    {"name": "Zed", "where": "`settings.json`", "code": "\"context_servers\": {\"sparekey\": {\"url\": \"{{URL}}\"}}"},
+    {"name": "LibreChat", "where": "`librechat.yaml`", "code": "mcpServers: {sparekey: {type: streamable-http, url: \"{{URL}}\", requiresOAuth: false, headers: {Authorization: \"Bearer ${SPAREKEY_KEY}\"}}}"},
+    {"name": "Open WebUI", "where": "Admin Settings > External Tools", "code": "Type MCP (Streamable HTTP), URL {{URL}}, auth Bearer, paste the key"},
+    {"name": "n8n", "where": "MCP Client Tool node", "code": "Endpoint {{URL}}, credential Bearer Auth with the key"},
+    {"name": "MCP gateways", "where": "MetaMCP and similar", "code": "Streamable HTTP server, header Authorization: Bearer kh_... (one key per namespace)"}
+  ]
+}

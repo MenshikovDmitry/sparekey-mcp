@@ -4,9 +4,11 @@ A small self-hosted MCP server that lets AI agents call any HTTP API, self-hoste
 
 You add a service in a web UI (just a base URL and a token; an OpenAPI/Swagger spec is optional), let the agent propose the endpoints it needs, approve them with a click, and hand the agent one MCP endpoint. sparekey checks every call against your rules, injects the token server-side, strips anything that could leak it, and writes an audit log.
 
-<p align="center"><img src="docs/how-it-works.svg" alt="An AI agent calls sparekey over MCP, optionally through a gateway such as MetaMCP. sparekey checks rules, injects the token, redacts echoes and writes an audit log, then calls any HTTP API such as Gitea, Firefly III or GitHub. You manage it in a browser." width="100%"></p>
+<p align="center"><img src="docs/how-it-works.svg" alt="Two ways in. Cloud apps such as claude.ai and ChatGPT sign in with OAuth through your identity provider; local and CLI agents such as Claude Code, Codex and Cursor send an agent key. sparekey checks the rules, adds the API token from its vault, redacts echoes and writes an audit log, then calls any HTTP API such as Gitea, Firefly III or GitHub. Credentials never leave sparekey and the APIs. You manage it in a browser." width="100%"></p>
 
-Status: early MVP (v0.1). Single admin user. It has had an internal security review with fuzzing and an attack pass, not an independent audit.
+Status: early (0.x). Several users with single sign-on, OAuth sign-in for claude.ai, ChatGPT and other MCP clients, and agent keys. It has had internal security reviews with fuzzing and attack passes, not an independent audit.
+
+**Connect a client:** [docs/quickstart.md](docs/quickstart.md) has setup for claude.ai, ChatGPT, Claude Code, Codex, Cursor, VS Code and others. A running sparekey serves the same page with its own URL at `/setup`, so an agent can set itself up.
 
 ![Services, each with its latest connection status](docs/screenshots/services.webp)
 
@@ -31,13 +33,15 @@ Status: early MVP (v0.1). Single admin user. It has had an internal security rev
 
 ## What the agent gets
 
-Six MCP tools over Streamable HTTP (stateless, JSON responses):
+MCP tools over Streamable HTTP (stateless, JSON responses):
 
 | tool | what it does |
 |---|---|
 | `list_services` | the services the agent can use, with how many operations are allowed |
 | `search` | the operations it is *allowed* to call. Optional `service`, `path` and `keyword` filters take `*` wildcards; a big service is browsed as a tree of path groups. Also shows what is waiting for your review and what you declined. `wait` (up to 25 s) waits for your review. |
-| `http_request` | `service`, `method`, `path`, optional `query`, `headers`, `body` → status, safe headers, body. `pick` returns part of a JSON body (`data.0:10.name`, or several fields as a table: `data.{id,attributes.name}`; `*` flattens nested lists into one row each: `items.*.lines.*.{sku,qty}`). `tidy` shortens decimal strings and midnight datetimes. |
+| `http_get` | reads: `service`, `path`, optional `query`, `headers` → status, safe headers, body. Marked read-only, so clients such as ChatGPT don't ask before each call. |
+| `http_write` | changes data: `service`, `method` (POST, PUT, PATCH, DELETE), `path`, optional `query`, `headers`, `body`. Marked as able to change data, so clients may ask you first. `http_request` (any method) still works as a deprecated alias and goes away in the next release. |
+| both | `pick` returns part of a JSON body (`data.0:10.name`, or several fields as a table: `data.{id,attributes.name}`; `*` flattens nested lists into one row each: `items.*.lines.*.{sku,qty}`). `tidy` shortens decimal strings and midnight datetimes. |
 | `suggest_paths` | proposes endpoints the API has but you have not allowed yet. They land in the UI for you to allow or decline, one by one. |
 | `suggest_service` | proposes an API you have not set up yet: name, base URL, auth type and the endpoints it needs. You create it in the UI and add the credential there; the agent never sends or sees one. `wait` (up to 25 s) waits for you. |
 | `upload_url` | for agents with a shell: a one-time URL to send a local file to sparekey (`curl -T model.stl <url>`). Gives a file id. |
@@ -172,14 +176,9 @@ Then, whichever you chose: open the admin UI (http://localhost:8081 for Compose 
 
 **Back up the master key.** Without it the stored tokens cannot be decrypted, and sparekey refuses to start with a different key on an existing database.
 
-### Behind MetaMCP (or any MCP gateway)
+### Connecting clients
 
-Add sparekey as a Streamable HTTP server:
-
-- URL: `http://sparekey.sparekey.svc:8080/mcp` (the Service in the example manifest)
-- Header: `Authorization: Bearer kh_…` (the agent key)
-
-Create one agent key per gateway namespace so the audit log tells them apart. sparekey is stateless on the MCP side, so restarting it does not break the gateway's sessions.
+See [docs/quickstart.md](docs/quickstart.md), or **Agent keys > Connect a client** in the UI. An MCP gateway such as MetaMCP works too: add sparekey as a Streamable HTTP server with one agent key per gateway namespace.
 
 ## Users, single sign-on and OAuth
 
@@ -188,18 +187,18 @@ Optional. Without `SPAREKEY_OIDC_ISSUER` sparekey runs as above: one local admin
 - **Sign-in through your identity provider** (any OpenID Connect provider: Authentik, Keycloak, Dex, Google and so on). Code flow with PKCE. Who may sign in: members of `SPAREKEY_OIDC_ALLOWED_GROUPS`, or verified emails at `SPAREKEY_OIDC_ALLOWED_DOMAINS`. Admins: `SPAREKEY_OIDC_ADMIN_GROUPS` or `SPAREKEY_ADMIN_EMAIL`. Anyone else is refused. Roles follow the provider at every sign-in.
 - **Each user has their own** services, credentials, rules, keys, suggestions and audit log. Admins manage accounts (disable, delete) but don't see other users' services.
 - **Upgrading from 0.1:** the existing services and keys go to whoever signs in with `SPAREKEY_ADMIN_EMAIL`. The local password keeps working as a fallback until you set `SPAREKEY_LOCAL_LOGIN=0`.
-- **OAuth for MCP clients** (with `SPAREKEY_MCP_PUBLIC_URL`): clients such as a Claude connector register themselves, send you through the provider's sign-in and a consent page, then get your services with your rules. Access tokens last 24 h and refresh tokens 30 days, rotated on every use. **Connected apps** in the UI lists them; disconnecting stops their tokens at once. `kh_` agent keys keep working alongside.
+- **OAuth for MCP clients** (with `SPAREKEY_MCP_PUBLIC_URL`): claude.ai, ChatGPT, Claude Code, Codex, Cursor, VS Code and other clients register themselves (by client metadata document or dynamic registration), send you through the provider's sign-in and a consent page, where you pick the services the app may use and whether it may only read. The consent page names the app and where it sends you back, and warns about an address sparekey doesn't know. Access tokens last 24 h and refresh tokens 30 days, rotated on every use. **Connected apps** in the UI lists them; disconnecting stops their tokens at once. `kh_` agent keys keep working alongside.
 
 Provider settings: a confidential client, scopes `openid email profile` (plus whatever puts groups in the ID token, often `groups`), and two redirect URIs:
 
 - `<SPAREKEY_PUBLIC_URL>/auth/callback` (admin UI)
 - `<SPAREKEY_MCP_PUBLIC_URL>/oauth/callback` (MCP clients)
 
-For a Claude connector, give it `<SPAREKEY_MCP_PUBLIC_URL>/mcp`. It needs https and has to reach the MCP port from the internet (or wherever the client runs).
+Give clients `<SPAREKEY_MCP_PUBLIC_URL>/mcp`. claude.ai and ChatGPT need https and have to reach the MCP port from the internet. Publish only the MCP port, not the admin one.
 
 ### Per-key limits
 
-A key sees every service unless you limit it (**Agent keys** → the key's service list). On a service page, **Per-key limits** narrows one key further: its deny rules block, and once it has allow rules there, only those paths get through. The service rules stay the ceiling, so a key rule never allows more. A suggestion records the key that made it; if the service already allows the path, you can allow it for that key only. Limits apply to `kh_` keys, not to OAuth clients.
+A key sees every service unless you limit it (**Agent keys** → the key's service list), where you can also make it read only: it then gets no write tools and only GET and HEAD calls go through. On a service page, **Per-key limits** narrows one key further: its deny rules block, and once it has allow rules there, only those paths get through. The service rules stay the ceiling, so a key rule never allows more. A suggestion records the key that made it; if the service already allows the path, you can allow it for that key only. Per-key rules apply to `kh_` keys. An OAuth app gets the services and read-only choice picked on its consent page.
 
 ## Configuration
 
@@ -244,6 +243,8 @@ Single sign-on and OAuth (all optional; see the section above):
 | `SPAREKEY_LOCAL_LOGIN` | on | `0` = no password sign-in, single sign-on only |
 | `SPAREKEY_OAUTH_ACCESS_TTL` | `24h` | OAuth access token lifetime |
 | `SPAREKEY_OAUTH_REFRESH_TTL` | `720h` | OAuth refresh token lifetime (rotated on use) |
+| `SPAREKEY_OAUTH_CLIENT_METADATA` | on | `off` = don't fetch client metadata documents (claude.ai and ChatGPT sign in that way; dynamic registration still works) |
+| `SPAREKEY_SETUP_PAGE` | on | `off` = don't serve `/setup` and `/setup.json` on the MCP listener |
 
 ## Security details
 

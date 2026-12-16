@@ -16,7 +16,7 @@ import (
 func TestSuggestServiceReviewLinkAndWait(t *testing.T) {
 	e, _, _ := fileRig(t)
 	ct, st := mcp.NewInMemoryTransports()
-	srv := newServer(e, Options{AdminURL: "https://sparekey.example.com"})
+	srv := newServer(e, Options{AdminURL: "https://sparekey.example.com"}, false)
 	ss, err := srv.Connect(context.Background(), st, nil)
 	if err != nil {
 		t.Fatal(err)

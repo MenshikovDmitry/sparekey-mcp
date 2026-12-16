@@ -217,3 +217,30 @@ func fetchErr(err error, timeout time.Duration) error {
 	}
 	return &RequestError{Kind: "bad_request", Hint: "could not fetch the file URL (" + strings.ReplaceAll(ue.Kind, "_", " ") + ")"}
 }
+
+// PublicClient makes requests to public addresses only (no private, loopback,
+// link-local or metadata addresses, checked at dial time), follows no
+// redirects and gives up after timeout. sparekey uses it for documents it
+// fetches on a stranger's word, such as OAuth client metadata.
+func (p *Proxy) PublicClient(timeout time.Duration) *http.Client {
+	dialer := &net.Dialer{Timeout: timeout, Control: func(_, address string, _ syscall.RawConn) error {
+		host, _, err := net.SplitHostPort(address)
+		if err != nil {
+			return err
+		}
+		ip := net.ParseIP(host)
+		if ip == nil {
+			return errors.New("dial target is not an IP")
+		}
+		if err := p.ipAllowed(ip, false); err != nil {
+			return &blockedAddr{err.Error()}
+		}
+		return nil
+	}}
+	return &http.Client{
+		Transport: &http.Transport{Proxy: nil, DialContext: dialer.DialContext, ForceAttemptHTTP2: true,
+			TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: p.fetchRoots}, TLSHandshakeTimeout: timeout},
+		Timeout:       timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
