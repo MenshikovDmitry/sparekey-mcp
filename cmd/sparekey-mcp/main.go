@@ -112,7 +112,7 @@ func main() {
 		log.Fatal(err)
 	}
 	adm := &admin.Server{E: e, RequireEncrypted: os.Getenv("SPAREKEY_REQUIRE_ENCRYPTED_SECRETS") == "1",
-		CookieSecure: env("SPAREKEY_COOKIE_SECURE", "auto"), LocalLogin: cfg.local, BootstrapUser: adminUser, PublicURL: cfg.publicURL}
+		CookieSecure: env("SPAREKEY_COOKIE_SECURE", "auto"), LocalLogin: cfg.local, SSOName: cfg.ssoName, SSOIcon: cfg.ssoIcon, BootstrapUser: adminUser, PublicURL: cfg.publicURL}
 
 	mcpMux := http.NewServeMux()
 	if v, err := strconv.Atoi(os.Getenv("SPAREKEY_MAX_OUTPUT_CHARS")); err == nil && v >= 1000 {

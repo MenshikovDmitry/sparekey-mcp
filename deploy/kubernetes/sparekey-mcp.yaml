@@ -44,6 +44,7 @@ spec:
             # - { name: SPAREKEY_MCP_PUBLIC_URL, value: "https://sparekey-mcp.example.com" }   # OAuth for MCP clients
             # - { name: SPAREKEY_OIDC_ISSUER, value: "https://auth.example.com/application/o/sparekey/" }
             # - { name: SPAREKEY_OIDC_CLIENT_ID, value: "sparekey" }
+            # - { name: SPAREKEY_OIDC_PROVIDER_NAME, value: "Authentik" }
             # - { name: SPAREKEY_OIDC_CLIENT_SECRET_FILE, value: /run/secrets/sparekey-mcp/oidc_client_secret }
             # - { name: SPAREKEY_OIDC_ALLOWED_GROUPS, value: "sparekey-users" }
             # - { name: SPAREKEY_OIDC_ADMIN_GROUPS, value: "sparekey-admins" }

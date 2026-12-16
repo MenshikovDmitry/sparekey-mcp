@@ -11,7 +11,11 @@ import (
 )
 
 func (s *Server) authConfig(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]bool{"sso": s.SSO != nil, "local": s.LocalLogin})
+	out := map[string]any{"sso": s.SSO != nil, "local": s.LocalLogin}
+	if s.SSO != nil {
+		out["provider"] = s.ssoButton()
+	}
+	writeJSON(w, 200, out)
 }
 
 const ssoCookie = "kh_sso"

@@ -45,6 +45,8 @@ type Server struct {
 	SSO              *sso.Provider
 	PublicURL        string // where the admin UI is reached, for the sign-in callback
 	LocalLogin       bool   // allow user name and password sign-in
+	SSOName          string // the identity provider, as the sign-in button names it
+	SSOIcon          string // its logo, a key of providerIcons; "" for the generic one
 	BootstrapUser    string // the local admin; the admin email's first SSO sign-in takes it over
 	OAuthEnabled     bool   // MCP clients can connect with OAuth (shows Connected apps)
 	OAuthReason      string // why OAuth is off, when it is

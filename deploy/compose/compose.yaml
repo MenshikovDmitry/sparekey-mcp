@@ -23,6 +23,7 @@ services:
       # SPAREKEY_MCP_PUBLIC_URL: https://sparekey-mcp.example.com   # OAuth for MCP clients
       # SPAREKEY_OIDC_ISSUER: https://auth.example.com/application/o/sparekey/
       # SPAREKEY_OIDC_CLIENT_ID: sparekey
+      # SPAREKEY_OIDC_PROVIDER_NAME: Authentik   # the sign-in button: "Sign in with Authentik"
       # SPAREKEY_OIDC_CLIENT_SECRET_FILE: /run/secrets/oidc_client_secret
       # SPAREKEY_OIDC_ALLOWED_GROUPS: sparekey-users
       # SPAREKEY_OIDC_ADMIN_GROUPS: sparekey-admins

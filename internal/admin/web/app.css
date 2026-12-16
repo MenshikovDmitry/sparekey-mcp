@@ -208,3 +208,32 @@ tbody tr:hover td{background:rgba(34,211,238,.035)}
 .access tr.edit td{background:var(--well)}
 .editor{display:flex;flex-direction:column;gap:10px;padding:8px 4px}
 .editor .svcs{display:flex;gap:6px 16px;flex-wrap:wrap}
+
+/* sign-in */
+body.signin header{display:none}
+body.signin #main{max-width:none;padding:0}
+.signin-wrap{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:32px 16px;
+  background:radial-gradient(600px 400px at 50% 38%,rgba(34,211,238,.10),transparent 70%)}
+.signin-wrap .brand{text-align:center;margin-bottom:22px}
+.signin-wrap .mark{width:64px;height:64px;filter:drop-shadow(0 0 14px rgba(34,211,238,.45))}
+.signin-wrap .word{font-size:28px;font-weight:600;letter-spacing:.2px;margin-top:6px}
+.signin-wrap .brand p{margin:4px 0 0;color:var(--mut);font-size:var(--fs-lg)}
+.signin-wrap .box{display:block;width:100%;max-width:400px;margin:0;padding:28px 28px 26px}
+.signin-wrap h1{font-size:var(--fs-xl);font-weight:600;margin:0 0 18px}
+.signin-wrap .btn.sso{display:flex;align-items:center;justify-content:center;gap:12px;height:48px;border-radius:12px;width:100%;
+  background:var(--grad);color:#04121f;font-weight:600;font-size:15px;text-decoration:none;box-shadow:0 0 12px rgba(34,211,238,.35)}
+.signin-wrap .btn.sso:hover{filter:brightness(1.08)}
+.signin-wrap .btn.sso:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.signin-wrap .badge{display:grid;place-items:center;width:30px;height:30px;border-radius:8px;background:#fff;flex:none}
+.signin-wrap .badge svg{width:18px;height:18px}
+.signin-wrap .or{display:flex;align-items:center;gap:12px;margin:22px 0 6px;color:var(--dim);font-size:var(--fs-sm)}
+.signin-wrap .or::before,.signin-wrap .or::after{content:"";flex:1;height:1px;background:var(--line)}
+.signin-wrap form{display:flex;flex-direction:column}
+.signin-wrap label{color:var(--mut);font-size:var(--fs-sm);margin:12px 0 6px}
+.signin-wrap input{height:44px;font-size:16px;padding:0 12px;width:100%}
+.signin-wrap input[aria-invalid=true]{border-color:var(--rose);box-shadow:0 0 0 3px rgba(251,113,133,.15)}
+.signin-wrap button.wide{width:100%;height:44px;margin-top:18px;font-size:15px;border-radius:10px}
+.signin-wrap .err{margin-top:12px;padding:9px 12px;border-radius:10px;color:var(--rose);background:rgba(251,113,133,.08);border:1px solid rgba(251,113,133,.3);font-size:var(--fs-sm)}
+.signin-wrap .foot{margin-top:22px;color:var(--dim);font-size:var(--fs-sm)}
+.signin-wrap .foot a{color:var(--mut)}
+@media (max-width:480px){.signin-wrap{justify-content:flex-start;padding-top:48px}.signin-wrap .box{display:block;padding:22px 18px}}
