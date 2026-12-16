@@ -15,6 +15,8 @@ export const collections = {
 				spec: z.string().optional(),
 				tested: z.string().optional(),
 				status: z.enum(['tested', 'community', 'untested']).optional(),
+				// Ids from src/data/logos.ts, shown on the Services cards.
+				logos: z.array(z.string()).optional(),
 			}),
 		}),
 	}),

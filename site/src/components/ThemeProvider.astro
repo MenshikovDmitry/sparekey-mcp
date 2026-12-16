@@ -1,0 +1,20 @@
+{/* Dark by default, like sparekey's admin UI. A theme the reader picked
+    (Light, Dark or Auto) is kept. Inlined to avoid a flash of the wrong theme. */}
+<script is:inline>
+	(() => {
+		const ls = typeof localStorage !== 'undefined' ? localStorage : null;
+		// null: never picked. '' is how the picker stores Auto.
+		let stored = ls && ls.getItem('starlight-theme');
+		if (ls && stored === null) {
+			stored = 'dark';
+			ls.setItem('starlight-theme', stored);
+		}
+		const theme =
+			stored === 'light' || stored === 'dark'
+				? stored
+				: window.matchMedia('(prefers-color-scheme: light)').matches
+					? 'light'
+					: 'dark';
+		document.documentElement.dataset.theme = theme;
+	})();
+</script>

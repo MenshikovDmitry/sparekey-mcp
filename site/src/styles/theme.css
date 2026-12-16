@@ -57,3 +57,12 @@
 }
 .status.tested { color: var(--sk-lime); }
 .status.untested { color: var(--sk-orange); }
+/* A smaller logo on the home page, so the tagline leads. */
+.hero > img {
+	width: min(40%, 9rem) !important;
+}
+@media (min-width: 50rem) {
+	.hero > img {
+		width: min(100%, 13rem) !important;
+	}
+}

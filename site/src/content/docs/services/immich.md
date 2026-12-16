@@ -4,6 +4,7 @@ description: Agent searches your library and manages albums, without seeing the 
 service: Immich
 auth: API key in a header (x-api-key)
 spec: published by Immich; see the Immich developer docs
+logos: [immich]
 status: untested
 ---
 
@@ -34,6 +35,8 @@ Two locks: key permissions + sparekey rules.
 
 Import Immich's OpenAPI spec under **API spec**.
 
+Immich on your LAN? See [Apps on your LAN](../any-api/#apps-on-your-lan).
+
 ## Suggested rules
 
 ```
@@ -51,7 +54,7 @@ GET  /people/{id}/thumbnail       → deny
 POST /shared-links                → deny
 ```
 
-Explicit denies beat a later `GET /assets/**` (more specific wins).
+These denies still win if you also allow `GET /assets/**`: the more specific rule wins, whatever the order.
 
 ## Gotchas
 

@@ -24,7 +24,10 @@ export default defineConfig({
 			editLink: { baseUrl: `${repo}/edit/main/site/` },
 			lastUpdated: true,
 			customCss: ['./src/styles/theme.css'],
-			components: { PageTitle: './src/components/PageTitle.astro' },
+			components: {
+				PageTitle: './src/components/PageTitle.astro',
+				ThemeProvider: './src/components/ThemeProvider.astro',
+			},
 			head: [
 				{ tag: 'link', attrs: { rel: 'alternate', type: 'text/plain', href: `${base}/llms.txt`, title: 'llms.txt' } },
 			],
