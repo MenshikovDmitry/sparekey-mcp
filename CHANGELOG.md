@@ -4,6 +4,10 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Security
+
+- File-URL fetches (`body_file`/`form_files` with an https URL) no longer reveal why a fetch failed. The agent picks the URL, so the old messages (the exact HTTP status, connection refused, DNS failure) were an SSRF scanner and status oracle, worse under `SPAREKEY_FILE_URLS=private` where fetches reach the LAN. Every non-200 and every network failure now gives one message; only the address guard, which fires on the URL before any connection, is still named.
+
 ### Added
 - OAuth sign-in for claude.ai and ChatGPT: clients that identify with a client metadata document (an https `client_id`) sign in without registering first. sparekey fetches the document over the public internet only, with no redirects, 32 KB at most, and caches it for an hour. `SPAREKEY_OAUTH_CLIENT_METADATA=off` turns this off.
 - `offline_access` scope, and a checked `resource` parameter: a token asked for another resource is refused.

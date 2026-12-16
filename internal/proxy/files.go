@@ -130,7 +130,9 @@ func (p *Proxy) FetchFile(ctx context.Context, raw string) (*File, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return nil, &RequestError{Kind: "bad_request", Hint: fmt.Sprintf("the file URL answered HTTP %d", resp.StatusCode)}
+		// A generic message, not the status code: an agent picks the URL, so
+		// a precise code would turn file fetches into an SSRF status oracle.
+		return nil, errFetchFailed
 	}
 	if resp.ContentLength > p.fileCap() {
 		return nil, &RequestError{Kind: "too_large", Hint: fmt.Sprintf("file over the %d MB limit", p.fileCap()>>20)}
@@ -206,16 +208,24 @@ func Multipart(parts []Part) ([]byte, string, error) {
 	return b.Bytes(), w.FormDataContentType(), nil
 }
 
+// errFetchFailed is the one answer an agent gets when a file URL does not
+// yield a file. It never says why (status code, refused, DNS, unreachable),
+// because the agent chooses the URL: a precise reason would let it scan the
+// network and read internal HTTP status codes through the file fetch.
+var errFetchFailed = &RequestError{Kind: "bad_request", Hint: "could not fetch the file URL (no file was returned)"}
+
 func fetchErr(err error, timeout time.Duration) error {
 	var re *RequestError
 	if errors.As(err, &re) {
 		return re
 	}
-	ue := classify(err, timeout, nil)
-	if ue.Kind == "blocked_address" {
+	// The address guard's refusal is safe to name: it fires on the URL the
+	// agent gave, before any connection, and tells it nothing about a
+	// reachable host. Everything else collapses to one message.
+	if ue := classify(err, timeout, nil); ue.Kind == "blocked_address" {
 		return &RequestError{Kind: "refused", Hint: "the file URL points at a blocked address; sparekey only fetches files from public addresses"}
 	}
-	return &RequestError{Kind: "bad_request", Hint: "could not fetch the file URL (" + strings.ReplaceAll(ue.Kind, "_", " ") + ")"}
+	return errFetchFailed
 }
 
 // PublicClient makes requests to public addresses only (no private, loopback,

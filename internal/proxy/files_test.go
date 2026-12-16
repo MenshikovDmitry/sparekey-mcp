@@ -197,6 +197,65 @@ func TestFetchFile(t *testing.T) {
 	}
 }
 
+// The agent chooses a file URL, so a failed fetch must not reveal whether a
+// host answered, what status it gave, or whether a port was open: that would
+// be an SSRF scanner and status oracle. Every non-200 and every network
+// failure gives the same message; only the address guard (which fires on the
+// URL itself, before any connection) is named.
+func TestFetchFileNoOracle(t *testing.T) {
+	var status int
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(status)
+	}))
+	defer srv.Close()
+	p := newP()
+	p.fetchRoots = srv.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs
+	ctx := context.Background()
+
+	var re *RequestError
+	msg := func(code int) string {
+		status = code
+		_, err := p.FetchFile(ctx, srv.URL+"/x")
+		if !errors.As(err, &re) {
+			t.Fatalf("HTTP %d: want RequestError, got %v", code, err)
+		}
+		return re.Hint
+	}
+	want := msg(401)
+	for _, code := range []int{403, 404, 500, 302} {
+		if got := msg(code); got != want {
+			t.Fatalf("HTTP %d leaks a distinct message: %q vs %q", code, got, want)
+		}
+	}
+	for _, s := range []string{"40", "41", "42", "43", "44", "45", "50", "HTTP", "status", "401", "404", "500"} {
+		if strings.Contains(want, s) {
+			t.Fatalf("non-200 message leaks the status: %q", want)
+		}
+	}
+	// A connection failure (nothing listening) gives the same message, so an
+	// agent can't tell a closed port from an HTTP error.
+	srv.Close()
+	_, err := p.FetchFile(ctx, srv.URL+"/x")
+	if !errors.As(err, &re) {
+		t.Fatalf("connection failure: want RequestError, got %v", err)
+	}
+	if re.Hint != want {
+		t.Fatalf("closed port distinguishable from HTTP error: %q vs %q", re.Hint, want)
+	}
+	for _, s := range []string{"refused", "connection", "dns", "reset", "unreachable", "timeout", "network"} {
+		if strings.Contains(re.Hint, s) {
+			t.Fatalf("network failure message leaks the cause: %q", re.Hint)
+		}
+	}
+	// The address guard is still named: it reveals nothing about a reachable
+	// host, and tells the user to fix the service's settings.
+	p.AllowLoopback = false
+	p.FetchMode = "private"
+	if _, err := p.FetchFile(ctx, "https://127.0.0.1:1/x"); !errors.As(err, &re) || re.Kind != "refused" {
+		t.Fatalf("blocked address: %v", err)
+	}
+}
+
 func TestFetchPrivateBlocked(t *testing.T) {
 	p := newP()
 	for _, ip := range []string{"10.0.0.1", "192.168.1.1", "169.254.169.254"} {
