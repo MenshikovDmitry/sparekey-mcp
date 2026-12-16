@@ -110,8 +110,7 @@ func TestBinaryBodyRedacted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, _ := base64.StdEncoding.DecodeString(resp.Body)
-	if resp.BodyEncoding != "base64" || bytes.Contains(raw, []byte(tok)) || !resp.Redacted {
+	if resp.BodyEncoding != "binary" || resp.Body != "" || bytes.Contains(resp.Raw, []byte(tok)) || !resp.Redacted {
 		t.Errorf("binary body leaked the token")
 	}
 }

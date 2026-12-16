@@ -104,3 +104,32 @@ func TestMigrate01UserBecomesAdmin(t *testing.T) {
 		t.Fatal("same identity created twice")
 	}
 }
+
+// Schema 4 adds the per-service file settings, off and open by default.
+func TestMigrateFileSettings(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "s.db")
+	db, err := sql.Open("sqlite", "file:"+p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations[:3] {
+		if _, err := db.Exec(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Exec(`PRAGMA user_version=3`)
+	db.Close()
+	s, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.DB.Close()
+	svc := &Service{Name: "old", BaseURL: "https://api.example.com", AuthType: "none"}
+	if err := s.SaveService(svc); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Service("", "old")
+	if err != nil || got == nil || got.FileURLs || got.FileTypes != "" {
+		t.Fatalf("after migration: %+v %v", got, err)
+	}
+}

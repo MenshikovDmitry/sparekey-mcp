@@ -471,6 +471,12 @@ func (s *Server) saveService(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, err)
 		return
 	}
+	ft, err := proxy.NormTypes(v.FileTypes)
+	if err != nil {
+		fail(w, 400, fmt.Errorf("file_types: %w", err))
+		return
+	}
+	v.FileTypes = ft
 	if err := s.E.S.SaveService(v); err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			err = errors.New("a service with that name exists")

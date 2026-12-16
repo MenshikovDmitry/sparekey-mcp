@@ -5,6 +5,11 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 ## [Unreleased]
 
 ### Added
+- Files and images. Image answers come back as MCP image content; other binary answers are kept by sparekey and the agent gets a file id with name, type, size and SHA-256. `http_request` sends files with `body_file` (a file id or an https URL sparekey downloads) or as `multipart/form-data` with `form` and `form_files`. New tool `upload_url` gives agents with a shell a one-time link to upload a local file. New settings `SPAREKEY_MAX_FILE_MB`, `SPAREKEY_FILE_STORE_MB`, `SPAREKEY_MAX_IMAGE_KB`, `SPAREKEY_FILE_URLS` and `SPAREKEY_UPLOAD_URL`.
+- `testenv/files-e2e.mjs`: downloads, images, uploads and file URLs end to end.
+- tus resumable uploads: the `Tus-Resumable` and `Upload-*` request headers pass, and the tus response headers (`Upload-Offset`, `Upload-Expires` and others) come back.
+- `http_request` lists request headers it did not send (`dropped_headers`), so a refused header no longer looks like an API bug.
+- `search` shows a vendor JSON type the API answers with (`accept(...)`), the request body type when it is not plain JSON (`content_type(...)`), required header parameters, and `body(file)` for raw file bodies.
 - Users and single sign-on through any OpenID Connect provider (code flow with PKCE). Access by groups or email domains, admins by group or email; roles follow the provider at each sign-in. Each user has their own services, credentials, rules, keys, suggestions and audit log. Admins can disable or delete accounts.
 - OAuth for MCP clients (`SPAREKEY_MCP_PUBLIC_URL`): dynamic client registration, PKCE S256, consent page, access tokens (24 h) and rotating refresh tokens (30 days), both configurable. **Connected apps** page to see and disconnect them. `kh_` agent keys keep working.
 - Per-key limits: a key can be limited to some services, and given its own rules on a service that only narrow the service rules. Suggestions record the proposing key and can be allowed for that key only.
@@ -12,8 +17,17 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 - Images for `feat/*` branches, tagged with the branch name.
 - Docker Compose file (`deploy/compose/compose.yaml`) as an install option: non-root, read-only root, no capabilities, ports on localhost.
 - Tab icon for the admin UI.
+- File security settings. Per service: **agents may send files from URLs** (off by default) and a list of allowed file types. New env settings `SPAREKEY_MAX_TRANSFERS` (4) and `SPAREKEY_UPLOAD_ALLOW_HTTP` (off).
+- Every upload through an upload link is in the audit log (service `(upload)`: key, size, type, result), refused ones too.
 
 ### Changed
+- Files are refused when their first bytes contradict their type (an executable or HTML page as an image, a PDF that is really a zip): at upload, after a URL download and before sending.
+- Held files and files in transit share the `SPAREKEY_FILE_STORE_MB` budget, with at most `SPAREKEY_MAX_TRANSFERS` large transfers at once; past that the agent gets a retryable `busy` error instead of memory running out.
+- File URLs are fetched only for a service that allows them and a call its rules allow. `SPAREKEY_FILE_URLS` is now the ceiling for that switch.
+- `upload_url` stays off when `SPAREKEY_UPLOAD_URL` is plain http, unless it is localhost or `SPAREKEY_UPLOAD_ALLOW_HTTP=true`. Upload answers send `Referrer-Policy: no-referrer` as well as `Cache-Control: no-store`.
+- Database schema 4 adds the two per-service file settings. Back up `/data` before upgrading; to roll back, restore it.
+- `http_request`: an HTML error page (over 500 chars) is not shown; its title is in `error.message` and the page stays readable through the handle. A 201 with a `Location` and an empty body is no longer flagged as `empty_body`.
+- `http_request`: binary answers no longer come back as base64 text (`body_encoding: base64`); they are a file id, or an image. An `application/octet-stream` answer that is plain text is shown as text.
 - **Breaking:** database schema 3 (users, OAuth, per-key limits). 0.1 data is kept and goes to the admin. Back up `/data` before upgrading and roll back by restoring it: 0.1.0 doesn't check the schema version and would read per-key rules as service rules.
 - The sign-in page offers single sign-on and/or the local password, whichever is turned on.
 - `http_request`: `*` in `pick` maps over a list and flattens, so nested lists give one row per element (`items.*.lines.*.{sku,qty}`); the description shows that an index after a mapped list applies inside each element.

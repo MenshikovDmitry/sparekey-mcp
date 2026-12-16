@@ -7,6 +7,8 @@ services:
       SPAREKEY_MASTER_KEY_FILE: /run/secrets/master_key
       SPAREKEY_ADMIN_PASSWORD_FILE: /run/secrets/admin_password
       SPAREKEY_COOKIE_SECURE: "false"   # plain http in this test only
+      SPAREKEY_UPLOAD_URL: http://127.0.0.1:8080   # where the test's "shell" reaches the upload URL
+      SPAREKEY_FILE_URLS: private                  # file URLs on the test network (default: public only)
     secrets: [master_key, admin_password]
     volumes: [spdata:/data]
     ports: ["127.0.0.1:8080:8080", "127.0.0.1:8081:8081"]

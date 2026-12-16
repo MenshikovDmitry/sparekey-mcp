@@ -28,6 +28,9 @@ services:
       # SPAREKEY_OIDC_ADMIN_GROUPS: sparekey-admins
       # SPAREKEY_ADMIN_EMAIL: you@example.com   # takes over the 0.1 data
       # SPAREKEY_LOCAL_LOGIN: "0"               # once single sign-on works
+      # Files (see README, Files and images):
+      # SPAREKEY_MAX_FILE_MB: "50"
+      # SPAREKEY_UPLOAD_URL: https://sparekey-mcp.example.com   # for upload_url (agents with a shell)
     secrets: [master_key, admin_password]
     volumes: [sparekey-data:/data]
     ports:
