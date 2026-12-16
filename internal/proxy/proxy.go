@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -51,11 +52,24 @@ var outPrefixes = []string{"Ratelimit-", "X-Ratelimit-"}
 func ValidateExtraHeaders(svc *store.Service) error {
 	for _, h := range svc.ExtraHeaders {
 		l := strings.ToLower(strings.TrimSpace(h))
-		if forbiddenIn[l] || (svc.AuthType == "header" && l == strings.ToLower(svc.AuthName)) {
+		if forbiddenIn[l] || (svc.AuthType == "header" && l == strings.ToLower(svc.AuthName)) ||
+			(svc.AuthType == "session" && svc.Login != nil && svc.Login.SendAs == "header" && l == strings.ToLower(svc.Login.SendName)) {
 			return fmt.Errorf("header %q cannot be passed through", h)
 		}
 	}
 	return nil
+}
+
+// reservedQuery reports whether a query parameter carries the credential,
+// so an agent may not set it.
+func reservedQuery(svc *store.Service, k string) bool {
+	switch {
+	case svc.AuthType == "query":
+		return strings.EqualFold(k, svc.AuthName)
+	case svc.AuthType == "session" && svc.Login != nil && svc.Login.SendAs == "query":
+		return strings.EqualFold(k, svc.Login.SendName)
+	}
+	return false
 }
 
 // ValidateBaseURL checks the base URL shape.
@@ -356,27 +370,42 @@ func (p *Proxy) Fetch(ctx context.Context, svc *store.Service, raw string, max i
 	return io.ReadAll(io.LimitReader(resp.Body, max))
 }
 
-// Do sends one request. For an oauth2 service it gets the access token
-// first and, when the API answers 401 to a cached token, renews the token
-// and sends the request once more.
+// Do sends one request. For an oauth2 or session service it gets the
+// token first and, when the API answers that the session ended (401, or the
+// statuses the login lists) to a token that is not brand new, it renews the
+// token and sends the request once more.
 func (p *Proxy) Do(ctx context.Context, svc *store.Service, sec Secrets, r Request) (*Response, error) {
-	if svc.AuthType != "oauth2" {
+	if svc.AuthType != "oauth2" && svc.AuthType != "session" {
 		return p.do(ctx, svc, sec, r)
 	}
-	tok, fresh, err := p.accessToken(ctx, svc, sec, "")
+	t, err := p.accessToken(ctx, svc, sec, "")
 	if err != nil {
 		return nil, err
 	}
-	resp, err := p.do(ctx, svc, withToken(sec, tok), r)
-	if err != nil || resp.Status != http.StatusUnauthorized || fresh {
+	resp, err := p.do(ctx, svc, withToken(sec, t.tok), r)
+	// A token minutes old that is refused has likely ended; one just made
+	// was refused for another reason, and logging in again would not help.
+	if err != nil || !renewStatus(svc, resp.Status) || t.fresh || time.Since(t.got) < minRenewAge {
 		return resp, err
 	}
-	// A 401 means the API acted on nothing, so sending again is safe.
-	tok, _, err = p.accessToken(ctx, svc, sec, tok)
+	// The API refused the call as unauthenticated, so it acted on nothing
+	// and sending again is safe.
+	t, err = p.accessToken(ctx, svc, sec, t.tok)
 	if err != nil {
 		return nil, err
 	}
-	return p.do(ctx, svc, withToken(sec, tok), r)
+	return p.do(ctx, svc, withToken(sec, t.tok), r)
+}
+
+// minRenewAge keeps a service that answers 401 or 403 for other reasons
+// from getting a new login on every call.
+var minRenewAge = 10 * time.Second
+
+func renewStatus(svc *store.Service, status int) bool {
+	if svc.AuthType == "session" && svc.Login != nil && len(svc.Login.RenewOn) > 0 {
+		return slices.Contains(svc.Login.RenewOn, status)
+	}
+	return status == http.StatusUnauthorized
 }
 
 func (p *Proxy) do(ctx context.Context, svc *store.Service, sec Secrets, r Request) (*Response, error) {
@@ -400,7 +429,7 @@ func (p *Proxy) do(ctx context.Context, svc *store.Service, sec Secrets, r Reque
 	}
 	q := url.Values{}
 	for k, vs := range r.Query {
-		if svc.AuthType == "query" && strings.EqualFold(k, svc.AuthName) {
+		if reservedQuery(svc, k) {
 			return nil, &RequestError{Kind: "refused", Hint: fmt.Sprintf("query parameter %q is reserved for the credential", k)}
 		}
 		for _, v := range vs {
@@ -458,6 +487,8 @@ func (p *Proxy) do(ctx context.Context, svc *store.Service, sec Secrets, r Reque
 		req.Header.Set(svc.AuthName, svc.AuthPrefix+sec["token"])
 	case "basic":
 		req.SetBasicAuth(sec["username"], sec["password"])
+	case "session":
+		applySession(req, svc, sec["token"])
 	case "query", "none":
 	default:
 		return nil, fmt.Errorf("unknown auth_type %q", svc.AuthType)

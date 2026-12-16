@@ -211,7 +211,7 @@ func browse(ops []core.AllowedOp, prefix, search string) (string, []core.Allowed
 
 func newServer(e *core.Engine, o Options) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "sparekey", Version: Version}, &mcp.ServerOptions{
-		Instructions: "sparekey calls HTTP APIs the user has set up, with credentials you never see. Start with list_services, find endpoints with search, call them with http_request. If an endpoint you need is not allowed, propose it with suggest_paths; the user approves it in the sparekey UI. Output is compact: lists are tab-separated tables with a header row; columns identical in every row are listed once above as 'same in every row'; strings that look like numbers are quoted. In operations, params read name(in,req) and body{a*,b} lists body fields (* = required); only what the API spec declares is shown.",
+		Instructions: "sparekey calls HTTP APIs the user has set up, with credentials you never see. Start with list_services, find endpoints with search, call them with http_request. If an endpoint you need is not allowed, propose it with suggest_paths, or a whole API with suggest_service; the user approves it in the sparekey UI. Output is compact: lists are tab-separated tables with a header row; columns identical in every row are listed once above as 'same in every row'; strings that look like numbers are quoted. In operations, params read name(in,req) and body{a*,b} lists body fields (* = required); only what the API spec declares is shown.",
 	})
 	mcp.AddTool(s, &mcp.Tool{Name: "list_services", Description: "List the APIs you can call, with how many operations each allows.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
@@ -231,6 +231,20 @@ func newServer(e *core.Engine, o Options) *mcp.Server {
 			for _, v := range svcs {
 				ops, _ := e.AllowedOps(ctx, v, "", "")
 				out = append(out, item{v.Name, v.Description, v.BaseURL, len(ops), len(v.Ops) > 0})
+			}
+			var waiting []string
+			if ps, err := e.S.SuggestedServices(core.Owner(ctx)); err == nil {
+				for _, x := range ps {
+					if x.KeyID == core.KeyID(ctx) {
+						waiting = append(waiting, x.Name)
+					}
+				}
+			}
+			switch {
+			case len(waiting) > 0:
+				return text(obj{{"services", out}, {"proposed_waiting_for_user", strings.Join(waiting, ", ")}}), nil, nil
+			case len(out) == 0:
+				return text(obj{{"services", out}, {"hint", "No services yet. If you know the API you need, propose it with suggest_service; the user sets it up in the sparekey UI."}}), nil, nil
 			}
 			return text(out), nil, nil
 		}))
@@ -259,6 +273,22 @@ func newServer(e *core.Engine, o Options) *mcp.Server {
 			if err != nil {
 				return callErr(err), nil, nil
 			}
+			if svc, _ := e.Service(ctx, in.Service); svc != nil && o.AdminURL != "" && res.Pending > 0 {
+				res.ReviewURL = o.AdminURL + "/#/service/" + svc.ID
+			}
+			return text(res), nil, nil
+		}))
+	mcp.AddTool(s, &mcp.Tool{Name: "suggest_service", Description: "Propose an API the user hasn't set up yet: name, base URL, auth type if known, and the endpoints you need. The user reviews it and adds the credential in the sparekey UI (show them review_url); you never send or see one.",
+		Annotations: &mcp.ToolAnnotations{IdempotentHint: true}},
+		safe(func(ctx context.Context, req *mcp.CallToolRequest, in core.ServiceSuggestInput) (*mcp.CallToolResult, any, error) {
+			res, err := e.SuggestService(ctx, agentName(req), in)
+			if err != nil {
+				return callErr(err), nil, nil
+			}
+			waitForService(ctx, e, res, in.Wait)
+			if res.Status == "pending" && o.AdminURL != "" {
+				res.ReviewURL = o.AdminURL + "/#/proposal/" + res.ID
+			}
 			return text(res), nil, nil
 		}))
 	return s
@@ -269,6 +299,7 @@ type Options struct {
 	OAuth               auth.TokenVerifier // checks OAuth access tokens
 	ResourceMetadataURL string             // sent in WWW-Authenticate on a 401
 	UploadBase          string             // public base URL of this listener, for upload_url
+	AdminURL            string             // public admin UI address, for review links; "" leaves them out
 }
 
 // Handler returns the /mcp handler with bearer auth.

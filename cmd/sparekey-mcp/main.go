@@ -143,6 +143,7 @@ func main() {
 			log.Printf("oauth: MCP clients can sign in at %s (access tokens %s, refresh tokens %s)", as.Resource(), cfg.accessTTL, cfg.refreshTTL)
 		}
 	}
+	mo.AdminURL = cfg.publicURL
 	mo.UploadBase = uploadBase(cmp.Or(strings.TrimSpace(os.Getenv("SPAREKEY_UPLOAD_URL")), cfg.mcpURL), os.Getenv("SPAREKEY_UPLOAD_ALLOW_HTTP") == "true")
 	e.P.Mem = mcpsrv.FileMemory()
 	mcpMux.Handle("/mcp", mcpsrv.Handler(e, mo))

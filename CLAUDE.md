@@ -26,9 +26,9 @@ browser ─▶ admin (API + embedded web UI) ─▶ core / store
 | `internal/store` | SQLite schema and queries: services, credentials, rules (service and per-key), suggestions, declined, discovered (tried) paths, audit, agent keys and their service lists, users, OAuth clients, grants and tokens |
 | `internal/rules` | `Canonical` (path check), `NormMethod`, `ValidatePattern`, `Decide` (most specific rule wins, default deny) |
 | `internal/spec` | OpenAPI 3 / Swagger 2 import into operations with param and body summaries |
-| `internal/proxy` | the upstream call: URL building, header allowlists, `_method` refusal, address guard (dial-time IP check), size cap, `Redactor`, error classification (`UpstreamError`, `RequestError`); `files.go`: binary bodies, file URL fetch, multipart building; `memory.go`: the file memory budget; `content.go`: content checks and allowed types; `token.go`: OAuth2 client credentials (fetch, cache, renew once on 401) |
+| `internal/proxy` | the upstream call: URL building, header allowlists, `_method` refusal, address guard (dial-time IP check), size cap, `Redactor`, error classification (`UpstreamError`, `RequestError`); `files.go`: binary bodies, file URL fetch, multipart building; `memory.go`: the file memory budget; `content.go`: content checks and allowed types; `token.go`: OAuth2 client credentials (fetch, cache, renew once on 401); `session.go`: session login (template, token extraction, renewal, `LoginPath`) |
 | `internal/core` | `Engine`: `Call` (rules, secrets, proxy, audit), `AllowedOps`, `Suggest`, connection probe |
-| `internal/mcpsrv` | the five MCP tools, compact output (`shape.go`), handles for big results, files and upload links (`files.go`), agent-facing errors (`errs.go`) |
+| `internal/mcpsrv` | the six MCP tools, compact output (`shape.go`), handles for big results, files and upload links (`files.go`), agent-facing errors (`errs.go`) |
 | `internal/admin` | admin HTTP API, login and sessions, users and connected apps, per-key limits, embedded UI in `web/` (plain JS and CSS, no build step) |
 | `internal/sso` | OpenID Connect sign-in (code + PKCE), who may sign in and who is admin (`Decide`), mapping identities to users; `ssotest` is a fake provider for tests |
 | `internal/oauth` | OAuth authorization server for MCP clients: metadata, dynamic client registration, authorize (through `sso`) and consent, token and refresh rotation, revoke; tokens stored as SHA-256 |
@@ -49,7 +49,8 @@ browser ─▶ admin (API + embedded web UI) ─▶ core / store
    rule decision.
 2. **Default deny.** No rule, or only a broad rule where a deny is more
    specific, means deny. Suggestions are inert: `suggest_paths` only writes a
-   review list; only the admin UI creates rules.
+   review list (`suggest_service` a proposal); only the admin UI creates rules or services.
+   A service's session login path is denied before any rule is read.
 3. **The token never reaches an agent or a log.** Credentials are write-only in
    the admin API. Everything upstream sends back goes through the service's
    `Redactor` (headers, text and binary bodies, before the size cut), and

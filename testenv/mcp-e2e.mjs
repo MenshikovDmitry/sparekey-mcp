@@ -42,10 +42,10 @@ for (const [name, key] of [['no key', null], ['wrong key', 'kh_abc_def'], ['garb
 }
 const c = await connect(process.env.KEY);
 const tools = (await c.listTools()).tools.map((t) => t.name).sort();
-check('lists 5 tools', JSON.stringify(tools) === '["http_request","list_services","search","suggest_paths","upload_url"]', tools.join(','));
+check('lists 6 tools', JSON.stringify(tools) === '["http_request","list_services","search","suggest_paths","suggest_service","upload_url"]', tools.join(','));
 
 const ls = (await c.callTool({ name: 'list_services', arguments: {} })).content[0].text;
-check('list_services shows notes', /^notes\t/m.test(ls), ls.slice(0, 120));
+check('list_services shows notes', /^\s*notes\t/m.test(ls), ls.slice(0, 120));
 const opsTxt = (await c.callTool({ name: 'search', arguments: { service: 'notes' } })).content[0].text;
 check('search lists only allowed ops', !opsTxt.includes('/admin') && !opsTxt.includes('DELETE') && /GET\t\/notes/.test(opsTxt), opsTxt.slice(0, 200));
 

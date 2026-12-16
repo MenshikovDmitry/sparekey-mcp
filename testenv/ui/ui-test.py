@@ -10,10 +10,10 @@ B = "http://127.0.0.1:8081"
 res = []
 def ok(name, cond, extra=""): res.append(("PASS " if cond else "FAIL ") + name + ("" if cond else "  " + str(extra)))
 
-def suggest(service, paths):
-    """Plays the agent: one suggest_paths call over MCP (stateless JSON mode)."""
+def suggest(service, paths, tool="suggest_paths", args=None):
+    """Plays the agent: one suggest_* call over MCP (stateless JSON mode)."""
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                       "params": {"name": "suggest_paths", "arguments": {"service": service, "paths": paths}}}).encode()
+                       "params": {"name": tool, "arguments": args or {"service": service, "paths": paths}}}).encode()
     rq = urllib.request.Request("http://127.0.0.1:8080/mcp", body, {"Authorization": "Bearer " + os.environ["KEY"],
         "Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
     return urllib.request.urlopen(rq).read().decode()
@@ -100,6 +100,47 @@ with sync_playwright() as p:
     ok("client ID and secret stored, sent sealed", sorted(cc["secrets_set"]) == ["client_id", "client_secret"] and bodies and all("dummy-ui-client" not in b for b in bodies), (cc, bodies))
     pg.click("button:has-text('Check connection')"); pg.wait_for_timeout(2500)
     ok("token failure explained in the check", "access token" in pg.locator(".probe").inner_text(), pg.locator(".probe").inner_text())
+    # An agent proposes a whole service; the review link opens a prefilled form, and
+    # nothing changes until the signed-in user presses Add service.
+    for sv in pg.request.get(B + "/api/services").json():
+        if sv["name"] == "kuma-ui": pg.request.delete(B + "/api/services/" + sv["id"])
+    for x in pg.request.get(B + "/api/service-suggestions").json():
+        if x["name"] == "kuma-ui": pg.request.post(B + f"/api/service-suggestions/{x['id']}/decline")
+    out = suggest("", [], "suggest_service", {"name": "kuma-ui", "base_url": "http://notes-api:9000", "auth_type": "session", "note": "log in with the admin user",
+                                              "paths": [{"method": "GET", "path": "/notes"}, {"method": "POST", "path": "/auth/login"}]})
+    import re
+    m = re.search(r"review_url: (\S+)", json.loads(out)["result"]["content"][0]["text"])
+    ok("suggest_service answers with a review link", m and "/#/proposal/" in m.group(1), out[:400])
+    pg.goto(B + "/#/services"); pg.wait_for_selector("text=Proposed by your agents", timeout=8000); shot("8-proposals", False)
+    ok("proposal listed on the services page", pg.locator(".panel:has-text('Proposed by your agents') >> text=kuma-ui").count() > 0)
+    pg.goto(m.group(1).replace("http://127.0.0.1:8081", B)); pg.wait_for_selector("text=Check the base URL", timeout=8000)
+    ok("review link opens a prefilled form", pg.input_value("input[placeholder='https://api.example.com/v1']") == "http://notes-api:9000" and pg.input_value("input[placeholder=firefly]") == "kuma-ui")
+    ok("opening the link changes nothing", any(x["name"] == "kuma-ui" for x in pg.request.get(B + "/api/service-suggestions").json()))
+    ok("session login fields shown", pg.is_visible("[aria-label='login path']") and not pg.is_visible("input[placeholder='API token']"))
+    pg.fill("[aria-label='login path']", "/auth/login")
+    pg.fill("[aria-label='login body']", '{"user":"{{username}}","pass":"{{password}}"}')
+    pg.fill("[aria-label='login token_key']", "data.token")
+    pg.fill("[aria-label='login send_value']", "Bearer {{token}}")
+    pg.fill("[aria-label='login send_name']", "Authorization"); shot("9-session-form")
+    pg.click("button:has-text('Add service')")
+    try: pg.wait_for_selector("input[placeholder=password]", timeout=10000)
+    except Exception: print("toast:", pg.locator("#toast").inner_text(), pg.url); raise
+    kuma = [x for x in pg.request.get(B + "/api/services").json() if x["name"] == "kuma-ui"]
+    lg = (kuma[0].get("login") or {}) if kuma else {}
+    ok("session service saved with its login", kuma and kuma[0]["auth_type"] == "session" and lg.get("path") == "/auth/login" and lg.get("token_key") == "data.token" and lg.get("send_value") == "Bearer {{token}}" and lg.get("renew_on") == [401], kuma)
+    queued = [(x["method"], x["path"]) for x in pg.request.get(B + f"/api/services/{kuma[0]['id']}/tree").json()["suggested"]]
+    ok("proposal closed, its paths queued, login path left out",
+       not any(x["name"] == "kuma-ui" for x in pg.request.get(B + "/api/service-suggestions").json()) and queued == [("GET", "/notes")], queued)
+    bodies.clear()
+    pg.fill("input[placeholder=username]", "dummy-ui-user")
+    pg.locator("input[placeholder=username] ~ button:has-text('Set')").click(); pg.wait_for_selector("input[placeholder=password]"); pg.wait_for_timeout(600)
+    pg.fill("input[placeholder=password]", "dummy-ui-pass")
+    pg.locator("input[placeholder=password] ~ button:has-text('Set')").click(); pg.wait_for_timeout(800)
+    k = [x for x in pg.request.get(B + "/api/services").json() if x["name"] == "kuma-ui"][0]
+    ok("username and password stored, sent sealed", sorted(k["secrets_set"]) == ["password", "username"] and bodies and all("dummy-ui-" not in b for b in bodies), (k, bodies))
+    pg.click("button:has-text('Check connection')"); pg.wait_for_timeout(2500); shot("10-session-check")
+    ok("login failure explained in the check", "could not log in" in pg.locator(".probe").inner_text(), pg.locator(".probe").inner_text())
+    pg.request.delete(B + "/api/services/" + k["id"])
     shot("2c-oauth2")
     pg.request.delete(B + "/api/services/" + cc["id"])
     pg.goto(B + "/#/service/" + [x for x in pg.request.get(B + "/api/services").json() if x["name"] == "notes-ui"][0]["id"]); pg.wait_for_timeout(800)

@@ -3,10 +3,12 @@ package core
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 	"unicode"
 
+	"sparekey-mcp/internal/proxy"
 	"sparekey-mcp/internal/rules"
 	"sparekey-mcp/internal/store"
 )
@@ -34,10 +36,12 @@ type SuggestSkip struct {
 }
 
 type SuggestResult struct {
-	Service string        `json:"service"`
-	Added   int           `json:"added"`
-	Skipped []SuggestSkip `json:"skipped,omitempty"`
-	Message string        `json:"message"`
+	Service   string        `json:"service"`
+	Added     int           `json:"added"`
+	Pending   int           `json:"-"` // added now or already waiting: worth a review link
+	ReviewURL string        `json:"review_url,omitempty"`
+	Skipped   []SuggestSkip `json:"skipped,omitempty"`
+	Message   string        `json:"message"`
 }
 
 func cleanNote(s string) string {
@@ -138,6 +142,10 @@ func (e *Engine) Suggest(ctx context.Context, agent string, in SuggestInput) (*S
 			continue
 		}
 		seen[m+" "+p] = true
+		if proxy.LoginPath(svc, p) {
+			res.Skipped = append(res.Skipped, SuggestSkip{m, p, loginPathWhy})
+			continue
+		}
 		if r, byKey := dc.decide(m, p); r != nil && r.Effect == rules.Allow {
 			res.Skipped = append(res.Skipped, SuggestSkip{m, p, "already allowed"})
 			continue
@@ -160,6 +168,10 @@ func (e *Engine) Suggest(ctx context.Context, agent string, in SuggestInput) (*S
 		return nil, err
 	}
 	res.Added = added
+	res.Pending = len(ok)
+	if full {
+		res.Pending = added
+	}
 	if dup := len(ok) - added; dup > 0 && !full {
 		res.Skipped = append(res.Skipped, SuggestSkip{"", "", fmt.Sprintf("%d already waiting for review", dup)})
 	}
@@ -174,5 +186,126 @@ func (e *Engine) Suggest(ctx context.Context, agent string, in SuggestInput) (*S
 	a.Path = first
 	a.Rule = fmt.Sprintf("added %d of %d", added, len(in.Paths))
 	e.S.AddAudit(a)
+	return res, nil
+}
+
+// ServiceSuggestInput is a service an agent proposes. It is only a proposal:
+// the user creates the service, and sets its credentials, in the admin UI.
+type ServiceSuggestInput struct {
+	Name        string        `json:"name" jsonschema:"short service name: lowercase a-z, 0-9, - or _ (max 40)"`
+	BaseURL     string        `json:"base_url,omitempty" jsonschema:"the API's base URL, e.g. https://git.example.com/api/v1 (needed to propose; leave out to check on an earlier proposal)"`
+	AuthType    string        `json:"auth_type,omitempty" jsonschema:"how the API authenticates, if you know: bearer, header, query, basic, oauth2, session or none"`
+	Description string        `json:"description,omitempty" jsonschema:"what the service is, in a few words"`
+	DocsURL     string        `json:"docs_url,omitempty" jsonschema:"link to the API docs or OpenAPI spec, if you know one"`
+	Note        string        `json:"note,omitempty" jsonschema:"anything that helps the user set it up, e.g. where to create a token or how its login works (max 200 characters)"`
+	Paths       []SuggestItem `json:"paths,omitempty" jsonschema:"endpoints you need (max 50), as in suggest_paths"`
+	Wait        int           `json:"wait,omitempty" jsonschema:"seconds (max 25) to wait for the user to review it before answering"`
+}
+
+type ServiceSuggestResult struct {
+	ID        string        `json:"-"`
+	Name      string        `json:"name"`
+	Status    string        `json:"status"`
+	ReviewURL string        `json:"review_url,omitempty"`
+	Paths     int           `json:"paths,omitempty"`
+	Skipped   []SuggestSkip `json:"skipped,omitempty"`
+	Message   string        `json:"message"`
+}
+
+var suggestAuth = map[string]bool{"": true, "bearer": true, "header": true, "query": true, "basic": true, "oauth2": true, "session": true, "none": true}
+
+// suggestURL checks a proposed http(s) URL: absolute, no credentials, no
+// fragment. It is shown to the user and used only once they accept it.
+func suggestURL(raw string, query bool) (string, error) {
+	raw = strings.TrimRight(strings.TrimSpace(raw), "/")
+	u, err := url.Parse(raw)
+	if err != nil || len(raw) > 300 || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || u.Fragment != "" || (!query && u.RawQuery != "") ||
+		strings.ContainsFunc(raw, func(r rune) bool { return r <= ' ' || r > '~' }) {
+		return "", fmt.Errorf("must be an absolute http(s) URL with no user, password or #fragment")
+	}
+	return raw, nil
+}
+
+// SuggestService records a proposed service for the user to review. It
+// creates nothing: no service, rule or credential.
+func (e *Engine) SuggestService(ctx context.Context, agent string, in ServiceSuggestInput) (*ServiceSuggestResult, error) {
+	owner := Owner(ctx)
+	name := strings.ToLower(strings.TrimSpace(in.Name))
+	if !store.ValidName(name) {
+		return nil, &Denied{"name: 1-40 characters of a-z, 0-9, - or _"}
+	}
+	if svc, _ := e.S.Service(owner, name); svc != nil {
+		if ok, _ := e.Visible(ctx, svc); !ok {
+			return nil, &Denied{fmt.Sprintf("a service named %q already exists but this agent key can't use it; ask the user", name)}
+		}
+		return &ServiceSuggestResult{Name: name, Status: "created", Message: "This service exists; use it as usual (search shows what is allowed). Propose more endpoints with suggest_paths."}, nil
+	}
+	if strings.TrimSpace(in.BaseURL) == "" {
+		st, id := e.S.SuggestedServiceStatus(owner, name)
+		res := &ServiceSuggestResult{ID: id, Name: name, Status: st}
+		switch st {
+		case "pending":
+			res.Message = "Still waiting for the user's review. Show the user review_url (if given)."
+		case "declined":
+			res.Message = "The user declined a service with this name recently; ask them directly if you really need it."
+		default:
+			return nil, &Denied{fmt.Sprintf("no proposal named %q; to propose one, give base_url too", name)}
+		}
+		return res, nil
+	}
+	base, err := suggestURL(in.BaseURL, false)
+	if err != nil {
+		return nil, &Denied{"base_url " + err.Error() + " or ?query"}
+	}
+	docs := ""
+	if in.DocsURL != "" {
+		if docs, err = suggestURL(in.DocsURL, true); err != nil {
+			return nil, &Denied{"docs_url " + err.Error()}
+		}
+	}
+	at := strings.ToLower(strings.TrimSpace(in.AuthType))
+	if !suggestAuth[at] {
+		return nil, &Denied{"auth_type must be bearer, header, query, basic, oauth2, session or none (or left out)"}
+	}
+	if len(in.Paths) > MaxSuggestPerCall {
+		return nil, &Denied{fmt.Sprintf("at most %d paths; suggest the rest with suggest_paths once the service exists", MaxSuggestPerCall)}
+	}
+	res := &ServiceSuggestResult{Name: name}
+	x := &store.SuggestedService{OwnerID: owner, Name: name, Description: cleanNote(in.Description), BaseURL: base, AuthType: at, DocsURL: docs,
+		Note: cleanNote(in.Note), Agent: agent, KeyID: KeyID(ctx), Paths: []store.Suggested{}}
+	seen := map[string]bool{}
+	for _, p := range in.Paths {
+		m, err := rules.NormMethod(p.Method)
+		if err != nil {
+			res.Skipped = append(res.Skipped, SuggestSkip{p.Method, p.Path, err.Error()})
+			continue
+		}
+		path, err := suggestPath(p.Path)
+		if err != nil {
+			res.Skipped = append(res.Skipped, SuggestSkip{m, p.Path, err.Error()})
+			continue
+		}
+		if !seen[m+" "+path] {
+			seen[m+" "+path] = true
+			x.Paths = append(x.Paths, store.Suggested{Method: m, Path: path, Note: cleanNote(p.Note), Agent: agent, KeyID: KeyID(ctx)})
+		}
+	}
+	res.Status, err = e.S.AddSuggestedService(x)
+	if err != nil {
+		return nil, err
+	}
+	res.ID = x.ID
+	switch res.Status {
+	case "added":
+		res.Status, res.Paths = "pending", len(x.Paths)
+		res.Message = "Proposed. Nothing exists yet: show the user review_url (if given) so they can check the base URL, create the service and add its credential in the sparekey UI. To wait for that, call suggest_service with just the name and wait=25; list_services shows it once created."
+	case "pending":
+		res.Message = "A proposal with this name is already waiting for the user's review; it was left as it was. Show the user review_url (if given)."
+	case "declined":
+		res.Message = "The user declined a service with this name recently; ask them directly if you really need it."
+	case "full":
+		res.Message = fmt.Sprintf("The user has %d proposed services waiting for review; ask them to review those first.", store.MaxSuggestedServices)
+	}
+	e.S.AddAudit(&store.Audit{OwnerID: owner, Agent: agent, Service: name, Method: "SUGGEST", Path: base, Decision: "suggest", Rule: "service " + res.Status})
 	return res, nil
 }

@@ -258,6 +258,55 @@ func waitForReview(ctx context.Context, e *core.Engine, in searchIn) {
 	}
 }
 
+// waitForService waits up to wait seconds for the user to act on a pending
+// service proposal, then says what came of it.
+func waitForService(ctx context.Context, e *core.Engine, res *core.ServiceSuggestResult, wait int) {
+	if res.Status != "pending" || wait <= 0 {
+		return
+	}
+	owner := core.Owner(ctx)
+	settled := func() bool {
+		x, err := e.S.SuggestedServiceByID(owner, res.ID)
+		return err == nil && (x == nil || x.Declined > 0)
+	}
+	if !settled() {
+		select {
+		case waitSlots <- struct{}{}:
+			defer func() { <-waitSlots }()
+		default:
+			return
+		}
+		t := time.NewTimer(time.Duration(min(wait, maxWait)) * time.Second)
+		defer t.Stop()
+		tick := time.NewTicker(2 * time.Second)
+		defer tick.Stop()
+	loop:
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				res.Message = fmt.Sprintf("Still waiting for the user's review after %ds. Show the user review_url (if given); call again with just the name and wait=25 to keep waiting.", min(wait, maxWait))
+				return
+			case <-tick.C:
+				if settled() {
+					break loop
+				}
+			}
+		}
+	}
+	switch x, _ := e.S.SuggestedServiceByID(owner, res.ID); {
+	case x != nil && x.Declined > 0:
+		res.Status, res.Paths, res.Message = "declined", 0, "The user declined this service; ask them directly if you really need it."
+	case x == nil:
+		if svc, _ := e.Service(ctx, res.Name); svc != nil {
+			res.Status, res.Message = "created", "The user created the service. Use it as usual: search shows what is allowed; proposed paths wait for their review (search with wait=25)."
+		} else {
+			res.Status, res.Message = "reviewed", "The user reviewed the proposal, but this agent can't use a service named "+res.Name+" yet; list_services shows what it can use."
+		}
+	}
+}
+
 // waitSlots caps how many search calls may wait for a review at once.
 var waitSlots = make(chan struct{}, 16)
 

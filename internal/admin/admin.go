@@ -214,6 +214,9 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/services/{id}/probe", s.probe)
 	api.HandleFunc("POST /api/services/{id}/suggested/approve", s.approveSuggested)
 	api.HandleFunc("POST /api/services/{id}/suggested/dismiss", s.dismissSuggested)
+	api.HandleFunc("GET /api/service-suggestions", s.listServiceSuggestions)
+	api.HandleFunc("POST /api/service-suggestions/{id}/accept", s.acceptServiceSuggestion)
+	api.HandleFunc("POST /api/service-suggestions/{id}/decline", s.declineServiceSuggestion)
 	api.HandleFunc("GET /api/keys", s.listKeys)
 	api.HandleFunc("POST /api/keys", s.createKey)
 	api.HandleFunc("DELETE /api/keys/{id}", s.revokeKey)
@@ -403,17 +406,7 @@ func (s *Server) getService(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func validName(n string) bool {
-	if n == "" || len(n) > 40 {
-		return false
-	}
-	for _, c := range n {
-		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
-			return false
-		}
-	}
-	return true
-}
+func validName(n string) bool { return store.ValidName(n) }
 
 func (s *Server) saveService(w http.ResponseWriter, r *http.Request) {
 	var in store.Service
@@ -448,7 +441,7 @@ func (s *Server) saveService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, ok := core.SecretFields[v.AuthType]; !ok {
-		fail(w, 400, errors.New("auth_type must be bearer, header, query, basic, oauth2 or none"))
+		fail(w, 400, errors.New("auth_type must be bearer, header, query, basic, oauth2, session or none"))
 		return
 	}
 	if v.AuthType == "oauth2" {
@@ -462,6 +455,16 @@ func (s *Server) saveService(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		v.TokenURL, v.TokenScope, v.TokenAuth = "", "", ""
+	}
+	if v.AuthType == "session" {
+		// The password only ever goes to the base URL's origin, which
+		// the wipe above already guards.
+		if err := proxy.ValidateLogin(v); err != nil {
+			fail(w, 400, err)
+			return
+		}
+	} else {
+		v.Login = nil
 	}
 	if (v.AuthType == "header" || v.AuthType == "query") && strings.TrimSpace(v.AuthName) == "" {
 		fail(w, 400, errors.New("auth_name is required for header and query auth"))
@@ -800,6 +803,10 @@ func (s *Server) check(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]string{"decision": "deny", "why": "path rejected: " + err.Error()})
 		return
 	}
+	if proxy.LoginPath(v, p) {
+		writeJSON(w, 200, map[string]string{"decision": "deny", "why": "the login path is never open to agents"})
+		return
+	}
 	rs, _ := s.E.S.Rules(v.ID)
 	x := rules.Decide(rs, m, p, v.CaseInsensitive)
 	if x == nil {
@@ -807,6 +814,75 @@ func (s *Server) check(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]string{"decision": string(x.Effect), "why": x.Method + " " + x.Pattern})
+}
+
+// Agent-proposed services. Accepting one doesn't create anything: the user
+// creates the service in the usual form (prefilled), then accept moves the
+// proposed paths into that service's review list.
+
+func (s *Server) listServiceSuggestions(w http.ResponseWriter, r *http.Request) {
+	list, err := s.E.S.SuggestedServices(s.owner(r))
+	if err != nil {
+		fail(w, 500, err)
+		return
+	}
+	writeJSON(w, 200, list)
+}
+
+func (s *Server) serviceSuggestion(w http.ResponseWriter, r *http.Request) *store.SuggestedService {
+	x, err := s.E.S.SuggestedServiceByID(s.owner(r), r.PathValue("id"))
+	if err != nil || x == nil {
+		fail(w, 404, errors.New("no such suggestion"))
+		return nil
+	}
+	return x
+}
+
+func (s *Server) acceptServiceSuggestion(w http.ResponseWriter, r *http.Request) {
+	x := s.serviceSuggestion(w, r)
+	if x == nil {
+		return
+	}
+	var in struct {
+		ServiceID string `json:"service_id"`
+		GrantKey  bool   `json:"grant_key"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	svc, err := s.E.S.Service(s.owner(r), in.ServiceID)
+	if err != nil || svc == nil {
+		fail(w, 400, errors.New("create the service first, then accept"))
+		return
+	}
+	paths := x.Paths[:0:0]
+	for _, p := range x.Paths {
+		if !proxy.LoginPath(svc, p.Path) { // never queue the login path for review
+			paths = append(paths, p)
+		}
+	}
+	if len(paths) > 0 {
+		if _, _, err := s.E.S.AddSuggested(svc.ID, x.Agent, x.KeyID, paths); err != nil {
+			fail(w, 500, err)
+			return
+		}
+	}
+	if in.GrantKey && x.KeyID != "" {
+		if err := s.E.S.GrantKeyService(s.owner(r), x.KeyID, svc.ID); err != nil {
+			fail(w, 500, err)
+			return
+		}
+	}
+	s.E.S.DeleteSuggestedService(s.owner(r), x.ID)
+	writeJSON(w, 200, map[string]any{"ok": true, "paths": len(paths)})
+}
+
+func (s *Server) declineServiceSuggestion(w http.ResponseWriter, r *http.Request) {
+	if x := s.serviceSuggestion(w, r); x != nil {
+		s.E.S.DeclineSuggestedService(s.owner(r), x.ID)
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	}
 }
 
 func (s *Server) clearDiscovered(w http.ResponseWriter, r *http.Request) {
