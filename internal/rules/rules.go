@@ -9,7 +9,10 @@
 // Decision: default deny. Among matching rules the most specific wins,
 // compared segment by segment from the left (literal > one-segment > **),
 // then the longer pattern, then an exact method over "*". On a full tie
-// deny wins.
+// the stricter effect wins: deny, then ask, then allow.
+//
+// Ask is allow with a person in the loop: the call waits until the owner
+// approves it in the admin UI.
 package rules
 
 import (
@@ -113,7 +116,22 @@ type Effect string
 const (
 	Allow Effect = "allow"
 	Deny  Effect = "deny"
+	Ask   Effect = "ask"
 )
+
+// Valid reports whether e is a known effect.
+func (e Effect) Valid() bool { return e == Allow || e == Deny || e == Ask }
+
+// Strictness orders effects for tie-breaks: allow < ask < deny.
+func (e Effect) Strictness() int {
+	switch e {
+	case Allow:
+		return 0
+	case Ask:
+		return 1
+	}
+	return 2
+}
 
 type Rule struct {
 	ID      string `json:"id,omitempty"`
@@ -219,7 +237,7 @@ func Decide(rs []Rule, method, canonPath string, caseInsensitive bool) *Rule {
 			continue
 		}
 		c := cmp(spec, bestSpec, r.Method, best.Method)
-		if c > 0 || (c == 0 && r.Effect == Deny) {
+		if c > 0 || (c == 0 && r.Effect.Strictness() > best.Effect.Strictness()) {
 			best, bestSpec = r, spec
 		}
 	}

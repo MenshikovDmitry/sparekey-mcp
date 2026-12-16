@@ -61,6 +61,10 @@ func verifier(s *store.Store, oauth auth.TokenVerifier) auth.TokenVerifier {
 		if k.Revoked {
 			return nil, invalid("agent key revoked; ask the sparekey user for a new one")
 		}
+		if store.Expired(k.Expires) {
+			go s.AuditExpired(k.OwnerID, k.Name, k.ID, "agent key expired")
+			return nil, invalid("agent key expired on " + time.UnixMilli(k.Expires).UTC().Format("2006-01-02") + "; ask the sparekey user to extend it or make a new one")
+		}
 		if !s.ActiveUser(k.OwnerID) {
 			return nil, invalid("the user this agent key belongs to is disabled")
 		}
@@ -343,6 +347,11 @@ func newServer(e *core.Engine, o Options, readOnly bool) *mcp.Server {
 				return uploadURL(e, req, o), nil, nil
 			}))
 	}
+	mcp.AddTool(s, &mcp.Tool{Name: "check_approval", Title: "Check an approval", Description: "Some calls need the user's OK each time and return approval_pending with an approval_id. Check it here (wait up to 25 s for the answer). Once approved, send the exact same call again; it goes through once.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
+		safe(func(ctx context.Context, req *mcp.CallToolRequest, in checkIn) (*mcp.CallToolResult, any, error) {
+			return checkApproval(ctx, e, in), nil, nil
+		}))
 	mcp.AddTool(s, &mcp.Tool{Name: "suggest_paths", Title: "Propose endpoints", Description: "Propose endpoints the API has (from its docs, source or what you know) that are not allowed yet. This only adds them to the user's review list; each stays blocked until the user approves it (paths are reviewed one by one; check search for pending_user_review and declined_by_user).",
 		Annotations: &mcp.ToolAnnotations{IdempotentHint: true}},
 		safe(func(ctx context.Context, req *mcp.CallToolRequest, in core.SuggestInput) (*mcp.CallToolResult, any, error) {

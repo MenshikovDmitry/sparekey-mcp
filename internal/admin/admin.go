@@ -28,6 +28,7 @@ import (
 	"sparekey-mcp/internal/core"
 	"sparekey-mcp/internal/mcpsrv"
 	"sparekey-mcp/internal/proxy"
+	"sparekey-mcp/internal/push"
 	"sparekey-mcp/internal/rules"
 	"sparekey-mcp/internal/seal"
 	"sparekey-mcp/internal/spec"
@@ -51,8 +52,9 @@ type Server struct {
 	OAuthEnabled     bool   // MCP clients can connect with OAuth (shows Connected apps)
 	OAuthReason      string // why OAuth is off, when it is
 	OAuthIssuer      string
-	OAuthCIMD        bool   // client metadata documents (claude.ai, ChatGPT) accepted
-	MCPURL           string // public MCP endpoint, shown in the UI
+	OAuthCIMD        bool           // client metadata documents (claude.ai, ChatGPT) accepted
+	MCPURL           string         // public MCP endpoint, shown in the UI
+	Push             *push.Notifier // browser notifications; nil when off
 
 	mu        sync.Mutex
 	sessions  map[string]session
@@ -196,8 +198,20 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/logout", s.logout)
 	api.HandleFunc("GET /api/auth-config", s.authConfig)
 	api.HandleFunc("GET /api/me", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, map[string]any{"ok": true, "user": s.me(r), "oauth": s.OAuthEnabled, "mcp_url": s.MCPURL})
+		writeJSON(w, 200, map[string]any{"ok": true, "user": s.me(r), "oauth": s.OAuthEnabled, "mcp_url": s.MCPURL, "pending_approvals": s.E.PendingCount(s.owner(r))})
 	})
+	api.HandleFunc("GET /api/approvals", s.listApprovals)
+	api.HandleFunc("POST /api/approvals/{id}/approve", s.decideApproval(true))
+	api.HandleFunc("POST /api/approvals/{id}/deny", s.decideApproval(false))
+	api.HandleFunc("PUT /api/keys/{key}/expiry", s.setExpiry(s.E.S.SetKeyExpires, "key"))
+	api.HandleFunc("PUT /api/grants/{id}/expiry", s.setExpiry(s.E.S.SetGrantExpires, "id"))
+	api.HandleFunc("PUT /api/keys/{key}/name", s.renameKey)
+	api.HandleFunc("PUT /api/grants/{id}/name", s.renameGrant)
+	api.HandleFunc("PUT /api/services/{id}/expiry", s.setExpiry(s.E.S.SetCredExpires, "id"))
+	api.HandleFunc("GET /api/push", s.pushState)
+	api.HandleFunc("POST /api/push/subscribe", s.pushSubscribe)
+	api.HandleFunc("POST /api/push/unsubscribe", s.pushUnsubscribe)
+	api.HandleFunc("POST /api/push/test", s.pushTest)
 	api.HandleFunc("GET /api/users", s.adminOnly(s.listUsers))
 	api.HandleFunc("POST /api/users/{id}/disable", s.adminOnly(s.disableUser))
 	api.HandleFunc("POST /api/users/{id}/enable", s.adminOnly(s.enableUser))
@@ -677,8 +691,8 @@ func cleanRules(in []rules.Rule) ([]rules.Rule, error) {
 		if err := rules.ValidatePattern(x.Pattern); err != nil {
 			return nil, fmt.Errorf("rule %s: %w", x.Pattern, err)
 		}
-		if x.Effect != rules.Allow && x.Effect != rules.Deny {
-			return nil, errors.New("effect must be allow or deny")
+		if !x.Effect.Valid() {
+			return nil, errors.New("effect must be allow, ask or deny")
 		}
 		k := x.Method + " " + x.Pattern
 		if seen[k] {
@@ -927,12 +941,20 @@ func (s *Server) listKeys(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) createKey(w http.ResponseWriter, r *http.Request) {
-	var in struct{ Name string }
+	var in struct {
+		Name    string
+		Expires int64 `json:"expires"` // unix ms; 0 = never
+	}
 	if err := readJSON(r, &in); err != nil || strings.TrimSpace(in.Name) == "" || len(in.Name) > 60 {
 		fail(w, 400, errors.New("name required (max 60 chars)"))
 		return
 	}
+	if in.Expires < 0 || in.Expires > maxExpiry {
+		fail(w, 400, errors.New("expires must be 0 (never) or a date before the year 3000"))
+		return
+	}
 	plain, k := mcpsrv.NewAgentKey(s.owner(r), strings.TrimSpace(in.Name))
+	k.Expires = in.Expires
 	if err := s.E.S.AddAgentKey(k); err != nil {
 		fail(w, 500, err)
 		return

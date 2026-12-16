@@ -660,7 +660,7 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 	case "refresh_token":
 		h := hash(f.Get("refresh_token"))
 		t, err := s.S.OAuthToken(h)
-		if err != nil || t == nil || t.Kind != "refresh" || t.Grant.ClientID != c.ID || t.Grant.Revoked || !t.UserOK || time.Now().After(t.Expires) {
+		if err != nil || t == nil || t.Kind != "refresh" || t.Grant.ClientID != c.ID || t.Grant.Revoked || !t.UserOK || time.Now().After(t.Expires) || store.Expired(t.Grant.Expires) {
 			oauthErr(w, 400, "invalid_grant", "the refresh token is not valid; sign in again")
 			return
 		}
@@ -715,10 +715,13 @@ func (s *Server) Verify(_ context.Context, token string, _ *http.Request) (*auth
 		return nil, bad("the user this sign-in belongs to is disabled")
 	case time.Now().After(t.Expires):
 		return nil, bad("access token expired; refresh it or sign in again")
+	case store.Expired(t.Grant.Expires):
+		go s.S.AuditExpired(t.Grant.UserID, t.Grant.DisplayName(), store.GrantAgentID(t.Grant.ID), "connected app's access expired")
+		return nil, bad("the user set this connection to expire, and it has; ask them to extend it in sparekey")
 	}
 	go s.S.TouchGrant(t.Grant.ID)
-	return &auth.TokenInfo{UserID: t.Grant.ClientName, Expiration: t.Expires, Scopes: []string{"mcp"},
-		Extra: map[string]any{"key_id": "oauth-" + strings.ToLower(t.Grant.ID), "owner": t.Grant.UserID, "oauth": true,
+	return &auth.TokenInfo{UserID: t.Grant.DisplayName(), Expiration: t.Expires, Scopes: []string{"mcp"},
+		Extra: map[string]any{"key_id": store.GrantAgentID(t.Grant.ID), "owner": t.Grant.UserID, "oauth": true,
 			"services": t.Grant.Services, "read_only": t.Grant.ReadOnly}}, nil
 }
 

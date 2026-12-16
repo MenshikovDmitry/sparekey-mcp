@@ -105,6 +105,57 @@ function setMe(m) {
   $('#nav').hidden = false;
   $('#nav-users').hidden = me?.user?.role !== 'admin';
   $('#who').textContent = me?.user ? me.user.name + (me.user.role === 'admin' ? ' (admin)' : '') : '';
+  showPending(me?.pending_approvals || 0);
+}
+
+// ---------- expiry ----------
+const DAY = 86400e3;
+// A short label for an expiry (unix ms, 0 = never): warns a week ahead.
+function expiryChip(at) {
+  if (!at) return null;
+  const left = at - Date.now();
+  if (left <= 0) return h('span', { class: 'chip bad', title: 'expired ' + fmtTime(at) }, 'expired');
+  const when = left < DAY ? `${Math.max(1, Math.round(left / 3600e3))} h` : `${Math.round(left / DAY)} d`;
+  return h('span', { class: 'chip ' + (left < 7 * DAY ? 'warn' : ''), title: 'expires ' + fmtTime(at) }, left < 7 * DAY ? `expires in ${when}` : 'until ' + new Date(at).toLocaleDateString());
+}
+const dateValue = (at) => { if (!at) return ''; const d = new Date(at); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+// The end of the picked day, local time.
+const endOfDay = (v) => v ? new Date(v + 'T23:59:59').getTime() : 0;
+// A date picker that saves an expiry: pick a day, or clear it for never.
+function expiryEditor(at, save, label) {
+  const inp = h('input', { type: 'date', value: dateValue(at), 'aria-label': label, min: dateValue(Date.now()) });
+  const chip = h('span');
+  const show = (v) => chip.replaceChildren(expiryChip(v) || h('span', { class: 'mut' }, 'never expires'));
+  show(at);
+  const put = async (v) => {
+    try { await save(v); at = v; inp.value = dateValue(v); show(v); toast(v ? 'Expiry set to ' + new Date(v).toLocaleDateString() : 'Expiry removed'); }
+    catch (e) { toast(e.message, 5000); }
+  };
+  inp.addEventListener('change', () => put(endOfDay(inp.value)));
+  return h('span', { class: 'expiry' }, inp, h('button', { class: 'sm ghost', title: 'Never expire', onclick: () => put(0) }, 'Never'), chip);
+}
+
+// ---------- approvals badge ----------
+function showPending(n) {
+  const b = $('#appr-n');
+  if (!b) return;
+  b.hidden = !n; b.textContent = n > 99 ? '99+' : String(n);
+  document.title = n ? `(${n}) sparekey` : 'sparekey';
+}
+let lastPending = -1;
+function pollApprovals() {
+  clearInterval(window._apprPoll);
+  const tick = async () => {
+    if (document.hidden || !me) return;
+    try {
+      const a = await api('GET', '/api/approvals');
+      showPending(a.pending);
+      if (lastPending >= 0 && a.pending > lastPending && location.hash !== '#/approvals') toast('A call is waiting for your approval');
+      if (lastPending !== a.pending && location.hash === '#/approvals' && !(document.activeElement && /INPUT|SELECT/.test(document.activeElement.tagName))) route();
+      lastPending = a.pending;
+    } catch { /* ignore */ }
+  };
+  window._apprPoll = setInterval(tick, 5000);
 }
 function icon(paths) {
   return sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, paths.map((p) => sv('path', { d: p.d, fill: p.fill || 'currentColor' })));
@@ -200,6 +251,7 @@ async function route() {
     if (page === 'service') await viewService(id);
     else if (page === 'proposal') await viewProposal(id);
     else if (page === 'access') await viewAccess();
+    else if (page === 'approvals') await viewApprovals();
     else if (page === 'audit') await viewAudit();
     else if (page === 'usage') await viewUsage();
     else if (page === 'users') await viewUsers();
@@ -212,9 +264,10 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#logout').addEventListener('click', async () => { await api('POST', '/api/logout', {}); me = null; showLogin(); });
   api('GET', '/api/me').then((m) => {
     setMe(m);
+    pollApprovals();
     const back = sessionStorage.getItem('kh_return');
     sessionStorage.removeItem('kh_return');
-    if (back && back.length < 200 && /^#\/(service|proposal)\/[A-Za-z0-9]+$/.test(back) && location.hash.length < 3) location.hash = back; else route();
+    if (back && back.length < 200 && (/^#\/(service|proposal)\/[A-Za-z0-9]+$/.test(back) || back === '#/approvals') && location.hash.length < 3) location.hash = back; else route();
   }).catch(() => {});
 });
 
@@ -527,7 +580,10 @@ function credentialPanel(s) {
   };
   const form = h('div', {}, h('div', { class: 'grid', style: 'margin-top:8px' }, ...rows.flat()), lockLine(), h('div', { class: 'row' }, btn));
   const body = credOK(s) ? h('details', {}, h('summary', { class: 'mut' }, 'Replace credential'), form) : form;
-  return h('div', { class: 'panel' }, h('div', { class: 'status-line' }, h('h3', { style: 'margin:0' }, 'Credential and connection'), state), body, probe);
+  const exp = h('div', { class: 'row' }, h('span', { class: 'mut' }, 'Stop using it after'),
+    expiryEditor(s.cred_expires, async (v) => { await api('PUT', `/api/services/${s.id}/expiry`, { expires: v }); s.cred_expires = v; }, 'Credential expiry'),
+    h('span', { class: 'mut', style: 'font-size:var(--fs-xs)' }, 'sparekey stops using it then; the key itself stays valid at the API until you revoke it there.'));
+  return h('div', { class: 'panel' }, h('div', { class: 'status-line' }, h('h3', { style: 'margin:0' }, 'Credential and connection'), state, expiryChip(s.cred_expires)), body, exp, probe);
 }
 
 // ---------- per-key limits on one service ----------
@@ -545,13 +601,13 @@ function keyPanel(s) {
     if (!live.length) return box.replaceChildren(...[appLine, h('p', { class: 'help' }, 'No agent keys yet. ', h('a', { href: '#/access' }, 'Create one on Access'))].filter(Boolean));
     const byId = Object.fromEntries(keys.map((k) => [k.id, k]));
     if (ks.some((k) => k.rules.length)) panel.open = true;
-    box.replaceChildren(...[appLine, h('p', { class: 'help' }, 'The service rules are the ceiling. A key without rules here gets everything they allow.')].filter(Boolean),
+    box.replaceChildren(...[appLine, h('p', { class: 'help' }, 'The service rules are the ceiling. A key without rules here gets everything they allow. Ask makes this key wait for your OK on each call.')].filter(Boolean),
       ...live.map((k) => {
         const rows = h('div', { class: 'krules' });
         const addRow = (r) => {
           const m = h('select', { 'aria-label': 'Method' }, ...['*', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((x) => h('option', { value: x, selected: x === r.method || null }, x)));
           const p = h('input', { class: 'mono', value: r.pattern, placeholder: '/items/*', 'aria-label': 'Path pattern' });
-          const e = h('select', { 'aria-label': 'Effect' }, h('option', { value: 'allow', selected: r.effect === 'allow' || null }, 'allow'), h('option', { value: 'deny', selected: r.effect === 'deny' || null }, 'deny'));
+          const e = h('select', { 'aria-label': 'Effect' }, ...['allow', 'ask', 'deny'].map((x) => h('option', { value: x, selected: r.effect === x || null }, x)));
           const rm = h('button', { class: 'sm', 'aria-label': 'Remove rule', onclick: () => { [m, p, e, rm].forEach((x) => x.remove()); } }, '✕');
           rows.append(m, p, e, rm);
         };
@@ -573,7 +629,7 @@ function keyPanel(s) {
         } });
         return h('div', { class: 'panel inset' },
           h('div', { class: 'row' }, h('b', {}, k.name), h('label', {}, sees, ' can use this service'),
-            k.sees ? h('span', { class: 'mut' }, k.rules.some((r) => r.effect === 'allow') ? 'only its allowed paths' : k.rules.length ? 'everything but its denies' : 'everything the service allows') : h('span', { class: 'mut' }, 'hidden from this key')),
+            k.sees ? h('span', { class: 'mut' }, k.rules.some((r) => r.effect === 'allow') ? 'only its allowed paths' : k.rules.length ? 'everything but its denies and asks' : 'everything the service allows') : h('span', { class: 'mut' }, 'hidden from this key')),
           k.sees ? rows : null,
           k.sees ? h('div', { class: 'row' }, h('button', { class: 'sm', onclick: () => addRow({ method: 'GET', pattern: '', effect: 'allow' }) }, 'Add rule'), h('button', { class: 'sm pri', onclick: save }, 'Save')) : null);
       }));
@@ -752,6 +808,7 @@ function cmpSpec(a, b, am, bm) {
   if ((am === '*') !== (bm === '*')) return am === '*' ? -1 : 1;
   return 0;
 }
+const STRICT = { allow: 0, ask: 1, deny: 2 };
 function decide(rules, method, path, fold) {
   const ps = segs(path); let best = null, bs = null;
   for (const r of rules) {
@@ -759,7 +816,7 @@ function decide(rules, method, path, fold) {
     const sp = matchSpec(segs(r.pattern), ps, fold); if (!sp) continue;
     if (!best) { best = r; bs = sp; continue; }
     const c = cmpSpec(sp, bs, r.method, best.method);
-    if (c > 0 || (c === 0 && r.effect === 'deny')) { best = r; bs = sp; }
+    if (c > 0 || (c === 0 && STRICT[r.effect] > STRICT[best.effect])) { best = r; bs = sp; }
   }
   return best;
 }
@@ -808,13 +865,13 @@ function rulesPanel(tree) {
   };
   const cell = (ms, target, probe, n, isFolder) => {
     const st = cellState(ms, target, probe);
-    const label = st.eff === 'allow' ? '✓' : st.eff === 'deny' ? '✕' : '~';
+    const label = st.eff === 'allow' ? '✓' : st.eff === 'deny' ? '✕' : st.eff === 'ask' ? '?' : '~';
     const cls = ['cell', st.eff, st.explicit && st.explicit !== 'mixed' ? 'x' : '',
       !isFolder && tree.ops.length && n.exact && !ms.some((m) => n.ops[m]) && !ms.some((m) => n.tried[m]) && !(n.sug && ms.some((m) => n.sug[m])) ? 'nospec' : '',
       !isFolder && ms.some((m) => n.tried[m]) ? 'tried' : '',
       !isFolder && n.sug && ms.some((m) => n.sug[m]) ? 'sug' : ''].join(' ');
-    const title = `${ms.join('/')} ${target}: ${st.explicit && st.explicit !== 'mixed' ? 'explicit ' + st.explicit : 'inherited (' + st.eff + ')'}. Click: inherit → allow → deny`;
-    const next = st.explicit === 'allow' ? 'deny' : st.explicit === 'deny' ? null : 'allow';
+    const title = `${ms.join('/')} ${target}: ${st.explicit && st.explicit !== 'mixed' ? 'explicit ' + st.explicit : 'inherited (' + st.eff + ')'}. Click: inherit → allow → ask → deny`;
+    const next = st.explicit === 'allow' ? 'ask' : st.explicit === 'ask' ? 'deny' : st.explicit === 'deny' ? null : 'allow';
     return h('td', { class: 'm' }, h('button', { class: cls, title, 'aria-label': title, onclick: () => setRule(ms, target, next) }, label));
   };
 
@@ -855,8 +912,8 @@ function rulesPanel(tree) {
   const test = () => {
     if (!tp.value) { tester.textContent = ''; return; }
     const r = decide(rules, tm.value, tp.value, fold);
-    tester.className = r?.effect === 'allow' ? 'ok' : 'bad';
-    tester.textContent = r ? `${r.effect} (${r.method} ${r.pattern})` : 'deny (no rule)';
+    tester.className = r?.effect === 'allow' ? 'ok' : r?.effect === 'ask' ? 'warn' : 'bad';
+    tester.textContent = r ? `${r.effect === 'ask' ? 'ask you first' : r.effect} (${r.method} ${r.pattern})` : 'deny (no rule)';
   };
   const saveBtn = h('button', { class: 'pri', onclick: () => save() }, 'Save rules');
   const bar = h('div', { class: 'zone' }, status, saveBtn);
@@ -891,7 +948,7 @@ function rulesPanel(tree) {
   };
   render();
   return h('div', { class: 'panel' },
-    h('h3', { title: 'Default is deny. Click a toggle: inherit → allow → deny. Folder rows cover everything under them; deeper, more exact rows win.' }, 'Rules ', h('span', { class: 'mut', style: 'font-size:var(--fs-xs);font-weight:400' }, 'default deny · click a toggle: inherit → allow → deny')),
+    h('h3', { title: 'Default is deny. Click a toggle: inherit → allow → ask → deny. Ask holds each call until you approve it. Folder rows cover everything under them; deeper, more exact rows win.' }, 'Rules ', h('span', { class: 'mut', style: 'font-size:var(--fs-xs);font-weight:400' }, 'default deny · click a toggle: inherit → allow → ask → deny')),
     h('div', { class: 'toolbar' },
       h('div', { class: 'zone' },
         h('input', { placeholder: '🔍 filter paths', 'aria-label': 'Filter paths', style: 'width:200px', oninput: (e) => { filter = e.target.value.toLowerCase(); render(); } }),
@@ -907,7 +964,7 @@ function rulesPanel(tree) {
     templates,
     h('div', { class: 'scroll' }, h('table', { class: 'tree' }, h('thead', {}, h('tr', {}, h('th', {}, 'Path'), ...COLS.map(([l]) => h('th', { class: 'm' }, l)))), body)),
     h('div', { class: 'keyline' },
-      h('span', {}, h('i', { class: 'cell x allow' }), 'allowed'), h('span', {}, h('i', { class: 'cell x deny' }), 'denied'),
+      h('span', {}, h('i', { class: 'cell x allow' }), 'allowed'), h('span', {}, h('i', { class: 'cell x ask' }), 'asks you each time'), h('span', {}, h('i', { class: 'cell x deny' }), 'denied'),
       h('span', {}, h('i', { class: 'cell allow' }), h('i', { class: 'cell deny' }), 'inherited'),
       h('span', {}, h('i', { class: 'cell deny tried' }), 'an agent tried it'), h('span', {}, h('i', { class: 'cell deny sug' }), 'an agent suggested it')),
     h('div', { class: 'row' }, h('span', { class: 'mut' }, 'Check a path'), tm, tp, tester));
@@ -934,22 +991,44 @@ function accessEditor(cur, all, saveTo, done) {
       h('span', { class: 'mut', style: 'font-size:var(--fs-xs)' }, 'Hidden services look unknown to the agent. Narrow one key further on a service page.')));
 }
 
+// An app's icon: a CC0 brand mark when the client is a known one, otherwise
+// its first letter.
+const ICONS = new Set(['claude', 'cursor', 'gemini', 'perplexity', 'windsurf', 'cline']);
+const APP_LABEL = { claude: 'Claude', chatgpt: 'ChatGPT', cursor: 'Cursor', gemini: 'Gemini', perplexity: 'Perplexity', windsurf: 'Windsurf', cline: 'Cline', vscode: 'VS Code' };
+function appIcon(app, name) {
+  if (ICONS.has(app)) return h('img', { class: 'appicon', src: `icons/${app}.svg`, alt: '', 'aria-hidden': 'true' });
+  const letter = app === 'chatgpt' ? 'G' : ([...(name || '?').trim()][0] || '?').toUpperCase();
+  return h('span', { class: 'appicon letter' + (app ? ' ' + app : ''), 'aria-hidden': 'true' }, letter);
+}
+
+// Rename a key or app in place: names show in the audit log, old rows included.
+function renameEditor(r, done) {
+  const inp = h('input', { value: r.rawName, placeholder: r.defaultName || 'name', maxlength: 60, 'aria-label': 'Name', style: 'width:240px' });
+  const save = async () => {
+    try { await r.rename(inp.value.trim()); toast('Renamed'); done(); } catch (e) { toast(e.message, 5000); }
+  };
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
+  return h('div', { class: 'row' }, h('span', { class: 'mut' }, 'Name'), inp, h('button', { class: 'sm', onclick: save }, 'Rename'),
+    r.defaultName ? h('span', { class: 'mut', style: 'font-size:var(--fs-xs)' }, `Leave empty for the app's own name, ${r.defaultName}.`) : null);
+}
+
 async function viewAccess() {
   const name = h('input', { placeholder: 'e.g. claude-code-laptop', 'aria-label': 'Key name', style: 'width:260px' });
+  const newExp = h('input', { type: 'date', 'aria-label': 'Key expires on (optional)', title: 'optional: the key stops working after this day', min: dateValue(Date.now()) });
   const shown = h('div');
   const body = h('tbody');
   const signin = h('div');
   let editing = null; // id of the row whose editor is open
   const create = async () => {
     let k;
-    try { k = await api('POST', '/api/keys', { name: name.value }); } catch (e) { return toast(e.message, 5000); }
+    try { k = await api('POST', '/api/keys', { name: name.value, expires: endOfDay(newExp.value) }); } catch (e) { return toast(e.message, 5000); }
     const code = h('input', { value: k.key, readonly: true, class: 'mono', style: 'width:100%', 'aria-label': 'New agent key' });
     shown.replaceChildren(h('div', { class: 'panel newkey' }, h('h3', {}, 'Copy this key now. It is not shown again.'), code,
       h('div', { class: 'row' }, h('button', { class: 'pri', onclick: () => { navigator.clipboard?.writeText(k.key); toast('Copied'); } }, 'Copy'),
         h('button', { onclick: () => { navigator.clipboard?.writeText(`export SPAREKEY_KEY='${k.key}'`); toast('Copied'); } }, 'Copy as export line'),
         h('span', { class: 'mut' }, 'Put it in SPAREKEY_KEY where the client runs; the snippets below read it from there.')),
       h('h3', {}, 'Connect a client'), await connectPanel(k)));
-    name.value = ''; load();
+    name.value = ''; newExp.value = ''; load();
   };
   const load = async () => {
     const [ks, gs, all] = await Promise.all([api('GET', '/api/keys'), me?.oauth ? api('GET', '/api/grants') : [], api('GET', '/api/services')]);
@@ -958,41 +1037,48 @@ async function viewAccess() {
       allSvcs ? h('span', { class: 'chip c' }, 'all services') : ids.length ? [...ids.slice(0, 3).map((id) => h('span', { class: 'chip c' }, svcName[id] || 'removed')), ids.length > 3 ? h('span', { class: 'chip' }, `+${ids.length - 3}`) : null] : h('span', { class: 'chip bad' }, 'no services'),
       ro ? h('span', { class: 'chip' }, 'read only') : h('span', { class: 'chip' }, 'full'));
     const rows = [
-      ...ks.filter((k) => !k.revoked).map((k) => ({ id: k.id, kind: 'Agent key', name: k.name, title: 'key id ' + k.id, all: k.all_services, services: k.services || [], read_only: k.read_only, used: k.last_used, created: k.created,
+      ...ks.filter((k) => !k.revoked).map((k) => ({ id: k.id, kind: 'Agent key', name: k.name, rawName: k.name, icon: h('span', { class: 'appicon letter key', 'aria-hidden': 'true' }, '⚿'), title: 'key id ' + k.id,
+        rename: (v) => api('PUT', `/api/keys/${k.id}/name`, { name: v }), all: k.all_services, services: k.services || [], read_only: k.read_only, used: k.last_used, created: k.created, expires: k.expires,
+        setExpiry: (v) => api('PUT', `/api/keys/${k.id}/expiry`, { expires: v }),
         save: (v) => api('PUT', `/api/keys/${k.id}/services`, v),
         connect: true,
         remove: async () => { if (confirm(`Revoke ${k.name}? Clients using it stop working at once.`)) { await api('DELETE', '/api/keys/' + k.id); load(); } }, removeLabel: 'Revoke' })),
-      ...gs.map((g) => ({ id: g.id, kind: 'App', name: g.client_name || 'MCP client', title: 'client id ' + g.client_id, all: !g.services, services: g.services || [], read_only: g.read_only, used: g.last_used, created: g.created,
+      ...gs.map((g) => ({ id: g.id, kind: APP_LABEL[g.app] ? 'App · ' + APP_LABEL[g.app] : 'App', name: g.name || g.client_name || 'MCP client', rawName: g.name, defaultName: g.client_name || 'MCP client',
+        icon: appIcon(g.app, g.client_name), title: `signed in as ${g.client_name || 'MCP client'}, ${fmtTime(g.created)}`,
+        rename: (v) => api('PUT', `/api/grants/${g.id}/name`, { name: v }), all: !g.services, services: g.services || [], read_only: g.read_only, used: g.last_used, created: g.created, expires: g.expires,
+        setExpiry: (v) => api('PUT', `/api/grants/${g.id}/expiry`, { expires: v }),
         save: (v) => api('PUT', `/api/grants/${g.id}/access`, v),
-        remove: async () => { if (confirm(`Disconnect ${g.client_name || 'this app'}? Its tokens stop working at once.`)) { await api('DELETE', '/api/grants/' + g.id); load(); } }, removeLabel: 'Disconnect' }))];
+        remove: async () => { if (confirm(`Disconnect ${g.name || g.client_name || 'this app'}? Its tokens stop working at once.`)) { await api('DELETE', '/api/grants/' + g.id); load(); } }, removeLabel: 'Disconnect' }))];
     const revoked = ks.filter((k) => k.revoked);
     body.replaceChildren(...rows.flatMap((r) => {
       const tr = h('tr', {},
-        h('td', { title: r.title }, h('span', { class: 'dot ' + (r.used && Date.now() - r.used < 86400e3 ? 'ok' : '') }), h('b', {}, r.name)),
+        h('td', { title: r.title }, h('span', { class: 'dot ' + (r.used && Date.now() - r.used < 86400e3 ? 'ok' : '') }), r.icon, h('b', {}, r.name)),
         h('td', { class: 'mut nw' }, r.kind),
         h('td', {}, chips(r.all, r.services, r.read_only)),
         h('td', { class: 'mut nw', title: r.used ? fmtTime(r.used) : '' }, ago(r.used)),
+        h('td', { class: 'nw' }, expiryChip(r.expires) || h('span', { class: 'mut' }, 'never')),
         h('td', { class: 'acts' },
-          h('button', { class: 'sm', onclick: () => { editing = editing === r.id ? null : r.id; load(); } }, 'Edit access'),
-          r.connect ? h('button', { class: 'sm ghost', onclick: async (e) => { const row = e.target.closest('tr'); const x = h('tr', { class: 'edit' }, h('td', { colspan: 5 }, await connectPanel())); row.after(x); e.target.disabled = true; } }, 'Connect a client') : null,
+          h('button', { class: 'sm', onclick: () => { editing = editing === r.id ? null : r.id; load(); } }, 'Edit'),
+          r.connect ? h('button', { class: 'sm ghost', onclick: async (e) => { const row = e.target.closest('tr'); const x = h('tr', { class: 'edit' }, h('td', { colspan: 6 }, await connectPanel())); row.after(x); e.target.disabled = true; } }, 'Connect a client') : null,
           h('button', { class: 'sm danger', onclick: r.remove }, r.removeLabel)));
       if (editing !== r.id) return [tr];
-      return [tr, h('tr', { class: 'edit' }, h('td', { colspan: 5 }, accessEditor(r, all, r.save, () => { editing = null; load(); })))];
+      return [tr, h('tr', { class: 'edit' }, h('td', { colspan: 6 }, renameEditor(r, load), accessEditor(r, all, r.save, () => { editing = null; load(); }),
+        h('div', { class: 'row' }, h('span', { class: 'mut' }, 'Access ends after'), expiryEditor(r.expires, r.setExpiry, 'Access expiry'))))];
     }));
-    if (!rows.length) body.replaceChildren(h('tr', {}, h('td', { colspan: 5, class: 'mut' }, 'Nothing can use your services yet. Create a key, or connect an app.')));
-    if (revoked.length) body.append(h('tr', {}, h('td', { colspan: 5, class: 'dim', style: 'font-size:var(--fs-xs)' }, `Revoked: ${revoked.map((k) => k.name).join(', ')}`)));
+    if (!rows.length) body.replaceChildren(h('tr', {}, h('td', { colspan: 6, class: 'mut' }, 'Nothing can use your services yet. Create a key, or connect an app.')));
+    if (revoked.length) body.append(h('tr', {}, h('td', { colspan: 6, class: 'dim', style: 'font-size:var(--fs-xs)' }, `Revoked: ${revoked.map((k) => k.name).join(', ')}`)));
   };
   const appUrl = me?.mcp_url || '';
   $('#main').replaceChildren(
     h('div', { class: 'head' }, h('h2', {}, 'Access'), h('span', { class: 'sp' })),
-    h('p', { class: 'help' }, 'Who can call your services: agent keys (one per client and machine) and apps that signed in (claude.ai, ChatGPT). The name shows in the audit log.'),
-    h('div', { class: 'row' }, name, h('button', { class: 'pri', onclick: create }, 'Create key'),
+    h('p', { class: 'help' }, 'Who can call your services: agent keys (one per client and machine) and apps that signed in (claude.ai, ChatGPT). Edit renames one (the audit log follows) or sets when its access ends.'),
+    h('div', { class: 'row' }, name, h('label', { class: 'mut' }, 'expires ', newExp), h('button', { class: 'pri', onclick: create }, 'Create key'),
       me?.oauth && appUrl ? h('details', {}, h('summary', { class: 'mut' }, 'Connect an app'),
         h('div', { class: 'row' }, h('input', { class: 'mono', value: appUrl, readonly: true, style: 'width:360px', 'aria-label': 'MCP server URL' }),
           h('button', { class: 'sm', onclick: () => { navigator.clipboard?.writeText(appUrl); toast('Copied'); } }, 'Copy')),
         h('p', { class: 'help' }, 'Give the app this URL. It opens a sign-in page here where you pick its services.')) : null),
     shown,
-    h('div', { class: 'panel scroll' }, h('table', { class: 'access' }, h('thead', {}, h('tr', {}, ...['Name', 'Kind', 'Can use', 'Last used', ''].map((x) => h('th', {}, x)))), body)),
+    h('div', { class: 'panel scroll' }, h('table', { class: 'access' }, h('thead', {}, h('tr', {}, ...['Name', 'Kind', 'Can use', 'Last used', 'Expires', ''].map((x) => h('th', {}, x)))), body)),
     signin);
   await load();
   if (me?.user?.role === 'admin') signin.replaceChildren(await appSignInPanel());
@@ -1174,7 +1260,7 @@ async function viewUsage(range) {
 async function viewAudit() {
   const svcs = await api('GET', '/api/services');
   const svSel = h('select', { 'aria-label': 'Service' }, h('option', { value: '' }, 'all services'), ...svcs.map((s) => h('option', { value: s.name }, s.name)));
-  const dv = h('select', { 'aria-label': 'Decision' }, ...['', 'allow', 'deny', 'error', 'suggest', 'probe'].map((d) => h('option', { value: d }, d || 'all decisions')));
+  const dv = h('select', { 'aria-label': 'Decision' }, ...['', 'allow', 'deny', 'ask', 'approve', 'reject', 'error', 'suggest', 'probe'].map((d) => h('option', { value: d }, d || 'all decisions')));
   const body = h('tbody');
   // Offer Allow only for a concrete call the rules turned down: a fixed
   // method and a path without wildcards or templates, never a planted one.
@@ -1196,7 +1282,7 @@ async function viewAudit() {
       const tr = h('tr', { class: 'call', title: text ? 'click for the full text' : null },
         h('td', { class: 'mut nw', title: fmtTime(a.ts) }, fmtShort(a.ts)), h('td', { class: 'nw' }, a.agent), h('td', { class: 'nw' }, a.service),
         h('td', { class: 'nw' }, a.method === 'SUGGEST' ? '' : h('span', { class: methClass(a.method) }, a.method)), h('td', { class: 'mono clip' }, a.path, a.query ? h('span', { class: 'mut' }, '?' + a.query) : null),
-        h('td', { class: 'nw dec ' + (a.decision === 'allow' ? 'ok' : a.decision === 'suggest' || a.decision === 'probe' ? 'mut' : a.decision === 'error' ? 'warn' : 'bad') }, a.decision), h('td', { class: 'nw' }, a.status || ''),
+        h('td', { class: 'nw dec ' + (a.decision === 'allow' || a.decision === 'approve' ? 'ok' : a.decision === 'suggest' || a.decision === 'probe' ? 'mut' : a.decision === 'error' || a.decision === 'ask' ? 'warn' : 'bad') }, a.decision), h('td', { class: 'nw' }, a.status || ''),
         h('td', { class: 'mut nw' }, a.duration_ms + ' ms'), h('td', { class: 'mut mono clip' }, text),
         h('td', {}, allowable(a) ? h('button', { class: 'sm good', onclick: (e) => { e.stopPropagation(); allow(a); } }, 'Allow') : null));
       tr.addEventListener('click', () => {
@@ -1211,4 +1297,105 @@ async function viewAudit() {
     h('p', { class: 'help' }, 'Every call, allowed or not. Bodies are never logged; secret-looking query values are masked.'),
     h('div', { class: 'panel scroll' }, h('table', { class: 'audit' }, h('thead', {}, h('tr', {}, ...['Time', 'Agent', 'Service', 'Method', 'Path', 'Decision', 'Status', 'Took', 'Rule / error', ''].map((x) => h('th', {}, x)))), body)));
   load();
+}
+
+// ---------- approvals ----------
+const until = (at) => { const s = Math.round((at - Date.now()) / 1000); return s <= 0 ? 'now' : s < 90 ? `${s} s` : `${Math.round(s / 60)} min`; };
+
+async function viewApprovals() {
+  const { approvals: list, pending } = await api('GET', '/api/approvals');
+  showPending(pending); lastPending = pending;
+  const decide = async (x, ok, btns) => {
+    btns.forEach((b) => { b.disabled = true; });
+    try {
+      await api('POST', `/api/approvals/${x.id}/${ok ? 'approve' : 'deny'}`, {});
+      toast(ok ? 'Approved: the agent can send that exact call once.' : 'Denied');
+    } catch (e) { toast(e.message, 5000); }
+    route();
+  };
+  const card = (x) => {
+    const yes = h('button', { class: 'pri' }, 'Approve');
+    const no = h('button', { class: 'danger' }, 'Deny');
+    yes.addEventListener('click', () => decide(x, true, [yes, no]));
+    no.addEventListener('click', () => decide(x, false, [yes, no]));
+    return h('div', { class: 'panel appr' },
+      h('div', { class: 'what' }, h('b', {}, x.method), ' ', x.path, x.query ? h('span', { class: 'mut' }, '?' + x.query) : null),
+      h('dl', {},
+        h('dt', {}, 'Service'), h('dd', {}, x.service),
+        h('dt', {}, 'Agent'), h('dd', {}, x.agent),
+        h('dt', {}, 'Rule'), h('dd', { class: 'mono' }, x.rule),
+        h('dt', {}, 'Waits'), h('dd', { title: fmtTime(x.expires) }, 'for ' + until(x.expires) + ' more')),
+      x.body ? h('pre', { class: 'mono', 'aria-label': 'Request body preview' }, x.body) : h('p', { class: 'mut' }, 'No body.'),
+      h('div', { class: 'row' }, yes, no, h('span', { class: 'mut', style: 'font-size:var(--fs-xs)' }, 'Approving lets this exact call through once. The agent sends it again within 10 minutes.')));
+  };
+  const open = list.filter((x) => x.state === 'pending');
+  const done = list.filter((x) => x.state !== 'pending');
+  const stateCls = { approved: 'ok', used: 'ok', denied: 'bad', expired: 'mut' };
+  $('#main').replaceChildren(...[
+    h('div', { class: 'head' }, h('h2', {}, 'Approvals'), h('span', { class: 'sp' }), h('button', { onclick: route }, 'Refresh')),
+    h('p', { class: 'help' }, 'Calls that match an "ask" rule wait here for you. Nothing is sent until you approve, and a call nobody answers expires after 15 minutes.'),
+    ...(open.length ? open.map(card) : [h('div', { class: 'panel' }, h('p', { class: 'mut', style: 'margin:0' }, 'Nothing is waiting for you.'))]),
+    await pushPanel(),
+    done.length ? h('div', { class: 'panel scroll' }, h('h3', {}, 'Recent'),
+      h('table', {}, h('thead', {}, h('tr', {}, ...['When', 'Call', 'Service', 'Agent', 'Outcome'].map((x) => h('th', {}, x)))),
+        h('tbody', {}, ...done.map((x) => h('tr', {},
+          h('td', { class: 'mut nw', title: fmtTime(x.created) }, ago(x.created)),
+          h('td', { class: 'mono' }, x.method + ' ' + x.path),
+          h('td', {}, x.service), h('td', {}, x.agent),
+          h('td', { class: stateCls[x.state] || '' }, x.state === 'used' ? 'approved, sent' : x.state)))))) : null].filter(Boolean));
+}
+
+// ---------- browser notifications ----------
+function browserLabel() {
+  const ua = navigator.userAgent;
+  const b = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Browser';
+  const os = /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Mac OS X/.test(ua) ? 'macOS' : /Windows/.test(ua) ? 'Windows' : /Linux/.test(ua) ? 'Linux' : '';
+  return os ? `${b} on ${os}` : b;
+}
+
+async function pushPanel() {
+  const box = h('div', { class: 'panel' });
+  const st = await api('GET', '/api/push').catch(() => ({ enabled: false }));
+  const head = h('h3', {}, 'Notify me');
+  if (!st.enabled) return box.replaceChildren(head, h('p', { class: 'mut' }, 'Browser notifications are turned off on this server (SPAREKEY_PUSH=off).')), box;
+  const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const reg = supported && window.isSecureContext ? await navigator.serviceWorker.register('sw.js').catch(() => null) : null;
+  const mine = reg ? await reg.pushManager.getSubscription() : null;
+  const ep = mine ? [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(mine.endpoint)))].map((b) => b.toString(16).padStart(2, '0')).join('') : '';
+  const here = mine && st.subs.find((x) => x.ep === ep);
+  const sugBox = h('input', { type: 'checkbox', checked: here ? here.suggestions : false });
+  const status = h('span', { class: 'mut' });
+  const turnOn = async () => {
+    try {
+      if (await Notification.requestPermission() !== 'granted') return toast('Notifications are blocked for this site. Allow them in the browser settings.', 6000);
+      const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: unb64u(st.public_key) });
+      const j = sub.toJSON();
+      await api('POST', '/api/push/subscribe', { endpoint: j.endpoint, keys: j.keys, label: browserLabel(), approvals: true, suggestions: sugBox.checked });
+      toast('Notifications on for this browser');
+    } catch (e) { return toast(e.message, 6000); }
+    route();
+  };
+  const turnOff = async () => {
+    const sub = await reg.pushManager.getSubscription();
+    if (sub) { await api('POST', '/api/push/unsubscribe', { endpoint: sub.endpoint }).catch(() => {}); await sub.unsubscribe().catch(() => {}); }
+    toast('Notifications off for this browser'); route();
+  };
+  const test = async (id) => { try { const r = await api('POST', '/api/push/test', { id }); toast(r.sent ? 'Sent. It should show in a few seconds.' : 'Nothing was sent.'); } catch (e) { toast(e.message, 6000); } };
+  sugBox.addEventListener('change', () => { if (here) turnOn(); });
+  let ctl;
+  if (!supported) ctl = h('p', { class: 'mut' }, 'This browser can\'t get push notifications. On iPhone, add sparekey to the Home Screen first.');
+  else if (!window.isSecureContext) ctl = h('p', { class: 'mut' }, 'Notifications need sparekey on https (or localhost).');
+  else if (!reg) ctl = h('p', { class: 'bad' }, 'Could not start the notification worker.');
+  else if (here) ctl = h('div', { class: 'row' }, h('span', { class: 'ok' }, '✓ On for this browser'), h('button', { class: 'sm', onclick: () => test(here.id) }, 'Send a test'), h('button', { class: 'sm ghost', onclick: turnOff }, 'Turn off'));
+  else ctl = h('div', { class: 'row' }, h('button', { class: 'pri', onclick: turnOn }, 'Notify me in this browser'), status);
+  const others = st.subs.filter((x) => !here || x.id !== here.id);
+  box.replaceChildren(...[head,
+    h('p', { class: 'help' }, 'Get a notification when a call waits for you, even with this tab closed. Your browser vendor delivers it (Google for Chrome), end-to-end encrypted.'),
+    ctl,
+    supported && reg ? h('label', { class: 'row mut' }, sugBox, 'Also when an agent suggests new paths or a new service') : null,
+    others.length ? h('div', {}, h('p', { class: 'mut', style: 'margin:10px 0 4px' }, 'Other browsers getting notifications:'),
+      ...others.map((x) => h('div', { class: 'row' }, h('span', {}, x.label || x.host), h('span', { class: 'mut' }, x.host + (x.last_ok ? ', last sent ' + ago(x.last_ok) : '')),
+        h('button', { class: 'sm ghost', onclick: () => test(x.id) }, 'Test'),
+        h('button', { class: 'sm danger', onclick: async () => { await api('POST', '/api/push/unsubscribe', { id: x.id }); route(); } }, 'Remove')))) : null].filter(Boolean));
+  return box;
 }

@@ -556,14 +556,18 @@ func groupOps(ops []core.AllowedOp, readOnly bool) []opLine {
 				ms = []string{"GET"}
 			}
 		}
+		label := op.Path
+		if op.Ask {
+			label += " (asks the user)"
+		}
 		for _, m := range ms {
-			if slices.Contains(byMethod[m], op.Path) {
+			if slices.Contains(byMethod[m], label) {
 				continue
 			}
 			if _, ok := byMethod[m]; !ok {
 				order = append(order, m)
 			}
-			byMethod[m] = append(byMethod[m], op.Path)
+			byMethod[m] = append(byMethod[m], label)
 		}
 	}
 	methods := append([]string{}, stdMethods...)
@@ -588,4 +592,41 @@ func groupOps(ops []core.AllowedOp, readOnly bool) []opLine {
 		out = append(out, opLine{m, strings.Join(shown, ", ") + extra})
 	}
 	return out
+}
+
+type checkIn struct {
+	ID   string `json:"approval_id" jsonschema:"the approval_id from an approval_pending answer"`
+	Wait int    `json:"wait,omitempty" jsonschema:"seconds to wait for the user to decide (max 25)"`
+}
+
+// checkApproval reports on a call waiting for the user's approval.
+func checkApproval(ctx context.Context, e *core.Engine, in checkIn) *mcp.CallToolResult {
+	wait := time.Duration(min(max(in.Wait, 0), maxWait)) * time.Second
+	if wait > 0 {
+		select {
+		case waitSlots <- struct{}{}:
+			defer func() { <-waitSlots }()
+		default:
+			wait = 0 // too many agents waiting already; answer now
+		}
+	}
+	x, err := e.CheckApproval(ctx, strings.TrimSpace(in.ID), wait)
+	if err != nil {
+		return errorResult("not_found", "No such approval for this connection. It may have expired (after "+fmt.Sprint(int(core.AskTimeout/time.Minute))+" minutes) or sparekey restarted; send the call again to ask again.", false)
+	}
+	res := obj{{"approval_id", x.ID}, {"state", x.State}, {"call", x.Method + " " + x.Path + " on " + x.Service}}
+	switch x.State {
+	case core.Pending:
+		res = append(res, kv{"hint", "Still waiting for the user. Check again (with wait) or tell the user it is waiting in the sparekey UI under Approvals."})
+	case core.Approved:
+		res = append(res, kv{"hint", "Approved. Send the exact same call again now (same method, path, query, headers and body); it goes through once."},
+			kv{"use_before", time.UnixMilli(x.Expires).UTC().Format(time.RFC3339)})
+	case core.Rejected:
+		res = append(res, kv{"hint", "The user denied it. Do not send it again unless the user asks you to."})
+	case core.Expired:
+		res = append(res, kv{"hint", "Nobody decided in time, or the approval was not used in time. Send the call again to ask again."})
+	case core.Used:
+		res = append(res, kv{"hint", "Already used or already answered. Send the call again to ask again."})
+	}
+	return text(res)
 }

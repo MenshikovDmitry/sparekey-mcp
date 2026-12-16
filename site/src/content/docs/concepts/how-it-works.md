@@ -37,8 +37,9 @@ Nobody reads a stored token back, you included. You can only replace it.
 
 ## Rules
 
-- Default deny. Rule = method + path pattern → allow or deny, e.g. `GET /repos/** → allow`.
-- Most specific match wins. A tie is a deny.
+- Default deny. Rule = method + path pattern → allow, ask or deny, e.g. `GET /repos/** → allow`.
+- **Ask** holds each matching call until you approve it. See [Approvals](../approvals/).
+- Most specific match wins. A tie goes to the stricter: deny, then ask, then allow.
 - Method and path only, not query or body. See [Security](../security/).
 - Path tricks (`..`, `//`, encoded slashes) are refused, not "fixed". sparekey sends exactly the path it checked.
 

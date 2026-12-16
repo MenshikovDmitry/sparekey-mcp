@@ -247,7 +247,7 @@ func UploadHandler(e *core.Engine) http.Handler {
 			name = r.URL.Query().Get("name")
 		}
 		name = proxy.CleanName(name)
-		a := &store.Audit{OwnerID: slot.owner, Agent: slot.agent, Service: "(upload)", Method: r.Method, Path: "/upload/" + name}
+		a := &store.Audit{OwnerID: slot.owner, Agent: slot.agent, AgentID: slot.keyID, Service: "(upload)", Method: r.Method, Path: "/upload/" + name}
 		fail := func(code int, msg string) {
 			a.Decision, a.Status, a.Error = "error", code, msg
 			a.DurationMS = time.Since(start).Milliseconds()
