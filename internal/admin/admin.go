@@ -199,6 +199,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("DELETE /api/users/{id}", s.adminOnly(s.deleteUser))
 	api.HandleFunc("GET /api/grants", s.listGrants)
 	api.HandleFunc("DELETE /api/grants/{id}", s.revokeGrant)
+	api.HandleFunc("PUT /api/grants/{id}/access", s.putGrantAccess)
 	api.HandleFunc("GET /api/transport-key", s.transportKey)
 	api.HandleFunc("GET /api/services", s.listServices)
 	api.HandleFunc("POST /api/services", s.saveService)

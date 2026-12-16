@@ -178,6 +178,35 @@ func (s *Store) Grants(user string) ([]*OAuthGrant, error) {
 	return out, rows.Err()
 }
 
+// SetGrantAccess changes what a user's connected app may use: services nil
+// means every service (including ones added later), otherwise only those of
+// the user's services listed. readOnly allows only GET and HEAD.
+func (s *Store) SetGrantAccess(user, id string, services []string, readOnly bool) error {
+	svcs := ""
+	if services != nil {
+		mine := []string{}
+		for _, sid := range services {
+			var n int
+			if err := s.DB.QueryRow(`SELECT count(*) FROM services WHERE id=? AND owner_id=?`, sid, user).Scan(&n); err != nil {
+				return err
+			}
+			if n > 0 {
+				mine = append(mine, sid)
+			}
+		}
+		b, _ := json.Marshal(mine)
+		svcs = string(b)
+	}
+	r, err := s.DB.Exec(`UPDATE oauth_grants SET services=?, read_only=? WHERE id=? AND user_id=? AND revoked=0`, svcs, readOnly, id, user)
+	if err != nil {
+		return err
+	}
+	if n, _ := r.RowsAffected(); n == 0 {
+		return errors.New("no such connected app")
+	}
+	return nil
+}
+
 func (s *Store) RevokeGrant(user, id string) error {
 	_, err := s.DB.Exec(`UPDATE oauth_grants SET revoked=1 WHERE id=? AND (user_id=? OR ?='')`, id, user, user)
 	if err == nil {

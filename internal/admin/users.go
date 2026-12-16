@@ -186,3 +186,26 @@ func (s *Server) revokeGrant(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
+
+// putGrantAccess edits a connected app's access the same way as an agent
+// key's: all services or a list, and read-only.
+func (s *Server) putGrantAccess(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		All      bool     `json:"all"`
+		Services []string `json:"services"`
+		ReadOnly bool     `json:"read_only"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	var svcs []string
+	if !in.All {
+		svcs = append([]string{}, in.Services...)
+	}
+	if err := s.E.S.SetGrantAccess(s.owner(r), r.PathValue("id"), svcs, in.ReadOnly); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
