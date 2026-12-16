@@ -286,7 +286,7 @@ func newServer(e *core.Engine, o Options, readOnly bool) *mcp.Server {
 					blk = append(blk, kv{"description", v.Description})
 				}
 				blk = append(blk, kv{"base_url", v.BaseURL})
-				for _, line := range groupOps(ops) {
+				for _, line := range groupOps(ops, readOnly || core.LimitOf(ctx).ReadOnly) {
 					blk = append(blk, kv{line.method, line.text})
 				}
 				svcList = append(svcList, kv{v.Name, blk})

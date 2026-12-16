@@ -20,7 +20,7 @@ func TestGroupOps(t *testing.T) {
 		{Method: "post", Path: "/v1/accounts"}, // lower-case folds to POST
 		{Method: "PATCH", Path: "/v1/x"},       // a non-standard method still shows
 	}
-	lines := groupOps(ops)
+	lines := groupOps(ops, false)
 	got := map[string]string{}
 	var order []string
 	for _, l := range lines {
@@ -47,13 +47,32 @@ func TestGroupOps(t *testing.T) {
 }
 
 func TestGroupOpsEmpty(t *testing.T) {
-	lines := groupOps(nil)
+	lines := groupOps(nil, false)
 	if len(lines) != 4 {
 		t.Fatalf("want 4 standard methods, got %d", len(lines))
 	}
 	for _, l := range lines {
 		if l.text != "none" {
 			t.Fatalf("%s should be none, got %q", l.method, l.text)
+		}
+	}
+}
+
+func TestGroupOpsWildcardMethod(t *testing.T) {
+	ops := []core.AllowedOp{{Method: "*", Path: "/notes/**"}}
+	for _, ro := range []bool{false, true} {
+		got := map[string]string{}
+		for _, l := range groupOps(ops, ro) {
+			got[l.method] = l.text
+		}
+		for _, m := range stdMethods {
+			want := "/notes/**"
+			if ro && m != "GET" {
+				want = "none"
+			}
+			if got[m] != want {
+				t.Fatalf("readOnly=%v %s: got %q, want %q", ro, m, got[m], want)
+			}
 		}
 	}
 }

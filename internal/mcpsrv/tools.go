@@ -543,29 +543,28 @@ const opsPerMethod = 5
 // groupOps turns a service's allowed operations into one line per method:
 // up to opsPerMethod path patterns, then "+N more", or "none". The paths
 // already reflect this caller's key rules and OAuth grant limits, since they
-// come from AllowedOps.
-func groupOps(ops []core.AllowedOp) []opLine {
+// come from AllowedOps. A wildcard-method rule counts for every standard
+// method, or only GET when the caller may only read.
+func groupOps(ops []core.AllowedOp, readOnly bool) []opLine {
 	byMethod := map[string][]string{}
 	var order []string
 	for _, op := range ops {
-		m := strings.ToUpper(op.Method)
-		if m == "*" {
-			m = "GET" // a wildcard-method rule reads first as a GET
-		}
-		seen := false
-		for _, p := range byMethod[m] {
-			if p == op.Path {
-				seen = true
-				break
+		ms := []string{strings.ToUpper(op.Method)}
+		if ms[0] == "*" {
+			ms = stdMethods
+			if readOnly {
+				ms = []string{"GET"}
 			}
 		}
-		if seen {
-			continue
+		for _, m := range ms {
+			if slices.Contains(byMethod[m], op.Path) {
+				continue
+			}
+			if _, ok := byMethod[m]; !ok {
+				order = append(order, m)
+			}
+			byMethod[m] = append(byMethod[m], op.Path)
 		}
-		if _, ok := byMethod[m]; !ok {
-			order = append(order, m)
-		}
-		byMethod[m] = append(byMethod[m], op.Path)
 	}
 	methods := append([]string{}, stdMethods...)
 	for _, m := range order {
