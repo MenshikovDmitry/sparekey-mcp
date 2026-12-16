@@ -4,6 +4,9 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Security
+- Signed URLs in API answers no longer reach agents whole. Values of credential-like query parameters (`sig`, `signature`, `token`, `access_token`, `key`, `X-Amz-Signature`, `X-Amz-Credential`, `X-Goog-Signature` and similar) are replaced with `[REDACTED]` in response headers and text bodies. A signed URL such as Manyfold's `updateContentUrl` (`?sig=`, an hour of write access) would otherwise let an agent act outside the rules and the audit log. Paths, ids and paging parameters (`page_token`, `cursor`) are kept.
+
 ## [0.3.1] - 2026-12-16
 
 ### Changed
