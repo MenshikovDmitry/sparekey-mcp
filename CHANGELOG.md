@@ -4,6 +4,9 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Changed
+- `list_services` now shows, under each service, the paths this caller may use right now, grouped by method (up to 5 per method, then `+N more` pointing to the search tool, and `none` for a method with nothing allowed). The list reflects the caller's key rules and OAuth grant, so it is specific to who is asking, unlike the cached, shared tool descriptions.
+
 ## [0.3.0] - 2026-12-16
 
 ### Security

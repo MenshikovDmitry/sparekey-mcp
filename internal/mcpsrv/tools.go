@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -525,4 +526,67 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 // htmlErrorPage reports an error answer that is a whole HTML page.
 func htmlErrorPage(status int, headers map[string]string, body string) bool {
 	return status >= 400 && len(body) > 500 && strings.Contains(strings.ToLower(headers["Content-Type"]), "text/html")
+}
+
+// opLine is one method's allowed paths, rendered for list_services.
+type opLine struct {
+	method string
+	text   string
+}
+
+// stdMethods are always shown in list_services (so "none" tells an agent not
+// to try), in this order; any other method with allowed paths is appended.
+var stdMethods = []string{"GET", "POST", "PUT", "DELETE"}
+
+const opsPerMethod = 5
+
+// groupOps turns a service's allowed operations into one line per method:
+// up to opsPerMethod path patterns, then "+N more", or "none". The paths
+// already reflect this caller's key rules and OAuth grant limits, since they
+// come from AllowedOps.
+func groupOps(ops []core.AllowedOp) []opLine {
+	byMethod := map[string][]string{}
+	var order []string
+	for _, op := range ops {
+		m := strings.ToUpper(op.Method)
+		if m == "*" {
+			m = "GET" // a wildcard-method rule reads first as a GET
+		}
+		seen := false
+		for _, p := range byMethod[m] {
+			if p == op.Path {
+				seen = true
+				break
+			}
+		}
+		if seen {
+			continue
+		}
+		if _, ok := byMethod[m]; !ok {
+			order = append(order, m)
+		}
+		byMethod[m] = append(byMethod[m], op.Path)
+	}
+	methods := append([]string{}, stdMethods...)
+	for _, m := range order {
+		if !slices.Contains(methods, m) {
+			methods = append(methods, m)
+		}
+	}
+	var out []opLine
+	for _, m := range methods {
+		paths := byMethod[m]
+		if len(paths) == 0 {
+			out = append(out, opLine{m, "none"})
+			continue
+		}
+		shown := paths
+		extra := ""
+		if len(paths) > opsPerMethod {
+			shown = paths[:opsPerMethod]
+			extra = fmt.Sprintf(" +%d more", len(paths)-opsPerMethod)
+		}
+		out = append(out, opLine{m, strings.Join(shown, ", ") + extra})
+	}
+	return out
 }

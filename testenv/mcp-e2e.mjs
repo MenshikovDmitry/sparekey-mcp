@@ -51,7 +51,7 @@ check('lists 8 tools', JSON.stringify(tools) === '["http_get","http_request","ht
 }
 
 const ls = (await c.callTool({ name: 'list_services', arguments: {} })).content[0].text;
-check('list_services shows notes', /^\s*notes\t/m.test(ls), ls.slice(0, 120));
+check('list_services shows notes, grouped by method', /notes:/.test(ls) && /GET: \/[^\n]/.test(ls) && /DELETE: none/.test(ls), ls.slice(0, 200));
 const opsTxt = (await c.callTool({ name: 'search', arguments: { service: 'notes' } })).content[0].text;
 check('search lists only allowed ops', !opsTxt.includes('/admin') && !opsTxt.includes('DELETE') && /GET\t\/notes/.test(opsTxt), opsTxt.slice(0, 200));
 
