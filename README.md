@@ -181,7 +181,11 @@ Then, whichever you chose: open the admin UI (http://localhost:8081 for Compose 
 
 ### Connecting clients
 
-See [docs/quickstart.md](docs/quickstart.md), or **Agent keys > Connect a client** in the UI. An MCP gateway such as MetaMCP works too: add sparekey as a Streamable HTTP server with one agent key per gateway namespace.
+See [docs/quickstart.md](docs/quickstart.md), or **Agent keys > Connect a client** in the UI.
+
+**No MCP proxy or gateway is needed.** claude.ai and ChatGPT connect straight to `https://<your-host>/mcp` and sign in with sparekey's own OAuth (set `SPAREKEY_MCP_PUBLIC_URL`); local agents use an agent key. A gateway such as MetaMCP still works if you already run one: add sparekey as a Streamable HTTP server with one agent key per gateway namespace.
+
+One hostname for both listeners works if the reverse proxy sends `/mcp`, `/oauth/`, `/.well-known/oauth-*` and `/setup` to the MCP port (8080) and everything else to the admin UI (8081); sparekey logs a warning about the shared host, which is safe to ignore in that setup.
 
 ## Users, single sign-on and OAuth
 
