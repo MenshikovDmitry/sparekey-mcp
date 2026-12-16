@@ -595,13 +595,30 @@ func renderJSON(v any) string { b, _ := json.Marshal(v); return string(b) }
 
 // ---- fitting into a budget ----
 
+// keyList names an object's keys for an outline, so the agent can pick
+// fields without guessing: "{id, name, amount}", or the first 12 and a count.
+func keyList(o obj) string {
+	const show = 12
+	names := make([]string, 0, min(len(o), show))
+	for i, e := range o {
+		if i == show {
+			break
+		}
+		names = append(names, e.K)
+	}
+	if len(o) > show {
+		return fmt.Sprintf("{%s, ...%d more keys}", strings.Join(names, ", "), len(o)-show)
+	}
+	return "{" + strings.Join(names, ", ") + "}"
+}
+
 // outline keeps the structure but only the first item of each list and short
 // strings, so the agent sees the shape of something too big to show.
 func outline(v any, depth, maxDepth int) any {
 	switch x := v.(type) {
 	case obj:
 		if depth >= maxDepth {
-			return fmt.Sprintf("{%d keys}", len(x))
+			return keyList(x)
 		}
 		o := make(obj, len(x))
 		for i, e := range x {
