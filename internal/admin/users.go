@@ -209,3 +209,46 @@ func (s *Server) putGrantAccess(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
+
+// oauthState tells the UI whether apps can sign in, and why not.
+func (s *Server) oauthState(w http.ResponseWriter, r *http.Request) {
+	reason := s.OAuthReason
+	if !s.OAuthEnabled && reason == "" {
+		reason = "SPAREKEY_MCP_PUBLIC_URL and single sign-on are not both set"
+	}
+	paused, _ := s.E.S.GetMeta(store.OAuthPausedKey)
+	writeJSON(w, 200, map[string]any{"enabled": s.OAuthEnabled, "reason": reason, "issuer": s.OAuthIssuer,
+		"client_metadata": s.OAuthCIMD, "paused": paused == "1"})
+}
+
+// setOAuthPaused stops or resumes new app sign-ins. Connected apps keep working.
+func (s *Server) setOAuthPaused(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Paused bool `json:"paused"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	v := ""
+	if in.Paused {
+		v = "1"
+	}
+	if err := s.E.S.SetMeta(store.OAuthPausedKey, v); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	log.Printf("oauth: new app sign-ins %s by %s", map[bool]string{true: "paused", false: "resumed"}[in.Paused], s.me(r).Name)
+	writeJSON(w, 200, map[string]bool{"paused": in.Paused})
+}
+
+// disconnectAll revokes every connected app of every user.
+func (s *Server) disconnectAll(w http.ResponseWriter, r *http.Request) {
+	n, err := s.E.S.RevokeAllGrants()
+	if err != nil {
+		fail(w, 500, err)
+		return
+	}
+	log.Printf("oauth: %s disconnected all apps (%d)", s.me(r).Name, n)
+	writeJSON(w, 200, map[string]int64{"disconnected": n})
+}

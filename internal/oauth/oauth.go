@@ -284,7 +284,18 @@ func cleanName(s string) string {
 	return string(out)
 }
 
+func (s *Server) paused() bool {
+	v, _ := s.S.GetMeta(store.OAuthPausedKey)
+	return v == "1"
+}
+
+const pausedMsg = "New app sign-ins are paused by the sparekey admin. Try again later or ask them."
+
 func (s *Server) register(w http.ResponseWriter, r *http.Request) {
+	if s.paused() {
+		oauthErr(w, 503, "temporarily_unavailable", pausedMsg)
+		return
+	}
 	var in struct {
 		RedirectURIs []string `json:"redirect_uris"`
 		ClientName   string   `json:"client_name"`
@@ -341,6 +352,10 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 // ---- authorization ----
 
 func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
+	if s.paused() {
+		page(w, 503, "Sign-ins paused", pausedMsg, "")
+		return
+	}
 	q := r.URL.Query()
 	c, err := s.lookupClient(r.Context(), q.Get("client_id"))
 	if isCIMD(q.Get("client_id")) && err != nil {
@@ -472,6 +487,10 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) consent(w http.ResponseWriter, r *http.Request) {
+	if s.paused() {
+		page(w, 503, "Sign-ins paused", pausedMsg, "")
+		return
+	}
 	if o := r.Header.Get("Origin"); o != "" && o != "null" && o != s.Issuer {
 		page(w, 403, "Refused", "This approval did not come from the sparekey page.", "")
 		return

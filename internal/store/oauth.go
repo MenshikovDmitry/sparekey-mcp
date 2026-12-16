@@ -207,6 +207,21 @@ func (s *Store) SetGrantAccess(user, id string, services []string, readOnly bool
 	return nil
 }
 
+// OAuthPausedKey is the meta key the admin UI sets ("1") to stop new app
+// sign-ins. Apps already connected keep working.
+const OAuthPausedKey = "oauth_paused"
+
+// RevokeAllGrants disconnects every app of every user. It reports how many.
+func (s *Store) RevokeAllGrants() (int64, error) {
+	r, err := s.DB.Exec(`UPDATE oauth_grants SET revoked=1 WHERE revoked=0`)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := r.RowsAffected()
+	_, err = s.DB.Exec(`DELETE FROM oauth_tokens`)
+	return n, err
+}
+
 func (s *Store) RevokeGrant(user, id string) error {
 	_, err := s.DB.Exec(`UPDATE oauth_grants SET revoked=1 WHERE id=? AND (user_id=? OR ?='')`, id, user, user)
 	if err == nil {

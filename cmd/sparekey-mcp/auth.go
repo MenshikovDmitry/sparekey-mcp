@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"strings"
@@ -66,6 +67,9 @@ func loadAuth() (*authCfg, error) {
 	if c.mcpURL, err = baseURL("SPAREKEY_MCP_PUBLIC_URL"); err != nil {
 		return nil, err
 	}
+	if err := oauthURLSafe(c.mcpURL); err != nil && os.Getenv("SPAREKEY_OAUTH") != "off" {
+		return nil, err
+	}
 	if c.accessTTL, err = duration("SPAREKEY_OAUTH_ACCESS_TTL", 24*time.Hour); err != nil {
 		return nil, err
 	}
@@ -107,4 +111,31 @@ func loadAuth() (*authCfg, error) {
 	}
 	c.sso = sso.New(cfg)
 	return c, nil
+}
+
+// oauthURLSafe refuses plain http for the OAuth issuer except on this
+// machine: sign-in codes, tokens and the sign-in cookie would cross the
+// network in clear. A private host with https is fine (desktop clients on a
+// LAN); cloud apps need it reachable from the internet, which sparekey
+// can't check from inside.
+func oauthURLSafe(v string) error {
+	if v == "" {
+		return nil
+	}
+	u, err := url.Parse(v)
+	if err != nil {
+		return err
+	}
+	if u.Scheme == "http" && !loopback(u.Hostname()) {
+		return errors.New("SPAREKEY_MCP_PUBLIC_URL is plain http on " + u.Hostname() + ": OAuth needs https (http only on localhost). Put sparekey behind an https reverse proxy, or set SPAREKEY_OAUTH=off to use agent keys only")
+	}
+	return nil
+}
+
+func loopback(h string) bool {
+	if h == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
 }

@@ -40,3 +40,13 @@ func TestSameHost(t *testing.T) {
 		}
 	}
 }
+
+func TestOAuthURLSafe(t *testing.T) {
+	for u, ok := range map[string]bool{"": true, "https://mcp.example.com": true, "https://10.0.0.5": true,
+		"http://127.0.0.1:8080": true, "http://localhost:8080": true, "http://[::1]:8080": true,
+		"http://mcp.example.com": false, "http://192.168.1.5:8080": false} {
+		if err := oauthURLSafe(u); (err == nil) != ok {
+			t.Errorf("%q: %v", u, err)
+		}
+	}
+}

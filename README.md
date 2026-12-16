@@ -246,7 +246,8 @@ Single sign-on and OAuth (all optional; see the section above):
 | `SPAREKEY_ADMIN_EMAIL` | – | this verified email is an admin and takes over the 0.1 data |
 | `SPAREKEY_OIDC_TRUST_EMAIL` | off | `1` = treat emails as verified when the provider sends no `email_verified` |
 | `SPAREKEY_PUBLIC_URL` | – | admin UI address as browsers see it, e.g. `https://sparekey.example.com`; also used for the review links in `suggest_paths` and `suggest_service` answers (no link when unset) |
-| `SPAREKEY_MCP_PUBLIC_URL` | – | MCP address as clients see it, e.g. `https://mcp.example.com`; turns on OAuth for MCP clients |
+| `SPAREKEY_MCP_PUBLIC_URL` | – | MCP address as clients see it, e.g. `https://mcp.example.com`; turns on OAuth for MCP clients . Must be https (plain http only on localhost) |
+| `SPAREKEY_OAUTH` | on | `off` turns OAuth for MCP clients off even with the URL set; agent keys keep working. To stop new sign-ins or disconnect every app without a restart, use Settings → App sign-in in the UI |
 | `SPAREKEY_LOCAL_LOGIN` | on | `0` = no password sign-in, single sign-on only |
 | `SPAREKEY_OAUTH_ACCESS_TTL` | `24h` | OAuth access token lifetime |
 | `SPAREKEY_OAUTH_REFRESH_TTL` | `720h` | OAuth refresh token lifetime (rotated on use) |

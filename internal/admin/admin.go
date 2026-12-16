@@ -47,6 +47,9 @@ type Server struct {
 	LocalLogin       bool   // allow user name and password sign-in
 	BootstrapUser    string // the local admin; the admin email's first SSO sign-in takes it over
 	OAuthEnabled     bool   // MCP clients can connect with OAuth (shows Connected apps)
+	OAuthReason      string // why OAuth is off, when it is
+	OAuthIssuer      string
+	OAuthCIMD        bool   // client metadata documents (claude.ai, ChatGPT) accepted
 	MCPURL           string // public MCP endpoint, shown in the UI
 
 	mu        sync.Mutex
@@ -200,6 +203,9 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/grants", s.listGrants)
 	api.HandleFunc("DELETE /api/grants/{id}", s.revokeGrant)
 	api.HandleFunc("PUT /api/grants/{id}/access", s.putGrantAccess)
+	api.HandleFunc("GET /api/oauth", s.oauthState)
+	api.HandleFunc("PUT /api/oauth/paused", s.adminOnly(s.setOAuthPaused))
+	api.HandleFunc("POST /api/oauth/disconnect-all", s.adminOnly(s.disconnectAll))
 	api.HandleFunc("GET /api/transport-key", s.transportKey)
 	api.HandleFunc("GET /api/services", s.listServices)
 	api.HandleFunc("POST /api/services", s.saveService)

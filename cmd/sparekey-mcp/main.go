@@ -130,14 +130,17 @@ func main() {
 		if cfg.publicURL != "" {
 			adm.SSO = cfg.sso
 		}
-		if cfg.mcpURL != "" {
+		if cfg.mcpURL != "" && os.Getenv("SPAREKEY_OAUTH") == "off" {
+			adm.OAuthReason = "turned off with SPAREKEY_OAUTH=off"
+		}
+		if cfg.mcpURL != "" && os.Getenv("SPAREKEY_OAUTH") != "off" {
 			as := &oauth.Server{S: st, SSO: cfg.sso, Issuer: cfg.mcpURL, AccessTTL: cfg.accessTTL, RefreshTTL: cfg.refreshTTL, BootstrapUser: adminUser}
 			if os.Getenv("SPAREKEY_OAUTH_CLIENT_METADATA") != "off" {
 				as.Fetch = e.P.PublicClient(10 * time.Second) // CIMD: claude.ai, ChatGPT
 			}
 			as.Routes(mcpMux)
 			mo = mcpsrv.Options{OAuth: as.Verify, ResourceMetadataURL: as.MetadataURL()}
-			adm.OAuthEnabled, adm.MCPURL = true, as.Resource()
+			adm.OAuthEnabled, adm.MCPURL, adm.OAuthIssuer, adm.OAuthCIMD = true, as.Resource(), as.Issuer, as.Fetch != nil
 			go func() {
 				for {
 					as.Prune()
