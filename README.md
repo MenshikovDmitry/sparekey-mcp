@@ -55,9 +55,9 @@ docker run -d --name sparekey \
   -p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081 ghcr.io/menshikovdmitry/sparekey-mcp:0.4.0
 ```
 
-1. Open **http://localhost:8081**, log in as `admin`, and **add a service**: base URL, auth type, secret, **Save and check**.
-2. Under **Access**, create an agent key and follow **Connect a client** (Claude Code, Codex, Cursor, VS Code…). Cloud apps like claude.ai and ChatGPT sign in with OAuth instead; see [docs/quickstart.md](docs/quickstart.md).
-3. Ask your agent to do something with the API. It proposes the endpoints it needs; you allow them in the UI.
+1. Open **http://localhost:8081** and log in as `admin`.
+2. **Connect your agent.** Under **Access**, create an agent key and follow **Connect a client** (Claude Code, Codex, Cursor, VS Code…). Cloud apps like claude.ai and ChatGPT sign in with OAuth instead; see [docs/quickstart.md](docs/quickstart.md).
+3. **Let it add services.** Ask the agent to work with an API, for example "set up my Gitea". It proposes the service, filled in from the API's docs; you review it, paste the secret and click **Save and check**. Then it proposes the endpoints it needs, and you allow them. (You can also add a service yourself under **Services**.)
 
 **Back up the master key.** Without it the stored tokens can't be decrypted.
 
@@ -78,8 +78,8 @@ docker run -d --name sparekey \
 
 | | |
 |---|---|
-| <img src="docs/screenshots/services.webp" alt="Services with their connection status, and a service proposed by an agent"><br><sub>Services, and an API your agent proposed</sub> | <img src="docs/screenshots/proposal.webp" alt="The review form for a proposed service, filled in by the agent; only the client ID and secret are empty"><br><sub>The agent fills in the form; you add the secret</sub> |
-| <img src="docs/screenshots/access.webp" alt="Access page listing agent keys and connected apps"><br><sub>Keys and apps, with what each may use</sub> | <img src="docs/screenshots/usage.webp" alt="Usage: allowed and denied calls, and tokens saved by compact output"><br><sub>Usage and tokens saved</sub> |
+| <img src="docs/screenshots/access.webp" alt="Access page listing agent keys and connected apps"><br><sub>1. Connect your agents: keys and apps</sub> | <img src="docs/screenshots/proposal.webp" alt="The review form for a proposed service, filled in by the agent; only the client ID and secret are empty"><br><sub>2. The agent proposes a service; you add the secret</sub> |
+| <img src="docs/screenshots/services.webp" alt="Services with their connection status, and a service proposed by an agent"><br><sub>Services, and an API your agent proposed</sub> | <img src="docs/screenshots/usage.webp" alt="Usage: allowed and denied calls, and tokens saved by compact output"><br><sub>Usage and tokens saved</sub> |
 | <img src="docs/screenshots/audit.webp" alt="Audit log of agent calls"><br><sub>Every call in the audit log</sub> | <img src="docs/screenshots/mcp.webp" alt="What the agent sees: a search, a picked table and a denied call"><br><sub>What the agent sees</sub> |
 
 ## Install
