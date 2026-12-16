@@ -1,0 +1,62 @@
+---
+// Lists every service recipe from its front matter, tested ones first.
+import { getCollection } from 'astro:content';
+const order = { tested: 0, community: 1, untested: 2 };
+const recipes = (await getCollection('docs', (e) => e.id.startsWith('services/') && e.data.service)).sort(
+	(a, b) =>
+		order[a.data.status ?? 'untested'] - order[b.data.status ?? 'untested'] ||
+		a.data.service!.localeCompare(b.data.service!),
+);
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+---
+
+<ul class="service-grid">
+	{
+		recipes.map((r) => (
+			<li>
+				<a href={`${base}/${r.id}/`}>
+					<span class="name">{r.data.service}</span>
+					<span class={`status ${r.data.status ?? 'untested'}`}>{r.data.status ?? 'untested'}</span>
+					<span class="auth">{r.data.auth}</span>
+				</a>
+			</li>
+		))
+	}
+</ul>
+
+<style>
+	.service-grid {
+		list-style: none;
+		padding: 0;
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+		gap: 0.75rem;
+	}
+	.service-grid li {
+		margin: 0;
+	}
+	.service-grid a {
+		display: flex;
+		flex-direction: column;
+		gap: 0.35rem;
+		height: 100%;
+		padding: 0.9rem 1rem;
+		border: 1px solid var(--sl-color-gray-5);
+		border-radius: 12px;
+		text-decoration: none;
+		color: var(--sl-color-white);
+	}
+	.service-grid a:hover {
+		border-color: var(--sl-color-accent);
+	}
+	.service-grid .name {
+		font-weight: 600;
+	}
+	.service-grid .status {
+		align-self: flex-start;
+	}
+	.service-grid .auth {
+		color: var(--sl-color-gray-3);
+		font-size: var(--sl-text-sm);
+	}
+</style>

@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 590" width="1200" height="590" font-family="Inter, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
+  <title id="t">How sparekey works</title>
+  <desc id="d">Two ways in. Cloud apps (claude.ai, ChatGPT, Claude mobile) sign in with OAuth: the user signs in once through their identity provider and approves which services the app may use. Local and CLI agents (Claude Code, Codex, Cursor, n8n, CI jobs) send an agent key. Both reach sparekey over MCP. sparekey checks the rules, adds the API token from its credential vault, redacts anything that echoes it and writes an audit log, then calls any HTTP API, self-hosted or public. Credentials never leave sparekey and the APIs. You manage it in a browser through the admin UI.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0b1124"/><stop offset="1" stop-color="#0a0f1f"/></linearGradient>
+    <linearGradient id="key" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22d3ee"/><stop offset="1" stop-color="#3b82f6"/></linearGradient>
+    <linearGradient id="hero" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#18264d"/><stop offset="1" stop-color="#131b36"/></linearGradient>
+    <filter id="glow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="7" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <filter id="soft" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#000" flood-opacity=".45"/></filter>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#22d3ee"/></marker>
+    <marker id="am" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#e879f9"/></marker>
+    <marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#fb923c"/></marker>
+  </defs>
+  <rect width="1200" height="590" rx="22" fill="url(#bg)"/>
+  <circle cx="765" cy="245" r="200" fill="#22d3ee" opacity=".05"/>
+
+  <!-- boundary: credentials never leave here -->
+  <rect x="590" y="36" width="590" height="404" rx="26" fill="#a3e635" fill-opacity=".025" stroke="#a3e635" stroke-opacity=".55" stroke-width="1.5" stroke-dasharray="7 6"/>
+  <text x="885" y="64" text-anchor="middle" fill="#a3e635" font-size="14" font-weight="600">credentials never leave here</text>
+
+  <!-- lane 1: cloud apps, OAuth -->
+  <g filter="url(#soft)"><rect x="30" y="70" width="270" height="150" rx="18" fill="#131b36" stroke="#26335f"/></g>
+  <text x="165" y="102" text-anchor="middle" fill="#e2e8ff" font-size="18" font-weight="600">Cloud apps</text>
+  <g font-size="12.5" fill="#e2e8ff" text-anchor="middle">
+    <rect x="46" y="120" width="112" height="26" rx="13" fill="#0d142b" stroke="#22d3ee" stroke-opacity=".45"/><text x="102" y="137.5">claude.ai</text>
+    <rect x="172" y="120" width="112" height="26" rx="13" fill="#0d142b" stroke="#22d3ee" stroke-opacity=".45"/><text x="228" y="137.5">ChatGPT</text>
+    <rect x="46" y="154" width="112" height="26" rx="13" fill="#0d142b" stroke="#22d3ee" stroke-opacity=".45"/><text x="102" y="171.5">Claude mobile</text>
+    <rect x="172" y="154" width="112" height="26" rx="13" fill="#0d142b" stroke="#22d3ee" stroke-opacity=".45"/><text x="228" y="171.5">Claude Desktop</text>
+  </g>
+  <text x="165" y="204" text-anchor="middle" fill="#8b97c4" font-size="12.5">no key to copy or leak</text>
+
+  <!-- lane 2: local and CLI agents, agent key -->
+  <g filter="url(#soft)"><rect x="30" y="280" width="270" height="170" rx="18" fill="#131b36" stroke="#26335f"/></g>
+  <text x="165" y="312" text-anchor="middle" fill="#e2e8ff" font-size="18" font-weight="600">Local and CLI agents</text>
+  <g font-size="12.5" fill="#e2e8ff" text-anchor="middle">
+    <rect x="46" y="330" width="112" height="26" rx="13" fill="#0d142b" stroke="#22d3ee" stroke-opacity=".45"/><text x="102" y="347.5">Claude Code</text>
+    <rect x="172" y="330" width="112" height="26" rx="13" fill="#0d142b" stroke="#22d3ee" stroke-opacity=".45"/><text x="228" y="347.5">Codex</text>
+    <rect x="46" y="364" width="112" height="26" rx="13" fill="#0d142b" stroke="#22d3ee" stroke-opacity=".45"/><text x="102" y="381.5">Cursor</text>
+    <rect x="172" y="364" width="112" height="26" rx="13" fill="#0d142b" stroke="#22d3ee" stroke-opacity=".45"/><text x="228" y="381.5">n8n</text>
+    <rect x="109" y="398" width="112" height="26" rx="13" fill="#0d142b" stroke="#22d3ee" stroke-opacity=".45"/><text x="165" y="415.5">CI, scripts</text>
+  </g>
+
+  <!-- identity provider -->
+  <g filter="url(#soft)"><rect x="340" y="30" width="216" height="86" rx="16" fill="#131b36" stroke="#fb923c" stroke-opacity=".6"/></g>
+  <text x="448" y="57" text-anchor="middle" fill="#e2e8ff" font-size="15" font-weight="600">Identity provider</text>
+  <text x="448" y="77" text-anchor="middle" fill="#8b97c4" font-size="12">Authentik, Okta, Google</text>
+  <text x="448" y="99" text-anchor="middle" fill="#fb923c" font-size="12">sign in once, approve services</text>
+  <path d="M640 128C620 96 600 76 560 74" fill="none" stroke="#fb923c" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#ao)"/>
+  <text x="574" y="134" text-anchor="end" fill="#fb923c" font-size="11.5">who is this?</text>
+
+  <!-- arrows into sparekey -->
+  <path d="M302 145C460 145 470 205 616 205" fill="none" stroke="#22d3ee" stroke-width="2.5" marker-end="url(#a)"/>
+  <text x="420" y="206" text-anchor="middle" fill="#22d3ee" font-size="13" font-weight="600">OAuth sign-in</text>
+  <text x="420" y="223" text-anchor="middle" fill="#8b97c4" font-size="11.5">MCP, short-lived token</text>
+  <path d="M302 365C460 365 470 290 616 290" fill="none" stroke="#22d3ee" stroke-width="2.5" marker-end="url(#a)"/>
+  <text x="440" y="368" text-anchor="middle" fill="#22d3ee" font-size="13" font-weight="600">agent key</text>
+  <text x="440" y="386" text-anchor="middle" fill="#8b97c4" font-size="11.5">MCP, Authorization header</text>
+
+  <!-- sparekey -->
+  <rect x="620" y="130" width="290" height="230" rx="22" fill="none" stroke="#22d3ee" stroke-width="2" opacity=".55" filter="url(#glow)"/>
+  <rect x="620" y="130" width="290" height="230" rx="22" fill="url(#hero)" stroke="#22d3ee" stroke-width="1.5"/>
+  <g transform="translate(644 152)"><circle cx="11" cy="11" r="8" fill="none" stroke="url(#key)" stroke-width="4"/><path d="M19 11H38M31 11V18M36 11V16" stroke="url(#key)" stroke-width="4" stroke-linecap="round"/></g>
+  <text x="694" y="171" fill="#ffffff" font-size="23" font-weight="700">sparekey</text>
+  <g font-size="13.5" fill="#e2e8ff">
+    <rect x="640" y="194" width="122" height="32" rx="16" fill="#0d142b" stroke="#a3e635" stroke-opacity=".6"/><text x="701" y="215" text-anchor="middle">allow / deny</text>
+    <rect x="770" y="194" width="122" height="32" rx="16" fill="#0d142b" stroke="#22d3ee" stroke-opacity=".6"/><text x="831" y="215" text-anchor="middle">credential vault</text>
+    <rect x="640" y="236" width="122" height="32" rx="16" fill="#0d142b" stroke="#e879f9" stroke-opacity=".6"/><text x="701" y="257" text-anchor="middle">redaction</text>
+    <rect x="770" y="236" width="122" height="32" rx="16" fill="#0d142b" stroke="#fb923c" stroke-opacity=".6"/><text x="831" y="257" text-anchor="middle">audit log</text>
+  </g>
+  <text x="765" y="302" text-anchor="middle" fill="#a3e635" font-size="13.5" font-weight="600">The agent never sees a token</text>
+  <text x="765" y="326" text-anchor="middle" fill="#8b97c4" font-size="12.5">compact, paged answers for the agent</text>
+
+  <!-- APIs -->
+  <g font-size="15">
+    <g filter="url(#soft)"><rect x="962" y="112" width="196" height="56" rx="15" fill="#131b36" stroke="#26335f"/></g>
+    <text x="982" y="137" fill="#e2e8ff" font-weight="600">Gitea</text><text x="982" y="156" fill="#8b97c4" font-size="12.5">self-hosted</text>
+    <g filter="url(#soft)"><rect x="962" y="192" width="196" height="56" rx="15" fill="#131b36" stroke="#26335f"/></g>
+    <text x="982" y="217" fill="#e2e8ff" font-weight="600">Firefly III</text><text x="982" y="236" fill="#8b97c4" font-size="12.5">self-hosted</text>
+    <g filter="url(#soft)"><rect x="962" y="272" width="196" height="56" rx="15" fill="#131b36" stroke="#26335f"/></g>
+    <text x="982" y="297" fill="#e2e8ff" font-weight="600">GitHub</text><text x="982" y="316" fill="#8b97c4" font-size="12.5">public API</text>
+    <text x="1060" y="362" text-anchor="middle" fill="#8b97c4" font-size="13">any HTTP API,</text>
+    <text x="1060" y="380" text-anchor="middle" fill="#8b97c4" font-size="13">self-hosted or public</text>
+  </g>
+  <path d="M912 245C936 245 936 140 958 140" fill="none" stroke="#22d3ee" stroke-width="2.2" marker-end="url(#a)"/>
+  <path d="M912 245C936 245 936 220 958 220" fill="none" stroke="#22d3ee" stroke-width="2.2" marker-end="url(#a)"/>
+  <path d="M912 245C936 245 936 300 958 300" fill="none" stroke="#22d3ee" stroke-width="2.2" marker-end="url(#a)"/>
+  <text x="936" y="346" text-anchor="middle" fill="#22d3ee" font-size="12" font-weight="600">+ token</text>
+
+  <!-- admin -->
+  <g filter="url(#soft)"><rect x="620" y="490" width="290" height="74" rx="18" fill="#131b36" stroke="#e879f9" stroke-opacity=".55"/></g>
+  <text x="765" y="521" text-anchor="middle" fill="#e2e8ff" font-size="17" font-weight="600">You, in a browser</text>
+  <text x="765" y="544" text-anchor="middle" fill="#8b97c4" font-size="13">add services, set tokens, approve rules</text>
+  <path d="M765 486V366" stroke="#e879f9" stroke-width="2.5" marker-end="url(#am)"/>
+  <text x="779" y="470" fill="#e879f9" font-size="12" font-weight="600">admin UI</text>
+</svg>

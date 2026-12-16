@@ -1,0 +1,70 @@
+---
+title: How it works
+description: How sparekey hides tokens, decides which calls go through, and keeps answers small.
+---
+
+One MCP endpoint in front of your APIs. Per call:
+
+```
+agent ──MCP──▶ sparekey ─▶ rules: method + path allowed?
+                         ├─▶ vault: decrypt this service's token
+                         ├─▶ API: send, token added here
+                         └─▶ answer: redact, shape, audit
+```
+
+## Two ways in
+
+| | OAuth sign-in | Agent key (`kh_...`) |
+|---|---|---|
+| For | claude.ai, Claude Desktop and mobile, ChatGPT | Claude Code, Codex, Cursor, scripts, CI |
+| Setup | paste MCP URL, sign in, pick services | **Access** > create key > env variable |
+| Needs | public https + single sign-on | nothing |
+
+- The agent only ever holds a sparekey credential. Leaked? Revoke it under **Access**.
+- Both can be limited to some services, or read-only.
+
+## The token
+
+| where | what happens |
+|---|---|
+| typed in the UI | encrypted in the browser before it leaves the page |
+| stored | AES-256-GCM; the master key is not in the database |
+| in use | decrypted in memory for one call |
+| in answers | echoes replaced with `[REDACTED]` |
+| in logs | never |
+
+Nobody reads a stored token back, you included. You can only replace it.
+
+## Rules
+
+- Default deny. Rule = method + path pattern → allow or deny, e.g. `GET /repos/** → allow`.
+- Most specific match wins. A tie is a deny.
+- Method and path only, not query or body. See [Security](../security/).
+- Path tricks (`..`, `//`, encoded slashes) are refused, not "fixed". sparekey sends exactly the path it checked.
+
+## Agents propose, you approve
+
+| tool | proposes | you |
+|---|---|---|
+| `suggest_service` | a whole API: URL, auth, endpoints | paste the secret, **Save and check** |
+| `suggest_paths` | endpoints not yet allowed | **Allow** / **Decline** under **Suggested endpoints** |
+| a denied call | shows as "tried" in the rules tree | allow with one click |
+
+Nothing an agent sends becomes a rule until you approve it.
+
+## Answers built for agents
+
+- **Compact:** lists as tables, 25 to 60% the size of minified JSON.
+- **Budgets:** big answers are cut, with a handle to read the rest for 10 minutes.
+- **`pick`:** select fields, e.g. `data.{id,attributes.name}`.
+- **Errors:** a kind, a hint, and whether to retry.
+- **Files:** images come back viewable; other files stay in sparekey and move by id.
+
+![What the agent sees: a search, a table picked from the answer, and a denied call](../../../assets/mcp.webp)
+
+## Audit log
+
+- Every call: who, method, path, status, size.
+- Never bodies or tokens. Kept 90 days by default.
+
+Full reference: [README](https://github.com/MenshikovDmitry/sparekey-mcp#reference).

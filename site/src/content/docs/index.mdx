@@ -1,0 +1,63 @@
+---
+title: sparekey
+description: Let AI agents call any HTTP API without ever seeing your tokens. A light, self-hosted MCP server where you approve the endpoints and sparekey holds the keys.
+template: splash
+hero:
+  tagline: Let AI agents call your APIs without ever seeing your tokens. You approve the endpoints, sparekey holds the keys.
+  image:
+    file: ../../assets/logo.svg
+  actions:
+    - text: Quick start
+      link: start/quick-start/
+      icon: right-arrow
+    - text: Browse services
+      link: services/
+      variant: minimal
+    - text: GitHub
+      link: https://github.com/MenshikovDmitry/sparekey-mcp
+      icon: external
+      variant: minimal
+---
+
+import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+import WorksWith from '../../components/WorksWith.astro';
+import { Image } from 'astro:assets';
+import diagram from '../../assets/how-it-works.svg';
+
+<Image
+	src={diagram}
+	class="diagram"
+	alt="Two ways in. Cloud apps such as claude.ai and ChatGPT sign in with OAuth through your identity provider; local agents such as Claude Code, Codex and Cursor send an agent key. sparekey checks the rules, adds the API token from its vault, redacts echoes and writes an audit log, then calls the API. Credentials never leave sparekey and the APIs."
+/>
+
+## Why sparekey
+
+<CardGrid>
+	<Card title="Agents never hold a token" icon="seti:lock">
+		Encrypted at rest, added on the server per call, redacted from every answer.
+	</Card>
+	<Card title="Default deny" icon="approve-check">
+		The agent proposes endpoints. You allow them with a click. Every call is audited.
+	</Card>
+	<Card title="One MCP URL, any HTTP API" icon="puzzle">
+		Bearer, header, query, basic, OAuth2 or session login. No MCP server per app.
+	</Card>
+	<Card title="Cloud apps and local agents" icon="laptop">
+		OAuth for claude.ai and phones. Agent keys for Claude Code and scripts.
+	</Card>
+</CardGrid>
+
+## Works with
+
+<WorksWith />
+
+- Each one is from a real run. [Services](services/) has versions and untested recipes.
+- Any MCP client over streamable HTTP works. [Guides](agents/other-clients/) for ChatGPT, Codex, Cursor, VS Code, Windsurf, Gemini CLI.
+
+## Start here
+
+<CardGrid>
+	<LinkCard title="Quick start" description="Docker Compose to your first approved call." href="start/quick-start/" />
+	<LinkCard title="Services" description="Per-app recipes: auth, rules, gotchas." href="services/" />
+	<LinkCard title="Security" description="What sparekey protects, and what it doesn't." href="concepts/security/" />
+</CardGrid>

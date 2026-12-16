@@ -4,6 +4,9 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Added
+- Documentation site in `site/` (Astro Starlight): quick start, how it works, security, client set-up, and service recipes that say which versions they were tested with. Search, `llms.txt`, `llms-full.txt` and a Markdown copy of every page. A workflow builds it on every change and deploys to GitHub Pages once Pages is turned on.
+
 ## [0.4.1] - 2026-12-16
 
 ### Added
