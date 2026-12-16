@@ -18,6 +18,7 @@
 </p>
 
 <p align="center">
+  <a href="https://menshikovdmitry.github.io/sparekey-mcp/"><b>Docs</b></a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="docs/quickstart.md">Connect a client</a> ·
   <a href="#screenshots">Screenshots</a> ·
@@ -48,6 +49,8 @@ Each one from a real run:
 
 - **Agents:** Claude (claude.ai, Desktop, mobile), Claude Code. Any MCP client over streamable HTTP should work; [set-up guides](docs/quickstart.md) cover ChatGPT, Codex, Cursor, VS Code, Windsurf and Gemini CLI.
 - **Apps:** Gitea, Firefly III, Manyfold, qBittorrent, Pi-hole, Portainer, Jellyfin. Or any HTTP API with a token, a key, OAuth2 client credentials or a login.
+
+Recipes for each app, with versions: [docs site](https://menshikovdmitry.github.io/sparekey-mcp/services/).
 
 ## Quick start
 

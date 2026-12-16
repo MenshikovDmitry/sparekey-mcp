@@ -5,6 +5,7 @@ service: Gitea
 auth: API key in a header (Authorization, prefix "token ")
 spec: https://gitea.example.com/swagger.v1.json
 tested: Gitea 1.25 with sparekey 0.1.0, 2026-12-15
+logos: [gitea]
 status: tested
 ---
 
@@ -36,6 +37,8 @@ GET  /repos/**                       → allow
 GET  /user                           → allow
 GET  /user/repos                     → allow
 POST /repos/*/*/issues/*/comments    → allow   # only if it may comment
+POST /repos/*/*/issues/*/labels      → allow   # only if it may label
+PATCH /repos/*/*/issues/*            → allow   # only if it may close or edit
 ```
 
 Keep `/admin/**`, `POST /user/repos` and all `DELETE` denied.
@@ -48,7 +51,7 @@ Keep `/admin/**`, `POST /user/repos` and all `DELETE` denied.
 
 - No `token ` prefix → every call `401`.
 - Paths are relative to `/api/v1`: write `GET /repos/**`, not `/api/v1/repos/**`.
-- A fresh agent with no spec and no rules got there via `suggest_paths`.
+- No spec, no rules? Fine. In our test a fresh agent found every endpoint it needed with `suggest_paths`.
 
 ## Known limitations
 

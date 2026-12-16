@@ -38,3 +38,7 @@ An untested recipe starts with the `:::caution[Untested]` note and has no `teste
 ## Deploying
 
 `.github/workflows/docs.yml` builds the site on every change. It deploys to GitHub Pages from `main` only after Pages is turned on (source: GitHub Actions) and the repository variable `DOCS_DEPLOY` is set to `true`.
+
+## Logos
+
+`src/data/logos.ts` holds brand marks from [Simple Icons](https://simpleicons.org) (CC0-1.0). The marks belong to their owners and only name the apps. An app with no Simple Icons mark (Manyfold, Azure DevOps), or only a wide wordmark (Synology), gets a letter tile. To add one: generate its entry from the `simple-icons` npm package (title, `hex`, `path`) in the same shape, then list its id under `logos:` in the recipe's front matter.

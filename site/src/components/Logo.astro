@@ -1,0 +1,51 @@
+---
+// One app's logo. Known brands come from src/data/logos.ts; anything else
+// gets a letter tile so the row still lines up. Always shown next to the
+// app's name, so it is hidden from screen readers.
+import { logos } from '../data/logos';
+interface Props {
+	id?: string;
+	name: string;
+	size?: string;
+}
+const { id, name, size = '1.25rem' } = Astro.props;
+const logo = id ? logos[id] : undefined;
+const letter = name.trim().charAt(0).toUpperCase();
+---
+
+{
+	logo ? (
+		<svg
+			class="sk-logo"
+			viewBox="0 0 24 24"
+			aria-hidden="true"
+			style={`--c-dark:${logo.dark};--c-light:${logo.light};width:${size};height:${size}`}
+		>
+			<path d={logo.path} />
+		</svg>
+	) : (
+		<span class="sk-logo sk-letter" aria-hidden="true" style={`width:${size};height:${size}`}>
+			{letter}
+		</span>
+	)
+}
+
+<style>
+	.sk-logo {
+		flex: none;
+		fill: var(--c-dark);
+	}
+	:global(:root[data-theme='light']) .sk-logo {
+		fill: var(--c-light);
+	}
+	.sk-letter {
+		display: inline-grid;
+		place-items: center;
+		border-radius: 5px;
+		border: 1px solid var(--sl-color-gray-4);
+		color: var(--sl-color-gray-2);
+		font-size: 0.7em;
+		font-weight: 700;
+		line-height: 1;
+	}
+</style>

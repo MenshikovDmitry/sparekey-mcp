@@ -23,7 +23,19 @@ No recipe or spec needed.
 
 - **Base URL:** the common prefix. Rules are relative to it.
 - **API spec:** optional; **Save and check** often finds it.
-- **Rules:** start with the read-only preset.
+- **Rules:** start with **Presets > Read-only (GET)** above the rules tree. [Rule syntax](../../concepts/how-it-works/#rules).
+
+## Apps on your LAN
+
+sparekey runs in a container, so `localhost` there is sparekey itself (and loopback is blocked anyway).
+
+| app runs | base URL |
+|---|---|
+| on another machine on your LAN | its LAN IP, e.g. `http://192.168.1.20:2283/api` |
+| on the same Docker host | the host's LAN IP, or the app's container name if both share a Docker network |
+
+- **Advanced > private/LAN address**: needed for LAN IPs. Ticked from the URL.
+- **Advanced > allow plain http**: only if the app has no https.
 
 ## Before allowing writes
 
