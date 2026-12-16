@@ -43,7 +43,7 @@ MCP tools over Streamable HTTP (stateless, JSON responses):
 | `list_services` | the services the agent can use, with how many operations are allowed |
 | `search` | the operations it is *allowed* to call. Optional `service`, `path` and `keyword` filters take `*` wildcards; a big service is browsed as a tree of path groups. Also shows what is waiting for your review and what you declined. `wait` (up to 25 s) waits for your review. |
 | `http_get` | reads: `service`, `path`, optional `query`, `headers` → status, safe headers, body. Marked read-only, so clients such as ChatGPT don't ask before each call. |
-| `http_write` | changes data: `service`, `method` (POST, PUT, PATCH, DELETE), `path`, optional `query`, `headers`, `body`. Marked as able to change data, so clients may ask you first. `http_request` (any method) still works as a deprecated alias and goes away in the next release. |
+| `http_write` | changes data: `service`, `method` (POST, PUT, PATCH, DELETE), `path`, optional `query`, `headers`, `body`. Marked as able to change data, so clients may ask you first. |
 | both | `pick` returns part of a JSON body (`data.0:10.name`, or several fields as a table: `data.{id,attributes.name}`; `*` flattens nested lists into one row each: `items.*.lines.*.{sku,qty}`). `tidy` shortens decimal strings and midnight datetimes. |
 | `suggest_paths` | proposes endpoints the API has but you have not allowed yet. They land in the UI for you to allow or decline, one by one. |
 | `suggest_service` | proposes an API you have not set up yet: name, base URL, auth type and the endpoints it needs. You create it in the UI and add the credential there; the agent never sends or sees one. `wait` (up to 25 s) waits for you. |
@@ -181,7 +181,7 @@ Then, whichever you chose: open the admin UI (http://localhost:8081 for Compose 
 
 ### Connecting clients
 
-See [docs/quickstart.md](docs/quickstart.md), or **Agent keys > Connect a client** in the UI.
+See [docs/quickstart.md](docs/quickstart.md), or **Access > Connect a client** in the UI.
 
 **No MCP proxy or gateway is needed.** claude.ai and ChatGPT connect straight to `https://<your-host>/mcp` and sign in with sparekey's own OAuth (set `SPAREKEY_MCP_PUBLIC_URL`); local agents use an agent key. A gateway such as MetaMCP still works if you already run one: add sparekey as a Streamable HTTP server with one agent key per gateway namespace.
 
@@ -205,7 +205,7 @@ Give clients `<SPAREKEY_MCP_PUBLIC_URL>/mcp`. claude.ai and ChatGPT need https a
 
 ### Per-key limits
 
-A key sees every service unless you limit it (**Agent keys** → the key's service list), where you can also make it read only: it then gets no write tools and only GET and HEAD calls go through. On a service page, **Per-key limits** narrows one key further: its deny rules block, and once it has allow rules there, only those paths get through. The service rules stay the ceiling, so a key rule never allows more. A suggestion records the key that made it; if the service already allows the path, you can allow it for that key only. Per-key rules apply to `kh_` keys. An OAuth app gets the services and read-only choice picked on its consent page.
+A key sees every service unless you limit it (**Access** → **Edit access**; the same for apps), where you can also make it read only: it then gets no write tools and only GET and HEAD calls go through. On a service page, **Per-key limits** narrows one key further: its deny rules block, and once it has allow rules there, only those paths get through. The service rules stay the ceiling, so a key rule never allows more. A suggestion records the key that made it; if the service already allows the path, you can allow it for that key only. Per-key rules apply to `kh_` keys. An OAuth app gets the services and read-only choice picked on its consent page.
 
 ## Configuration
 
@@ -246,7 +246,8 @@ Single sign-on and OAuth (all optional; see the section above):
 | `SPAREKEY_ADMIN_EMAIL` | – | this verified email is an admin and takes over the 0.1 data |
 | `SPAREKEY_OIDC_TRUST_EMAIL` | off | `1` = treat emails as verified when the provider sends no `email_verified` |
 | `SPAREKEY_PUBLIC_URL` | – | admin UI address as browsers see it, e.g. `https://sparekey.example.com`; also used for the review links in `suggest_paths` and `suggest_service` answers (no link when unset) |
-| `SPAREKEY_MCP_PUBLIC_URL` | – | MCP address as clients see it, e.g. `https://mcp.example.com`; turns on OAuth for MCP clients |
+| `SPAREKEY_MCP_PUBLIC_URL` | – | MCP address as clients see it, e.g. `https://mcp.example.com`; turns on OAuth for MCP clients . Must be https (plain http only on localhost) |
+| `SPAREKEY_OAUTH` | on | `off` turns OAuth for MCP clients off even with the URL set; agent keys keep working. To stop new sign-ins or disconnect every app without a restart, use Settings → App sign-in in the UI |
 | `SPAREKEY_LOCAL_LOGIN` | on | `0` = no password sign-in, single sign-on only |
 | `SPAREKEY_OAUTH_ACCESS_TTL` | `24h` | OAuth access token lifetime |
 | `SPAREKEY_OAUTH_REFRESH_TTL` | `720h` | OAuth refresh token lifetime (rotated on use) |

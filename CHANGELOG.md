@@ -4,8 +4,28 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Removed
+- **Breaking:** the deprecated `http_request` tool. Use `http_get` and `http_write`.
+
+### Added
+- Default headers per service: fixed `Name: value` headers sent on every call unless the agent sends its own, e.g. a vendor `Accept` type (Manyfold). No credentials: the auth header, `Authorization`, `Cookie`, hop-by-hop and the session header are refused.
+- `suggest_service` takes every non-secret setting: `auth_name`, `auth_prefix`, `token_url`, `token_scope`, `token_auth`, `login`, `default_headers` and `spec_url`, checked like the admin form. The review form arrives filled in and asks only for the secret. A token URL on another host than the base URL must be confirmed with a tick, since the client secret goes there.
+- **Access** page: agent keys and connected apps in one list with one access editor. Apps can now change their services and read-only mode after sign-in (`PUT /api/grants/{id}/access`); before, the only way was to disconnect and sign in again. Each service shows who can use it.
+- App sign-in panel for admins (on Access): the OAuth issuer and client-metadata state, **Pause new sign-ins** and **Disconnect all apps**. Both only make things stricter; turning OAuth on stays in the server settings.
+- `SPAREKEY_OAUTH=off` turns OAuth for MCP clients off even with `SPAREKEY_MCP_PUBLIC_URL` set.
+- Outlines of large JSON name an object's keys (`{id, name, amount}`, then `...N more keys`) instead of only counting them.
+
+### Changed
+- Add a service: the auth type and its credential fields (token, username and password, client ID and secret) are on the form; one **Save and check** stores everything and checks the connection. Network, limits, headers and session details are under **Advanced**, with session defaults filled in. Basic auth credentials typed on the add form were dropped before; now they are kept.
+- Service page: one credential form with **Save and check**; saving no longer reloads the page, and re-rendering keeps the scroll position and open sections. Settings, access and API spec are plain sections below the rules.
+- Rules toolbar: navigation (filter, expand, collapse), **Presets** (each asks before replacing rules) and a save area that sticks to the bottom while there are unsaved changes.
+- Audit rows stay on one line; click a row for the full text.
+- Calmer type scale, lighter buttons, shorter help text.
+- Database schema 8 (default headers; settings on proposed services). Back up `/data` before upgrading; to roll back, restore it.
+
 ### Security
 - Signed URLs in API answers no longer reach agents whole. Values of credential-like query parameters (`sig`, `signature`, `token`, `access_token`, `key`, `X-Amz-Signature`, `X-Amz-Credential`, `X-Goog-Signature` and similar) are replaced with `[REDACTED]` in response headers and text bodies. A signed URL such as Manyfold's `updateContentUrl` (`?sig=`, an hour of write access) would otherwise let an agent act outside the rules and the audit log. Paths, ids and paging parameters (`page_token`, `cursor`) are kept.
+- `SPAREKEY_MCP_PUBLIC_URL` must be https, except on localhost: sparekey refuses to start with plain http on another host, since sign-in codes and tokens would cross the network in clear. Set `SPAREKEY_OAUTH=off` to keep such an address for agent keys only.
 
 ## [0.3.1] - 2026-12-16
 

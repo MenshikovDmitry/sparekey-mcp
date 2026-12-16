@@ -103,7 +103,6 @@ function setMe(m) {
   me = m;
   $('#nav').hidden = false;
   $('#nav-users').hidden = me?.user?.role !== 'admin';
-  $('#nav-apps').hidden = !me?.oauth;
   $('#who').textContent = me?.user ? me.user.name + (me.user.role === 'admin' ? ' (admin)' : '') : '';
 }
 async function showLogin() {
@@ -148,20 +147,35 @@ function watchSuggestions(id, count) {
   }, 8000);
 }
 
+// Disclosures stay open across a re-render of the same page.
+const openSects = new Set();
+function keepOpen(d, key) {
+  if (openSects.has(key)) d.open = true;
+  d.addEventListener('toggle', () => { d.open ? openSects.add(key) : openSects.delete(key); });
+  return d;
+}
+
+// Re-rendering the page that is already open keeps the scroll position,
+// so saving something never throws the user back to the top.
+let lastHash = '';
 async function route() {
   clearInterval(window._sugPoll);
-  const hash = location.hash || '#/services';
+  let hash = location.hash || '#/services';
+  if (hash === '#/keys' || hash === '#/apps') { history.replaceState(null, '', '#/access'); hash = '#/access'; }
+  const same = hash === lastHash, y = window.scrollY;
+  if (!same) openSects.clear();
+  lastHash = hash;
   document.querySelectorAll('nav a').forEach((a) => a.classList.toggle('on', hash.startsWith(a.getAttribute('href'))));
   const [, page, id] = hash.split('/');
   try {
     if (page === 'service') await viewService(id);
     else if (page === 'proposal') await viewProposal(id);
-    else if (page === 'keys') await viewKeys();
+    else if (page === 'access') await viewAccess();
     else if (page === 'audit') await viewAudit();
     else if (page === 'usage') await viewUsage();
     else if (page === 'users') await viewUsers();
-    else if (page === 'apps') await viewApps();
     else await viewServices();
+    if (same) window.scrollTo(0, y);
   } catch (e) { if (e.message !== 'login required') toast(e.message, 5000); }
 }
 window.addEventListener('hashchange', route);
@@ -179,15 +193,15 @@ document.addEventListener('DOMContentLoaded', () => {
 async function viewServices() {
   const [svcs, use] = await Promise.all([api('GET', '/api/services'), api('GET', '/api/usage?range=7d').catch(() => null)]);
   const card = (s) => {
-    const u = use?.services?.[s.name], credOK = (AUTH[s.auth_type] || []).every((x) => (OPTIONAL[s.auth_type] || []).includes(x) || s.secrets_set.includes(x));
+    const u = use?.services?.[s.name], ok = credOK(s);
     return h('a', { class: 'card', href: '#/service/' + s.id },
       statusRing(u?.last),
       h('div', { class: 'body' },
         h('div', { class: 'title' }, s.name, s.pending ? h('span', { class: 'chip sug' }, `${s.pending} to review`) : null),
         h('span', { class: 'url mono' }, s.base_url),
         h('div', { class: 'chips' },
-          h('span', { class: 'chip' }, s.auth_type + ' auth'),
-          h('span', { class: 'chip ' + (credOK ? 'ok' : 'bad') }, credOK ? 'credential set' : 'no credential'),
+          h('span', { class: 'chip' }, (AUTH_LABEL[s.auth_type] || s.auth_type).replace(/ \(.*\)$/, '')),
+          s.auth_type === 'none' ? null : h('span', { class: 'chip ' + (ok ? 'ok' : 'bad') }, ok ? 'credential set' : 'no credential'),
           s.ops_count ? h('span', { class: 'chip c' }, `${s.ops_count} ops`) : null,
           u?.calls ? h('span', { class: 'chip' }, `${fmtN(u.calls)} calls / 7d`) : null)));
   };
@@ -195,8 +209,7 @@ async function viewServices() {
     await proposalsPanel(),
     h('div', { class: 'head' }, h('h2', {}, 'Services'), h('span', { class: 'sp' }), h('button', { class: 'pri', onclick: () => location.hash = '#/service/new' }, '+ Add service')),
     svcs.length ? null : h('p', { class: 'mut' }, 'No services yet. Add one: base URL, credential, then approve what the agent may call.'),
-    h('div', { class: 'cards' }, ...svcs.map(card), h('a', { class: 'card add', href: '#/service/new' }, '+ Add a service')),
-    svcs.length ? h('p', { class: 'dim' }, 'The ring shows the latest connection test or call: its HTTP status, and its speed (a fuller ring is faster).') : null].filter(Boolean));
+    h('div', { class: 'cards' }, ...svcs.map(card), svcs.length ? null : h('a', { class: 'card add', href: '#/service/new' }, '+ Add a service'))].filter(Boolean));
 }
 
 // Services an agent proposed. Nothing exists until the user creates it:
@@ -231,7 +244,6 @@ async function viewProposal(id) {
   await viewService('new');
 }
 
-// ---------- one service ----------
 // Does the host look like a LAN / cluster address? Used only to pre-tick a checkbox the user can change.
 function privateHost(h) {
   h = h.toLowerCase();
@@ -244,139 +256,187 @@ function privateHost(h) {
 
 // ---------- one service ----------
 const AUTH = { bearer: ['token'], header: ['token'], query: ['token'], basic: ['username', 'password'], oauth2: ['client_id', 'client_secret'], session: ['username', 'password'], none: [] };
-const AUTH_HINT = { bearer: 'Authorization: Bearer <token>', header: 'your header: <prefix><token>', query: '?<param>=<token>', basic: 'HTTP basic auth', oauth2: 'client ID and secret; sparekey gets and renews the token', session: 'username and password; sparekey logs in and keeps the session', none: 'no credential' };
+const AUTH_LABEL = { bearer: 'Bearer token', header: 'API key in a header', query: 'API key in the URL', basic: 'Username and password (HTTP basic)', oauth2: 'OAuth2 client ID and secret', session: 'Log in with username and password', none: 'No credential' };
+const FIELD_LABEL = { token: 'Token', username: 'Username', password: 'Password', client_id: 'Client ID', client_secret: 'Client secret' };
 const OPTIONAL = { session: ['username'] };
+const LOGIN_DEFAULT = { method: 'POST', path: '', body_type: 'json', body: '{"username":"{{username}}","password":"{{password}}"}', headers: [], token_from: 'json', token_key: 'token', send_as: 'header', send_name: 'Authorization', send_value: 'Bearer {{token}}', renew_on: [401], renew_after_s: 0 };
+const credOK = (s) => (AUTH[s.auth_type] || []).every((x) => (OPTIONAL[s.auth_type] || []).includes(x) || s.secrets_set.includes(x));
+const hostOf = (u) => { try { return new URL(u).host; } catch { return ''; } };
+const SECURE = !!(window.crypto && crypto.subtle);
+const lockLine = () => h('p', { class: 'lockline' }, SECURE ? '🔒 Encrypted in this browser before it is sent. Write-only: never shown again.' : '⚠ This page is not on https, so secrets are sent as plain JSON. Write-only: never shown again.');
+
+// Credential inputs for one auth type. stored: field names already set.
+function credInputs(type, stored = []) {
+  const ins = {};
+  const rows = (AUTH[type] || []).map((fld) => {
+    const plain = fld === 'username' || fld === 'client_id';
+    const has = stored.includes(fld);
+    ins[fld] = h('input', { type: plain ? 'text' : 'password', autocomplete: plain ? 'off' : 'new-password', 'aria-label': FIELD_LABEL[fld], style: 'width:100%;max-width:420px',
+      placeholder: has ? '•••••• stored, type to replace' : (OPTIONAL[type] || []).includes(fld) ? 'optional' : '' });
+    return [h('label', {}, FIELD_LABEL[fld]), ins[fld]];
+  });
+  return { rows, ins };
+}
+async function saveSecrets(id, ins) {
+  const done = [];
+  for (const [fld, i] of Object.entries(ins)) {
+    if (!i.value) continue;
+    const env = await sealSecret(i.value, `credential:${id}:${fld}`);
+    await api('PUT', `/api/services/${id}/secret/${fld}`, env ? { envelope: env } : { value: i.value });
+    i.value = ''; done.push(fld);
+  }
+  return done;
+}
 
 async function viewService(id) {
   const isNew = id === 'new';
   const tree = isNew ? null : await api('GET', `/api/services/${id}/tree`);
-  const s = isNew ? { name: '', description: '', base_url: '', auth_type: 'bearer', auth_name: '', auth_prefix: '', extra_headers: [], max_resp_kb: 1024, timeout_s: 30, ca_pem: '', file_urls: false, file_types: '', token_url: '', token_scope: '', token_auth: 'basic', secrets_set: [] } : tree.service;
-  // A service an agent proposed: prefill the form from it.
+  const s = isNew ? { name: '', description: '', base_url: '', auth_type: 'bearer', auth_name: '', auth_prefix: '', extra_headers: [], default_headers: [], max_resp_kb: 1024, timeout_s: 30, ca_pem: '', file_urls: false, file_types: '', token_url: '', token_scope: '', token_auth: 'basic', secrets_set: [] } : tree.service;
+  // A service an agent proposed: prefill the form from it, secrets excepted.
   let sug = null;
   if (isNew) { try { sug = JSON.parse(sessionStorage.getItem('kh_sug') || 'null'); } catch { sug = null; } sessionStorage.removeItem('kh_sug'); }
-  if (sug) Object.assign(s, { name: sug.name, description: sug.description || '', base_url: sug.base_url, auth_type: AUTH[sug.auth_type] ? sug.auth_type : 'bearer' });
-  const lg = s.login || { method: 'POST', path: '', body_type: 'json', body: '', headers: [], token_from: 'json', token_key: '', send_as: 'header', send_name: '', send_value: '{{token}}', renew_on: [401], renew_after_s: 0 };
+  const st = sug?.settings || {};
+  if (sug) Object.assign(s, { name: sug.name, description: sug.description || '', base_url: sug.base_url, auth_type: AUTH[sug.auth_type] ? sug.auth_type : 'bearer',
+    auth_name: st.auth_name || '', auth_prefix: st.auth_prefix || '', token_url: st.token_url || '', token_scope: st.token_scope || '', token_auth: st.token_auth || 'basic', default_headers: st.default_headers || [] });
+  const lg = { ...LOGIN_DEFAULT, ...(s.login || st.login || {}) };
   const f = {};
   const inp = (k, attrs = {}) => (f[k] = h('input', { value: s[k] ?? '', ...attrs }));
   const chk = (k) => (f[k] = h('input', { type: 'checkbox', checked: s[k] }));
-  f.auth_type = h('select', { onchange: () => syncAuth() }, ...Object.keys(AUTH).map((t) => h('option', { value: t, selected: t === s.auth_type || null }, t)));
-  f.extra_headers = h('input', { value: (s.extra_headers || []).join(', '), placeholder: 'e.g. X-Request-Id' });
+  f.auth_type = h('select', { 'aria-label': 'Auth', onchange: () => syncAuth() }, ...Object.keys(AUTH).map((t) => h('option', { value: t, selected: t === s.auth_type || null }, AUTH_LABEL[t])));
+  f.extra_headers = h('input', { value: (s.extra_headers || []).join(', '), placeholder: 'e.g. X-Request-Id', style: 'width:100%' });
+  f.default_headers = h('textarea', { class: 'mono', placeholder: 'one per line, e.g. Accept: application/vnd.api+json', 'aria-label': 'Default headers', style: 'min-height:52px' }, (s.default_headers || []).join('\n'));
   f.file_types = h('input', { value: s.file_types || '', placeholder: 'any type; or e.g. image/*, application/pdf', style: 'width:100%' });
   f.ca_pem = h('textarea', { placeholder: '-----BEGIN CERTIFICATE----- (only for a private CA)' }, s.ca_pem || '');
-  const authNameRow = h('div', { style: 'display:contents' }, h('label', {}, 'Header / param name'), inp('auth_name', { placeholder: 'X-Api-Key or api_key' }),
-    h('label', {}, 'Value prefix'), inp('auth_prefix', { placeholder: 'e.g. "token " (header auth only)' }));
-  f.token_auth = h('select', { 'aria-label': 'How the client authenticates' }, ...[['basic', 'ID and secret as basic auth'], ['body', 'ID and secret in the form body']].map(([v, t]) => h('option', { value: v, selected: v === (s.token_auth || 'basic') || null }, t)));
+  inp('auth_name', { class: 'mono', placeholder: 'X-Api-Key' });
+  inp('auth_prefix', { class: 'mono', placeholder: 'none', style: 'width:120px' });
+  const prefixWrap = h('span', { class: 'row', style: 'margin:0' }, h('span', { class: 'mut' }, 'value prefix'), f.auth_prefix);
+  const authNameRow = h('div', { style: 'display:contents' }, h('label', { id: 'an-l' }, 'Header name'), h('div', { class: 'row', style: 'margin:0' }, f.auth_name, prefixWrap));
+  f.token_auth = h('select', { 'aria-label': 'How the client authenticates' }, ...[['basic', 'ID and secret as HTTP basic (usual)'], ['body', 'ID and secret in the form body']].map(([v, t]) => h('option', { value: v, selected: v === (s.token_auth || 'basic') || null }, t)));
   const tokenRow = h('div', { style: 'display:contents' },
-    h('label', {}, 'Token URL'), inp('token_url', { class: 'mono', placeholder: 'https://idp.example.com/oauth/token', style: 'width:100%' }),
-    h('label', {}, 'Scope'), h('div', { class: 'row' }, inp('token_scope', { placeholder: 'e.g. read write (optional)' }), f.token_auth));
+    h('label', {}, 'Token URL'), inp('token_url', { class: 'mono', placeholder: 'https://api.example.com/oauth/token', style: 'width:100%' }),
+    h('label', {}, 'Scope'), h('div', {}, inp('token_scope', { placeholder: 'leave empty for the client\'s default scopes', style: 'width:100%' }),
+      h('div', { class: 'hint' }, 'Ask for everything the API offers: sparekey\'s rules are the real limit.')));
   const sel = (k, opts, v) => (f[k] = h('select', { 'aria-label': k.replace('lg_', 'login ') }, ...opts.map(([o, t]) => h('option', { value: o, selected: o === v || null }, t))));
   const lgInp = (k, v, attrs = {}) => (f['lg_' + k] = h('input', { value: v ?? '', 'aria-label': 'login ' + k, ...attrs }));
-  f.lg_body = h('textarea', { class: 'mono', placeholder: '{"username":"{{username}}","password":"{{password}}"}  or  username={{username}}&password={{password}}', 'aria-label': 'login body' }, lg.body || '');
-  f.lg_headers = h('textarea', { class: 'mono', placeholder: 'optional, one per line: Name: value', 'aria-label': 'login headers' }, (lg.headers || []).join('\n'));
-  const loginRow = h('div', { style: 'display:contents' },
-    h('label', {}, 'Login request'), h('div', { class: 'row' }, sel('lg_method', [['POST', 'POST'], ['GET', 'GET'], ['PUT', 'PUT']], lg.method),
-      lgInp('path', lg.path, { class: 'mono', placeholder: '/api/auth/login' }), sel('lg_body_type', [['json', 'JSON body'], ['form', 'form body']], lg.body_type),
-      lgInp('query', lg.query, { class: 'mono', placeholder: 'query, optional' })),
-    h('label', {}, 'Login body'), h('div', {}, f.lg_body, h('div', { class: 'mut', style: 'font-size:12px' }, '{{username}} and {{password}} come from the credential you set on the service page. Agents can never call this path.')),
+  lgInp('path', lg.path, { class: 'mono', placeholder: '/api/auth/login', style: 'width:100%' });
+  const loginPathRow = h('div', { style: 'display:contents' }, h('label', {}, 'Login path'), h('div', {}, f.lg_path, h('div', { class: 'hint' }, 'below the base URL. Agents can never call it. Body and token details are under Advanced.')));
+  f.lg_body = h('textarea', { class: 'mono', 'aria-label': 'login body' }, lg.body || '');
+  f.lg_headers = h('textarea', { class: 'mono', placeholder: 'optional, one per line: Name: value', 'aria-label': 'login headers', style: 'min-height:40px' }, (lg.headers || []).join('\n'));
+  const loginAdv = h('div', { style: 'display:contents' },
+    h('label', {}, 'Login request'), h('div', { class: 'row', style: 'margin:0' }, sel('lg_method', [['POST', 'POST'], ['GET', 'GET'], ['PUT', 'PUT']], lg.method),
+      sel('lg_body_type', [['json', 'JSON body'], ['form', 'form body']], lg.body_type), lgInp('query', lg.query, { class: 'mono', placeholder: 'query, optional' })),
+    h('label', {}, 'Login body'), h('div', {}, f.lg_body, h('div', { class: 'hint' }, '{{username}} and {{password}} are filled in from the credential.')),
     h('label', {}, 'Login headers'), f.lg_headers,
-    h('label', {}, 'Session from'), h('div', { class: 'row' }, sel('lg_token_from', [['json', 'answer JSON'], ['cookie', 'cookie'], ['header', 'answer header']], lg.token_from),
-      lgInp('token_key', lg.token_key, { class: 'mono', placeholder: 'e.g. session.sid, SID or X-Token' })),
-    h('label', {}, 'Send it as'), h('div', { class: 'row' }, sel('lg_send_as', [['header', 'header'], ['cookie', 'cookie'], ['query', 'query param']], lg.send_as),
-      lgInp('send_name', lg.send_name, { class: 'mono', placeholder: 'e.g. Authorization or SID' }), lgInp('send_value', lg.send_value || '{{token}}', { class: 'mono', placeholder: 'Bearer {{token}}', title: 'header value; {{token}} is the session' })),
-    h('label', {}, 'Log in again'), h('div', { class: 'row' }, 'on HTTP', lgInp('renew_on', (lg.renew_on || [401]).join(', '), { style: 'width:90px' }),
+    h('label', {}, 'Session from'), h('div', { class: 'row', style: 'margin:0' }, sel('lg_token_from', [['json', 'answer JSON'], ['cookie', 'cookie'], ['header', 'answer header']], lg.token_from),
+      lgInp('token_key', lg.token_key, { class: 'mono', placeholder: 'e.g. token, session.sid or SID' })),
+    h('label', {}, 'Send it as'), h('div', { class: 'row', style: 'margin:0' }, sel('lg_send_as', [['header', 'header'], ['cookie', 'cookie'], ['query', 'query param']], lg.send_as),
+      lgInp('send_name', lg.send_name, { class: 'mono', placeholder: 'Authorization' }), lgInp('send_value', lg.send_value || '{{token}}', { class: 'mono', placeholder: 'Bearer {{token}}', title: 'header value; {{token}} is the session' })),
+    h('label', {}, 'Log in again'), h('div', { class: 'row', style: 'margin:0' }, 'on HTTP', lgInp('renew_on', (lg.renew_on || [401]).join(', '), { style: 'width:90px' }),
       'or after', lgInp('renew_after_s', lg.renew_after_s || '', { type: 'number', style: 'width:90px', placeholder: 'never' }), 's'));
-  const authHint = h('span', { class: 'mut' });
+  const tokenAuthRow = h('div', { style: 'display:contents' }, h('label', {}, 'Client auth'), f.token_auth);
+
+  // credential inputs (new service only; an existing one uses the Credential panel)
+  const credBox = h('div', { style: 'display:contents' });
+  let cred = { ins: {} };
+  // An agent's token URL on another host than the API: the client secret goes there.
+  const foreign = h('input', { type: 'checkbox' });
+  const foreignRow = h('div', { style: 'display:contents' }, h('span'), h('label', { class: 'warn' }, foreign, ' ', h('span', { id: 'fr-t' })));
+  const foreignNeeded = () => !!(sug && st.token_url_foreign && f.auth_type.value === 'oauth2' && f.token_url.value === st.token_url);
+  const syncForeign = () => {
+    foreignRow.style.display = foreignNeeded() ? 'contents' : 'none';
+    foreignRow.querySelector('#fr-t').textContent = `The agent's token URL is on ${hostOf(f.token_url.value)}, not ${hostOf(f.base_url.value)}. The client secret goes there: tick if you trust it.`;
+  };
+  f.token_url.addEventListener('input', syncForeign);
+
   const syncAuth = () => {
     const t = f.auth_type.value;
     authNameRow.style.display = ['header', 'query'].includes(t) ? 'contents' : 'none';
-    tokenRow.style.display = t === 'oauth2' ? 'contents' : 'none';
-    loginRow.style.display = t === 'session' ? 'contents' : 'none';
-    if (t === 'session' && isNew) more.open = true;
-    authHint.textContent = AUTH_HINT[t] || '';
-    const later = { oauth2: 'Set the client ID and secret on the next page.', session: 'Set the username and password on the next page.' }[t];
-    tokenLabel.textContent = later ? 'Credential' : 'Token';
-    tokenNote.textContent = later || tokenNote.dataset.text;
-    token.style.display = later ? 'none' : '';
+    authNameRow.querySelector('#an-l').textContent = t === 'query' ? 'Parameter name' : 'Header name';
+    f.auth_name.placeholder = t === 'query' ? 'api_key' : 'X-Api-Key';
+    prefixWrap.style.display = t === 'header' ? '' : 'none';
+    tokenRow.style.display = tokenAuthRow.style.display = t === 'oauth2' ? 'contents' : 'none';
+    loginPathRow.style.display = loginAdv.style.display = t === 'session' ? 'contents' : 'none';
+    if (isNew) { cred = credInputs(t); credBox.replaceChildren(...cred.rows.flat()); }
+    syncForeign();
   };
 
+  const lines = (v) => v.split('\n').map((x) => x.trim()).filter(Boolean);
   const collect = () => ({
     name: f.name.value, description: f.description.value, base_url: f.base_url.value, auth_type: f.auth_type.value,
     auth_name: f.auth_name.value, auth_prefix: f.auth_prefix.value, case_insensitive: f.case_insensitive.checked,
     allow_private: f.allow_private.checked, allow_http: f.allow_http.checked, ca_pem: f.ca_pem.value,
     extra_headers: f.extra_headers.value.split(',').map((x) => x.trim()).filter(Boolean),
+    default_headers: lines(f.default_headers.value),
     max_resp_kb: +f.max_resp_kb.value, timeout_s: +f.timeout_s.value,
     file_urls: f.file_urls.checked, file_types: f.file_types.value,
     token_url: f.token_url.value, token_scope: f.token_scope.value, token_auth: f.token_auth.value,
     login: f.auth_type.value !== 'session' ? null : {
       method: f.lg_method.value, path: f.lg_path.value.trim(), query: f.lg_query.value.trim(), body: f.lg_body.value.trim(), body_type: f.lg_body_type.value,
-      headers: f.lg_headers.value.split('\n').map((x) => x.trim()).filter(Boolean),
+      headers: lines(f.lg_headers.value),
       token_from: f.lg_token_from.value, token_key: f.lg_token_key.value.trim(), send_as: f.lg_send_as.value, send_name: f.lg_send_name.value.trim(),
       send_value: f.lg_send_as.value === 'header' ? f.lg_send_value.value.trim() : '',
       renew_on: f.lg_renew_on.value.split(/[ ,]+/).filter(Boolean).map(Number), renew_after_s: +f.lg_renew_after_s.value || 0,
     },
   });
   const save = async () => {
-    const body = collect();
     try {
-      const out = await api(isNew ? 'POST' : 'PUT', isNew ? '/api/services' : `/api/services/${s.id}`, body);
-      toast('Saved'); if (isNew) location.hash = '#/service/' + out.id; else route();
+      await api('PUT', `/api/services/${s.id}`, collect());
+      toast('Saved'); route();
     } catch (e) { toast(e.message, 5000); }
   };
   const del = async () => { if (confirm(`Delete ${s.name} and its credential and rules?`)) { await api('DELETE', `/api/services/${s.id}`); location.hash = '#/services'; } };
 
-  // New service: just a URL and a token. Name, http and private-network switches are filled in from the URL.
+  // Name, http and private-network switches are filled in from the URL.
   let touched = new Set();
-  const token = h('input', { type: 'password', autocomplete: 'new-password', placeholder: 'API token', style: 'width:100%' });
-  const tokenLabel = h('label', {}, 'Token');
-  const noteText = window.crypto && crypto.subtle ? 'Encrypted in this browser before it is sent. Never shown again.' : 'Sent over this connection as is (page is not https). Never shown again.';
-  const tokenNote = h('div', { class: 'mut', style: 'font-size:12px', 'data-text': noteText }, noteText);
+  const hostLine = h('div', { class: 'hint' });
   const autoFill = () => {
-    let u; try { u = new URL(f.base_url.value); } catch { return; }
+    let u; try { u = new URL(f.base_url.value); } catch { hostLine.textContent = ''; return; }
     const host = u.hostname.replace(/^\[|\]$/g, '');
+    hostLine.replaceChildren('The credential will be sent to ', h('b', {}, u.host), '.');
     if (!touched.has('name')) f.name.value = (host.split('.')[0] || '').toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 40);
     if (!touched.has('allow_http')) f.allow_http.checked = u.protocol === 'http:';
     if (!touched.has('allow_private')) f.allow_private.checked = privateHost(host);
+    syncForeign();
   };
   inp('name', { placeholder: 'firefly', oninput: () => touched.add('name') });
   inp('base_url', { class: 'mono', placeholder: 'https://api.example.com/v1', oninput: autoFill, style: 'width:100%' });
   chk('allow_private'); chk('allow_http'); chk('case_insensitive'); chk('file_urls');
-  inp('description', { placeholder: isNew ? 'e.g. Gitea, our git server (optional, helps the agent)' : 'shown to the agent', style: 'width:100%' });
+  inp('description', { placeholder: 'e.g. Gitea, our git server (helps the agent)', style: 'width:100%' });
   f.allow_private.addEventListener('change', () => touched.add('allow_private'));
   f.allow_http.addEventListener('change', () => touched.add('allow_http'));
-  if (sug) { touched.add('name'); autoFill(); } // a proposal fills the URL without an input event
+  if (sug || !isNew) { touched.add('name'); autoFill(); }
 
-  const more = h('details', { open: isNew ? null : true }, h('summary', { class: 'mut' }, isNew ? 'More options (auth type, network, limits)' : 'Auth, network and limits'),
-    h('div', { class: 'grid', style: 'margin-top:8px' },
-      isNew ? null : h('label', {}, 'Description'), isNew ? null : f.description,
-      h('label', {}, 'Auth'), h('div', { class: 'row' }, f.auth_type, authHint), authNameRow, tokenRow, loginRow,
-      h('label', {}, 'Network'), h('div', { class: 'row' },
+  const advanced = keepOpen(h('details', { class: 'sect' }, h('summary', {}, 'Advanced', h('span', { class: 'mut' }, 'network, limits, headers, files')),
+    h('div', { class: 'grid', style: 'margin-top:12px' },
+      tokenAuthRow, loginAdv,
+      h('label', {}, 'Network'), h('div', { class: 'row', style: 'margin:0' },
         h('label', { title: 'needed for LAN / cluster addresses; set from the URL' }, f.allow_private, ' private/LAN address'),
         h('label', {}, f.allow_http, ' allow plain http'),
         h('label', { title: 'ASP.NET / Azure DevOps route case-insensitively' }, f.case_insensitive, ' case-insensitive paths')),
-      h('label', {}, 'Limits'), h('div', { class: 'row' }, inp('max_resp_kb', { type: 'number', style: 'width:80px' }), 'KB response cap', inp('timeout_s', { type: 'number', style: 'width:70px' }), 's timeout'),
-      h('label', {}, 'Extra headers'), f.extra_headers,
+      h('label', {}, 'Limits'), h('div', { class: 'row', style: 'margin:0' }, inp('max_resp_kb', { type: 'number', style: 'width:90px' }), 'KB response cap', inp('timeout_s', { type: 'number', style: 'width:70px' }), 's timeout'),
+      h('label', {}, 'Default headers'), h('div', {}, f.default_headers, h('div', { class: 'hint' }, 'sent on every call unless the agent sends its own; no credentials here')),
+      h('label', {}, 'Agent headers'), h('div', {}, f.extra_headers, h('div', { class: 'hint' }, 'header names agents may set, besides Accept, If-Match and the like')),
       h('label', {}, 'Files'), h('div', {},
         h('label', { title: 'agents may name a web address as the file to send; sparekey downloads it without credentials' }, f.file_urls, ' agents may send files from URLs'),
         f.file_types),
-      h('label', {}, 'Private CA'), f.ca_pem));
+      h('label', {}, 'Private CA'), f.ca_pem)), 'advanced');
+  const basics = h('div', { class: 'grid' },
+    h('label', {}, 'API base URL'), h('div', {}, f.base_url, hostLine),
+    h('label', {}, 'Auth'), f.auth_type,
+    authNameRow, tokenRow, loginPathRow, credBox, foreignRow,
+    h('label', {}, 'Name'), h('div', { class: 'row', style: 'margin:0' }, f.name, h('span', { class: 'mut' }, 'what the agent calls it')),
+    h('label', {}, 'What is it?'), f.description);
 
   const create = async () => {
     if (!f.base_url.value || !/^https?:\/\//.test(f.base_url.value)) return toast('Enter the API base URL, e.g. https://api.example.com/v1', 4000);
+    if (foreignNeeded() && !foreign.checked) return toast('Tick the box if you trust the token URL\'s host with the client secret, or change the token URL.', 6000);
     if (!f.name.value) autoFill();
-    const body = collect();
     let out;
-    try { out = await api('POST', '/api/services', body); } catch (e) { return toast(e.message, 5000); }
-    const fields = AUTH[body.auth_type];
-    if (token.value && fields.length === 1) {
-      try {
-        const env = await sealSecret(token.value, `credential:${out.id}:${fields[0]}`);
-        await api('PUT', `/api/services/${out.id}/secret/${fields[0]}`, env ? { envelope: env } : { value: token.value });
-      } catch (e) { toast('Service created, but the token was not saved: ' + e.message, 6000); }
-    }
-    token.value = '';
+    try { out = await api('POST', '/api/services', collect()); } catch (e) { return toast(e.message, 6000); }
+    try { await saveSecrets(out.id, cred.ins); } catch (e) { toast('Service saved, but the credential was not: ' + e.message, 6000); }
     if (sug) {
       try { const a = await api('POST', `/api/service-suggestions/${sug.id}/accept`, { service_id: out.id, grant_key: grant.checked }); if (a.paths) toast(`${a.paths} proposed paths are waiting for your review`, 4000); }
-      catch (e) { toast('Service created, but the proposal was not closed: ' + e.message, 6000); }
+      catch (e) { toast('Service saved, but the proposal was not closed: ' + e.message, 6000); }
     }
     sessionStorage.setItem('kh_autoprobe', out.id);
     location.hash = '#/service/' + out.id;
@@ -384,32 +444,61 @@ async function viewService(id) {
 
   const grant = h('input', { type: 'checkbox', checked: true });
   const sugBox = sug ? h('div', { class: 'panel inset' },
-    h('div', {}, h('b', {}, `Proposed by ${sug.agent}. `), h('span', { class: 'warn' }, 'Check the base URL: the credential you add will be sent there.')),
-    sug.note ? h('div', { class: 'mut' }, 'Agent note: ' + sug.note) : null,
-    sug.docs_url ? h('div', { class: 'mut mono' }, 'Docs: ' + sug.docs_url) : null,
-    sug.paths.length ? h('div', { class: 'mut' }, `${sug.paths.length} proposed paths go to your review list once the service exists; none is allowed until you approve it.`) : null,
-    sug.key_id ? h('label', {}, grant, ' let the agent key that proposed it use this service') : null) : null;
-  const form = isNew
-    ? h('div', { class: 'panel' },
-      sugBox,
-      h('p', { class: 'mut', style: 'margin-top:0' }, 'All sparekey needs is where the API lives and a token. Your agent can then suggest the endpoints it needs, and you approve them.'),
-      h('div', { class: 'grid' },
-        h('label', {}, 'API base URL'), f.base_url,
-        tokenLabel, h('div', {}, token, tokenNote),
-        h('label', {}, 'Name'), h('div', {}, f.name, h('div', { class: 'mut', style: 'font-size:12px' }, 'what the agent calls it; filled in from the URL')),
-        h('label', {}, 'What is it?'), f.description),
-      more,
-      h('div', { class: 'row' }, h('button', { class: 'pri', onclick: create }, 'Add service')))
-    : h('details', { class: 'panel', open: s.secrets_set.length || s.auth_type === 'none' ? null : true },
-      h('summary', {}, 'Settings ', h('span', { class: 'mut mono' }, s.base_url)),
-      h('div', { class: 'grid', style: 'margin-top:8px' }, h('label', {}, 'Name'), f.name, h('label', {}, 'Base URL'), f.base_url),
-      more,
-      h('div', { class: 'row' }, h('button', { class: 'pri', onclick: save }, 'Save settings'), h('button', { onclick: del }, 'Delete service')));
+    h('div', { class: 'row', style: 'margin:0' }, h('b', {}, `Proposed by ${sug.agent}`),
+      sug.paths.length ? h('span', { class: 'chip sug' }, `${sug.paths.length} paths to review after`) : null,
+      sug.key_id ? h('label', {}, grant, ' let this agent key use it') : null),
+    sug.note ? h('div', { class: 'mut' }, sug.note) : null,
+    sug.docs_url ? h('div', { class: 'mut mono' }, 'Docs: ', h('a', { href: sug.docs_url, target: '_blank', rel: 'noopener noreferrer' }, sug.docs_url)) : null) : null;
   syncAuth();
 
-  const parts = [h('div', { class: 'row' }, h('a', { href: '#/services' }, '← Services'), h('h2', { style: 'margin:0' }, isNew ? 'Add a service' : s.name)), form];
-  if (!isNew) parts.push(secretPanel(s), nextStepPanel(tree), suggestPanel(tree), rulesPanel(tree), keyPanel(s), specPanel(s));
-  $('#main').replaceChildren(...parts);
+  if (isNew) {
+    const first = Object.values(cred.ins)[0];
+    $('#main').replaceChildren(
+      h('div', { class: 'row' }, h('a', { href: '#/services' }, '← Services')),
+      h('h2', {}, sug ? `Add ${sug.name}` : 'Add a service'),
+      h('div', { class: 'panel' }, sugBox, basics, Object.keys(cred.ins).length ? lockLine() : null, advanced,
+        h('div', { class: 'row', style: 'margin-top:16px' }, h('button', { class: 'pri', onclick: create }, 'Save and check'), h('a', { class: 'btn', href: '#/services' }, 'Cancel'))));
+    (sug && first ? first : f.base_url).focus();
+    return;
+  }
+  const settings = keepOpen(h('details', { class: 'sect' }, h('summary', {}, 'Settings', h('span', { class: 'mut' }, 'URL, auth type, network, limits')),
+    h('div', { style: 'margin-top:12px' }, basics, advanced,
+      h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'pri', onclick: save }, 'Save settings'), h('button', { class: 'danger', onclick: del }, 'Delete service')))), 'settings');
+  const ok = credOK(s) || s.auth_type === 'none';
+  const credential = credentialPanel(s);
+  $('#main').replaceChildren(...[
+    h('div', { class: 'row' }, h('a', { href: '#/services' }, '← Services')),
+    h('div', { class: 'head', style: 'margin-bottom:4px' }, h('h2', {}, s.name), h('span', { class: 'url mono mut' }, s.base_url)),
+    ok ? null : credential, nextStepPanel(tree), suggestPanel(tree), rulesPanel(tree), ok ? credential : null,
+    h('div', { class: 'sects' }, settings, keyPanel(s), specPanel(s))].filter(Boolean));
+}
+
+// ---------- credential and connection ----------
+// One form: type what changed, press Save and check. The page is not
+// reloaded, so nothing jumps; the check runs right after saving.
+function credentialPanel(s) {
+  const probe = probeRow(s);
+  if (!(AUTH[s.auth_type] || []).length) return h('div', { class: 'panel' }, h('h3', {}, 'Connection'), probe);
+  const stored = [...s.secrets_set];
+  const { rows, ins } = credInputs(s.auth_type, stored);
+  const state = h('span');
+  const showState = () => state.replaceChildren(credOK({ ...s, secrets_set: stored }) ? h('span', { class: 'ok' }, '✓ credential stored') : h('span', { class: 'bad' }, 'credential not set'));
+  showState();
+  const btn = h('button', { class: 'pri' }, 'Save and check');
+  btn.onclick = async () => {
+    btn.disabled = true;
+    try {
+      const done = await saveSecrets(s.id, ins);
+      done.forEach((x) => { if (!stored.includes(x)) stored.push(x); ins[x].placeholder = '•••••• stored, type to replace'; });
+      s.secrets_set = stored; showState();
+      if (done.length) toast(`Saved ${done.map((x) => FIELD_LABEL[x].toLowerCase()).join(' and ')}`);
+    } catch (e) { btn.disabled = false; return toast(e.message, 6000); }
+    btn.disabled = false;
+    probe.run();
+  };
+  const form = h('div', {}, h('div', { class: 'grid', style: 'margin-top:8px' }, ...rows.flat()), lockLine(), h('div', { class: 'row' }, btn));
+  const body = credOK(s) ? h('details', {}, h('summary', { class: 'mut' }, 'Replace credential'), form) : form;
+  return h('div', { class: 'panel' }, h('div', { class: 'status-line' }, h('h3', { style: 'margin:0' }, 'Credential and connection'), state), body, probe);
 }
 
 // ---------- per-key limits on one service ----------
@@ -418,14 +507,16 @@ async function viewService(id) {
 // allows) get through.
 function keyPanel(s) {
   const box = h('div');
-  const panel = h('details', { class: 'panel' }, h('summary', {}, 'Per-key limits ', h('span', { class: 'mut' }, 'narrow what one agent key can do here')), box);
+  const panel = keepOpen(h('details', { class: 'sect' }, h('summary', {}, 'Who can use this', h('span', { class: 'mut' }, 'agent keys and apps; narrow one key further')), box), 'who');
   const load = async () => {
     const [ks, keys] = await Promise.all([api('GET', `/api/services/${s.id}/keys`), api('GET', '/api/keys')]);
     const live = ks.filter((k) => !k.revoked);
-    if (!live.length) return box.replaceChildren(h('p', { class: 'mut' }, 'No agent keys yet.'));
+    const apps = (await api('GET', '/api/grants').catch(() => [])).filter((g) => !g.services || g.services.includes(s.id));
+    const appLine = apps.length ? h('p', { class: 'help' }, 'Connected apps that can use it: ', apps.map((g) => g.client_name + (g.read_only ? ' (read only)' : '')).join(', '), '. ', h('a', { href: '#/access' }, 'Edit on Access')) : null;
+    if (!live.length) return box.replaceChildren(...[appLine, h('p', { class: 'help' }, 'No agent keys yet. ', h('a', { href: '#/access' }, 'Create one on Access'))].filter(Boolean));
     const byId = Object.fromEntries(keys.map((k) => [k.id, k]));
     if (ks.some((k) => k.rules.length)) panel.open = true;
-    box.replaceChildren(h('p', { class: 'mut' }, 'The service rules above are the ceiling. Leave a key without rules to give it everything they allow.'),
+    box.replaceChildren(...[appLine, h('p', { class: 'help' }, 'The service rules are the ceiling. A key without rules here gets everything they allow.')].filter(Boolean),
       ...live.map((k) => {
         const rows = h('div', { class: 'krules' });
         const addRow = (r) => {
@@ -463,29 +554,6 @@ function keyPanel(s) {
   return panel;
 }
 
-function secretPanel(s) {
-  const fields = AUTH[s.auth_type];
-  if (!fields.length) return h('div', { class: 'panel' }, h('h3', { style: 'margin-top:0' }, 'Connection'), probeRow(s));
-  const secure = !!(window.crypto && crypto.subtle);
-  return h('div', { class: 'panel' }, h('h3', { style: 'margin-top:0' }, 'Credential and connection'),
-    h('p', { class: 'mut' }, 'Write-only. sparekey never shows it again. ',
-      secure ? h('span', { class: 'ok' }, 'Encrypted in this browser before sending.') :
-        h('span', { class: 'warn' }, 'This page is not on https, so the browser cannot encrypt it first; it is sent as plain JSON.')),
-    ...fields.map((fld) => {
-      const plain = fld === 'username' || fld === 'client_id';
-      const i = h('input', { type: plain ? 'text' : 'password', autocomplete: plain ? 'off' : 'new-password', placeholder: fld, 'aria-label': fld, style: 'width:360px' });
-      const set = async () => {
-        if (!i.value) return;
-        const purpose = `credential:${s.id}:${fld}`;
-        const env = await sealSecret(i.value, purpose);
-        await api('PUT', `/api/services/${s.id}/secret/${fld}`, env ? { envelope: env } : { value: i.value });
-        i.value = ''; toast(`${fld} saved${env ? ' (encrypted in browser)' : ''}`); route();
-      };
-      return h('div', { class: 'row' }, h('span', { style: 'width:100px' }, fld), i, h('button', { onclick: set }, 'Set'),
-        s.secrets_set.includes(fld) ? h('span', { class: 'ok' }, '✓ stored') : (OPTIONAL[s.auth_type] || []).includes(fld) ? h('span', { class: 'mut' }, 'optional') : h('span', { class: 'bad' }, 'not set'));
-    }), probeRow(s));
-}
-
 // "Check connection": a few GETs from sparekey with the credential, one a
 // second, stopping at the first clear answer. Shows the outcome, never a body.
 const PROBE_DONE = { ok: 1, reachable: 1, denied: 1, fail: 1, limited: 1 };
@@ -493,7 +561,7 @@ function probeRow(s) {
   const key = 'kh_probe_path_' + s.id;
   const path = h('input', { class: 'mono', value: localStorage.getItem(key) || '', placeholder: 'optional, e.g. /user', style: 'width:200px', title: 'a GET path you know works below the base URL; sparekey also tries a few common ones' });
   const out = h('div', { class: 'probe' });
-  const btn = h('button', { class: 'pri' }, 'Check connection');
+  const btn = h('button', {}, 'Check connection');
   let stop = false;
   const tried = [];
   const details = () => tried.length ? h('details', { class: 'mut' }, h('summary', {}, `details (${tried.length} ${tried.length === 1 ? 'request' : 'requests'})`),
@@ -561,11 +629,13 @@ function probeRow(s) {
   };
   btn.onclick = run;
   if (sessionStorage.getItem('kh_autoprobe') === s.id) { sessionStorage.removeItem('kh_autoprobe'); setTimeout(run, 0); }
-  return h('div', {}, h('div', { class: 'row' }, h('span', { style: 'width:80px' }, 'check'), path, btn), out);
+  const el = h('div', {}, h('div', { class: 'row' }, h('span', { class: 'mut' }, 'Check with GET'), path, btn), out);
+  el.run = run;
+  return el;
 }
 
 function specPanel(s) {
-  const url = h('input', { placeholder: 'https://…/openapi.json (fetched by the server, no credential sent)', style: 'width:520px' });
+  const url = h('input', { placeholder: 'https://…/openapi.json (fetched without the credential)', style: 'width:100%;max-width:520px' });
   const txt = h('textarea', { placeholder: 'or paste an OpenAPI 3 / Swagger 2 document (JSON or YAML)' });
   const go = async () => {
     try {
@@ -573,9 +643,9 @@ function specPanel(s) {
       toast(`Imported ${r.operations} operations from ${r.title || 'spec'}` + (r.server ? ` (spec server: ${r.server})` : ''), 6000); route();
     } catch (e) { toast(e.message, 5000); }
   };
-  return h('details', { class: 'panel' }, h('summary', {}, s.ops_count ? `API spec (${s.ops_count} operations)` : 'Import an API spec (optional)'),
-    h('p', { class: 'mut' }, 'Optional. The spec fills the rules tree and tells the agent what each endpoint does. Paths in the spec must be relative to the base URL.'),
-    h('div', { class: 'row' }, url), txt, h('div', { class: 'row' }, h('button', { onclick: go }, 'Import')));
+  return keepOpen(h('details', { class: 'sect' }, h('summary', {}, 'API spec', h('span', { class: 'mut' }, s.ops_count ? `${s.ops_count} operations` : 'optional: lists every endpoint for you and the agent')),
+    h('p', { class: 'help', style: 'margin-top:10px' }, 'Paths in the spec must be relative to the base URL.'),
+    h('div', { class: 'row' }, url), txt, h('div', { class: 'row' }, h('button', { onclick: go }, 'Import'))), 'spec');
 }
 
 // ---------- empty service: point the user at their agent ----------
@@ -587,13 +657,12 @@ function nextStepPanel(tree) {
   const prompt = `Using sparekey, call suggest_paths for the service "${s.name}" with the API endpoints you need for <your task>. Work them out from the API docs, the source code or what you know, and give each a short note on what it does.`;
   const box = h('textarea', { class: 'mono', readonly: true, style: 'min-height:58px' }, prompt);
   return h('div', { class: 'panel next' },
-    h('h3', { style: 'margin-top:0' }, 'Next: let your agent propose the endpoints'),
-    h('p', {}, 'Nothing is allowed yet. Ask your agent something like this, then tick what you approve under Suggested endpoints:'),
+    h('h3', {}, 'Next: ask your agent for the endpoints'),
+    h('p', { class: 'help' }, 'Nothing is allowed yet. Paste this to your agent; its suggestions appear here for you to allow.'),
     box,
     h('div', { class: 'row' }, h('button', { onclick: async () => { try { await navigator.clipboard.writeText(prompt); toast('Copied'); } catch { box.select(); } } }, 'Copy'),
-      h('span', { class: 'mut' }, 'Or set rules yourself below, or import an OpenAPI spec at the bottom.')),
-    h('p', { class: 'mut' }, 'Agent not connected yet? Create a key under ', h('a', { href: '#/keys' }, 'Agent keys'),
-      ` and point your MCP client at http://${location.hostname}:8080/mcp (or wherever you expose the MCP port). This page updates when suggestions arrive.`));
+      h('details', {}, h('summary', { class: 'mut' }, 'Agent not connected?'),
+        h('p', { class: 'help', style: 'margin-top:8px' }, 'Create a key or connect an app on ', h('a', { href: '#/access' }, 'Access'), `. The MCP address is ${me?.mcp_url || `http://${location.hostname}:8080/mcp`}. You can also set rules yourself below.`))));
 }
 
 // ---------- agent-suggested endpoints ----------
@@ -620,14 +689,14 @@ function suggestPanel(tree) {
     const path = h('td', { class: 'mono' }, ...x.path.split(/(\{[^}]*\})/).map((p) => /^\{/.test(p) ? h('span', { class: 'param', title: 'matches any value in this segment' }, p) : p));
     return h('tr', {}, h('td', {}, b), h('td', {}, h('span', { class: methClass(x.method) }, x.method)), path,
       h('td', {}, x.note || h('span', { class: 'mut' }, '(no note)')), h('td', { class: 'mut' }, x.key_name || x.agent),
-      h('td', { class: 'acts' }, h('button', { class: 'sm good', 'aria-label': `Approve ${x.method} ${x.path}`, onclick: () => act('approve', [x]) }, 'Approve'),
+      h('td', { class: 'acts' }, h('button', { class: 'sm good', 'aria-label': `Allow ${x.method} ${x.path}`, onclick: () => act('approve', [x]) }, 'Allow'),
         x.key_only ? h('button', { class: 'sm', title: 'the service rules already allow it; add it to this key\'s own list only', 'aria-label': `Allow ${x.method} ${x.path} for ${x.key_name} only`, onclick: () => act('approve', [x], true) }, `For ${x.key_name} only`) : null,
         h('button', { class: 'sm danger', 'aria-label': `Decline ${x.method} ${x.path}`, onclick: () => act('dismiss', [x]) }, 'Decline')));
   });
   const all = h('input', { type: 'checkbox', title: 'select all', onchange: (e) => { boxes.forEach((b, i) => { b.checked = e.target.checked; e.target.checked ? picked.add(key(items[i])) : picked.delete(key(items[i])); }); } });
   return h('div', { class: 'panel' },
-    h('h3', { style: 'margin-top:0' }, `Suggested endpoints (${items.length})`, h('span', { class: 'badge sug' }, 'waiting for you')),
-    h('p', { class: 'mut' }, 'An agent says these endpoints exist. They stay denied until you allow them here. Check the notes: an agent can be wrong. Declined ones are reported back to the agent for 7 days.'),
+    h('h3', {}, `Suggested endpoints (${items.length})`, h('span', { class: 'badge sug' }, 'waiting for you')),
+    h('p', { class: 'help' }, 'Denied until you allow them. Agents can be wrong: read the notes.'),
     h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, all), h('th', {}, 'Method'), h('th', {}, 'Path'), h('th', {}, 'Agent note'), h('th', {}, 'From'), h('th', {}, ''))), h('tbody', {}, ...rows))),
     h('div', { class: 'row' }, h('button', { class: 'pri', onclick: () => act('approve', sel()) }, 'Allow selected'),
       h('button', { class: 'danger', onclick: () => act('dismiss', sel()) }, 'Decline selected'),
@@ -760,102 +829,168 @@ function rulesPanel(tree) {
     tester.className = r?.effect === 'allow' ? 'ok' : 'bad';
     tester.textContent = r ? `${r.effect} (${r.method} ${r.pattern})` : 'deny (no rule)';
   };
+  const saveBtn = h('button', { class: 'pri', onclick: () => save() }, 'Save rules');
+  const bar = h('div', { class: 'zone' }, status, saveBtn);
   const render = () => {
     body.replaceChildren(); walk('', 0);
-    status.textContent = dirty ? `● unsaved changes · ${rules.length} rules` : `${rules.length} rules saved`;
-    status.className = dirty ? 'warn' : 'mut'; test();
+    status.textContent = dirty ? `● unsaved changes · ${rules.length} rules` : `${rules.length} ${rules.length === 1 ? 'rule' : 'rules'} saved`;
+    status.className = dirty ? 'warn' : 'mut'; saveBtn.disabled = !dirty;
+    bar.className = dirty ? 'savebar' : 'zone';
+    test();
   };
-  const all = (effect) => { rules = effect ? [{ method: '*', pattern: '/**', effect }] : []; dirty = true; render(); };
+  const preset = (name) => {
+    const next = { allow: [{ method: '*', pattern: '/**', effect: 'allow' }], deny: [{ method: '*', pattern: '/**', effect: 'deny' }],
+      read: [{ method: '*', pattern: '/**', effect: 'deny' }, { method: 'GET', pattern: '/**', effect: 'allow' }], clear: [] }[name];
+    if (!next) return;
+    if (rules.length && !confirm(`Replace ${rules.length} ${rules.length === 1 ? 'rule' : 'rules'}? Nothing is saved until you press Save rules.`)) return;
+    rules = next; dirty = true; render();
+  };
   const save = async () => {
     try { await api('PUT', `/api/services/${svc.id}/rules`, rules); dirty = false; render(); toast('Rules saved'); } catch (e) { toast(e.message, 5000); }
   };
+  const templates = h('div');
   const generalise = () => {
     // turn tried paths with numeric / uuid segments into {id} templates (preview only)
     const re = /^(\d+|[0-9a-f]{8}-[0-9a-f-]{27}|[0-9a-f]{24,})$/i;
     const out = new Set(tree.discovered.map((d) => '/' + segs(d.path).map((s) => re.test(s) ? '{id}' : s).join('/')));
-    alert('Suggested templates for tried paths:\n\n' + [...out].join('\n') + '\n\nAdd them by clicking cells after renaming, or use them in a rule.');
+    templates.replaceChildren(h('div', { class: 'panel inset' }, h('div', { class: 'mut' }, 'Templates for the tried paths (use them as patterns):'),
+      h('pre', { class: 'mono', style: 'margin:6px 0' }, [...out].join('\n')), h('button', { class: 'sm ghost', onclick: () => templates.replaceChildren() }, 'Close')));
+  };
+  const menu = (label, opts, onpick) => {
+    const m = h('select', { 'aria-label': label, onchange: () => { const v = m.value; m.value = ''; onpick(v); } }, h('option', { value: '' }, label + ' ▾'), ...opts.map(([v, t]) => h('option', { value: v }, t)));
+    return m;
   };
   render();
   return h('div', { class: 'panel' },
-    h('div', { class: 'row' }, h('h3', { style: 'margin:0' }, 'Rules'), status),
-    h('p', { class: 'mut' }, 'Default is deny. Click a toggle: inherit → allow → deny. Folder rows apply to everything under them; deeper and more exact rows win.'),
+    h('h3', { title: 'Default is deny. Click a toggle: inherit → allow → deny. Folder rows cover everything under them; deeper, more exact rows win.' }, 'Rules ', h('span', { class: 'mut', style: 'font-size:var(--fs-xs);font-weight:400' }, 'default deny · click a toggle: inherit → allow → deny')),
+    h('div', { class: 'toolbar' },
+      h('div', { class: 'zone' },
+        h('input', { placeholder: '🔍 filter paths', 'aria-label': 'Filter paths', style: 'width:200px', oninput: (e) => { filter = e.target.value.toLowerCase(); render(); } }),
+        h('button', { class: 'ghost', onclick: () => { [...nodes.keys()].forEach((k) => open.add(k)); render(); } }, 'Expand all'),
+        h('button', { class: 'ghost', onclick: () => { open.clear(); open.add(''); render(); } }, 'Collapse all')),
+      h('div', { class: 'zone' },
+        menu('Presets', [['allow', 'Allow everything'], ['read', 'Read-only (GET)'], ['deny', 'Deny everything'], ['clear', 'Clear all rules']], preset),
+        tree.discovered.length ? menu('Tried paths', [['tpl', 'Show {id} templates'], ['forget', 'Forget tried paths']], async (v) => {
+          if (v === 'tpl') generalise();
+          if (v === 'forget') { await api('DELETE', `/api/services/${svc.id}/discovered`); route(); }
+        }) : null),
+      bar),
+    templates,
+    h('div', { class: 'scroll' }, h('table', { class: 'tree' }, h('thead', {}, h('tr', {}, h('th', {}, 'Path'), ...COLS.map(([l]) => h('th', { class: 'm' }, l)))), body)),
     h('div', { class: 'keyline' },
       h('span', {}, h('i', { class: 'cell x allow' }), 'allowed'), h('span', {}, h('i', { class: 'cell x deny' }), 'denied'),
       h('span', {}, h('i', { class: 'cell allow' }), h('i', { class: 'cell deny' }), 'inherited'),
       h('span', {}, h('i', { class: 'cell deny tried' }), 'an agent tried it'), h('span', {}, h('i', { class: 'cell deny sug' }), 'an agent suggested it')),
-    h('div', { class: 'row' },
-      h('button', { onclick: () => all('allow') }, 'Allow all'), h('button', { onclick: () => all('deny') }, 'Deny all'),
-      h('button', { onclick: () => { rules = [{ method: '*', pattern: '/**', effect: 'deny' }, { method: 'GET', pattern: '/**', effect: 'allow' }]; dirty = true; render(); } }, 'Read-only (GET)'),
-      h('button', { onclick: () => all(null) }, 'Clear'),
-      h('button', { onclick: () => { [...nodes.keys()].forEach((k) => open.add(k)); render(); } }, 'Expand all'),
-      h('button', { onclick: () => { open.clear(); open.add(''); render(); } }, 'Collapse'),
-      tree.discovered.length ? h('button', { onclick: generalise }, 'Suggest {id} templates') : null,
-      tree.discovered.length ? h('button', { onclick: async () => { await api('DELETE', `/api/services/${svc.id}/discovered`); route(); } }, 'Forget tried paths') : null,
-      h('input', { placeholder: 'filter paths', oninput: (e) => { filter = e.target.value.toLowerCase(); render(); } }),
-      h('button', { class: 'pri', onclick: save }, 'Save rules')),
-    h('div', { class: 'scroll' }, h('table', { class: 'tree' }, h('thead', {}, h('tr', {}, h('th', {}, 'Path'), ...COLS.map(([l]) => h('th', { class: 'm' }, l)))), body)),
-    h('div', { class: 'row' }, 'Test:', tm, tp, tester));
+    h('div', { class: 'row' }, h('span', { class: 'mut' }, 'Check a path'), tm, tp, tester));
 }
 
-// ---------- agent keys ----------
-async function viewKeys() {
-  const name = h('input', { placeholder: 'e.g. claude-code-laptop', 'aria-label': 'Key name' });
+// ---------- access: agent keys and connected apps ----------
+// Both are "something that can call your services", so they share one list
+// and one access editor: all services or some, and read only.
+function accessEditor(cur, all, saveTo, done) {
+  const allBox = h('input', { type: 'checkbox', checked: cur.all });
+  const roBox = h('input', { type: 'checkbox', checked: !!cur.read_only });
+  const boxes = all.map((x) => h('input', { type: 'checkbox', value: x.id, checked: cur.all || cur.services.includes(x.id) }));
+  const sync = () => boxes.forEach((b) => { b.disabled = allBox.checked; });
+  allBox.addEventListener('change', sync); sync();
+  const save = async () => {
+    try { await saveTo({ all: allBox.checked, services: boxes.filter((b) => b.checked).map((b) => b.value), read_only: roBox.checked }); toast('Access saved'); done(true); }
+    catch (x) { toast(x.message, 5000); }
+  };
+  return h('div', { class: 'editor' },
+    h('label', {}, allBox, ' All services, including new ones'),
+    all.length ? h('div', { class: 'svcs' }, ...all.map((x, i) => h('label', {}, boxes[i], ' ' + x.name))) : h('span', { class: 'mut' }, 'No services yet.'),
+    h('label', {}, roBox, ' Read only: GET and HEAD calls; the agent gets no write tools'),
+    h('div', { class: 'row', style: 'margin:0' }, h('button', { class: 'pri sm', onclick: save }, 'Save access'), h('button', { class: 'sm ghost', onclick: () => done(false) }, 'Cancel'),
+      h('span', { class: 'mut', style: 'font-size:var(--fs-xs)' }, 'Hidden services look unknown to the agent. Narrow one key further on a service page.')));
+}
+
+async function viewAccess() {
+  const name = h('input', { placeholder: 'e.g. claude-code-laptop', 'aria-label': 'Key name', style: 'width:260px' });
   const shown = h('div');
+  const body = h('tbody');
+  const signin = h('div');
+  let editing = null; // id of the row whose editor is open
   const create = async () => {
-    const k = await api('POST', '/api/keys', { name: name.value });
+    let k;
+    try { k = await api('POST', '/api/keys', { name: name.value }); } catch (e) { return toast(e.message, 5000); }
     const code = h('input', { value: k.key, readonly: true, class: 'mono', style: 'width:100%', 'aria-label': 'New agent key' });
     shown.replaceChildren(h('div', { class: 'panel newkey' }, h('h3', {}, 'Copy this key now. It is not shown again.'), code,
       h('div', { class: 'row' }, h('button', { class: 'pri', onclick: () => { navigator.clipboard?.writeText(k.key); toast('Copied'); } }, 'Copy'),
         h('button', { onclick: () => { navigator.clipboard?.writeText(`export SPAREKEY_KEY='${k.key}'`); toast('Copied'); } }, 'Copy as export line'),
-        h('span', { class: 'mut' }, 'Put it in the SPAREKEY_KEY environment variable where the client runs. The snippets below read it from there.')),
+        h('span', { class: 'mut' }, 'Put it in SPAREKEY_KEY where the client runs; the snippets below read it from there.')),
       h('h3', {}, 'Connect a client'), await connectPanel(k)));
-    name.value = ''; refresh();
+    name.value = ''; load();
   };
-  const list = h('div', { class: 'cards' });
-  const refresh = async () => {
-    const [ks, use, all] = await Promise.all([api('GET', '/api/keys'), api('GET', '/api/usage?range=30d').catch(() => null), api('GET', '/api/services')]);
-    const names = new Set(all.map((x) => x.name));
+  const load = async () => {
+    const [ks, gs, all] = await Promise.all([api('GET', '/api/keys'), me?.oauth ? api('GET', '/api/grants') : [], api('GET', '/api/services')]);
     const svcName = Object.fromEntries(all.map((x) => [x.id, x.name]));
-    const limiter = (k) => {
-      const allBox = h('input', { type: 'checkbox', checked: k.all_services });
-      const roBox = h('input', { type: 'checkbox', checked: !!k.read_only });
-      const boxes = all.map((x) => h('input', { type: 'checkbox', value: x.id, checked: k.all_services || (k.services || []).includes(x.id) }));
-      const sync = () => boxes.forEach((b) => { b.disabled = allBox.checked; });
-      allBox.addEventListener('change', sync); sync();
-      const save = async () => {
-        try { await api('PUT', `/api/keys/${k.id}/services`, { all: allBox.checked, services: boxes.filter((b) => b.checked).map((b) => b.value), read_only: roBox.checked }); toast('Saved'); refresh(); }
-        catch (x) { toast(x.message, 5000); }
-      };
-      const what = (k.all_services ? 'Can use all services' : `Limited to ${(k.services || []).length} of ${all.length} services`) + (k.read_only ? ', read only' : '');
-      return h('details', {}, h('summary', { class: 'mut' }, what),
-        h('div', { class: 'row' }, h('label', {}, allBox, ' all services, including new ones')),
-        h('div', { class: 'row' }, ...all.map((x, i) => h('label', {}, boxes[i], ' ' + x.name))),
-        h('div', { class: 'row' }, h('label', {}, roBox, ' read only (GET and HEAD calls; the agent gets no write tools)')),
-        h('div', { class: 'row' }, h('button', { class: 'sm pri', onclick: save }, 'Save'), h('span', { class: 'mut' }, 'Hidden services look unknown to the agent. Narrow a key further on a service page.')));
-    };
-    const live = (k) => !k.revoked && k.last_used && Date.now() - k.last_used < 86400e3;
-    list.replaceChildren(...ks.map((k) => {
-      // the audit log names an agent "<key name> #<last 6 of the key id>"
-      const svcs = (use?.agents?.[`${k.name} #${k.id.slice(-6).toLowerCase()}`] || []).filter((x) => names.has(x)).sort();
-      return h('div', { class: 'card' + (k.revoked ? ' revoked' : '') },
-        ring(k.revoked || !names.size ? 0 : svcs.length / names.size, k.revoked ? 'gray' : 'cyan', svcs.length, svcs.length === 1 ? 'service' : 'services', 66,
-          `called ${svcs.length} of ${names.size} services in the last 30 days`),
-        h('div', { class: 'body' },
-          h('div', { class: 'title' }, h('span', { class: 'dot ' + (k.revoked ? 'bad' : live(k) ? 'ok' : '') }), k.name, k.revoked ? h('span', { class: 'chip bad' }, 'revoked') : null),
-          h('span', { class: 'url mono', title: 'key id' }, k.id),
-          h('div', { class: 'chips' }, svcs.length ? svcs.map((x) => h('span', { class: 'chip c' }, x)) : h('span', { class: 'chip' }, 'no calls in 30 days')),
-          k.revoked ? null : limiter(k),
-          k.revoked ? null : (() => { const d = h('details', {}, h('summary', { class: 'mut' }, 'Connect a client')); d.addEventListener('toggle', async () => { if (d.open && d.children.length < 2) d.append(await connectPanel()); }); return d; })(),
-          h('div', { class: 'row dim', style: 'font-size:12px;margin-bottom:0' }, `created ${ago(k.created)} · used ${ago(k.last_used)}`,
-            k.revoked ? null : h('span', { class: 'sp', style: 'flex:1' }),
-            k.revoked ? null : h('button', { class: 'sm danger', onclick: async () => { if (confirm('Revoke ' + k.name + '?')) { await api('DELETE', '/api/keys/' + k.id); refresh(); } } }, 'Revoke'))));
+    const chips = (allSvcs, ids, ro) => h('div', { class: 'chips' },
+      allSvcs ? h('span', { class: 'chip c' }, 'all services') : ids.length ? [...ids.slice(0, 3).map((id) => h('span', { class: 'chip c' }, svcName[id] || 'removed')), ids.length > 3 ? h('span', { class: 'chip' }, `+${ids.length - 3}`) : null] : h('span', { class: 'chip bad' }, 'no services'),
+      ro ? h('span', { class: 'chip' }, 'read only') : h('span', { class: 'chip' }, 'full'));
+    const rows = [
+      ...ks.filter((k) => !k.revoked).map((k) => ({ id: k.id, kind: 'Agent key', name: k.name, title: 'key id ' + k.id, all: k.all_services, services: k.services || [], read_only: k.read_only, used: k.last_used, created: k.created,
+        save: (v) => api('PUT', `/api/keys/${k.id}/services`, v),
+        connect: true,
+        remove: async () => { if (confirm(`Revoke ${k.name}? Clients using it stop working at once.`)) { await api('DELETE', '/api/keys/' + k.id); load(); } }, removeLabel: 'Revoke' })),
+      ...gs.map((g) => ({ id: g.id, kind: 'App', name: g.client_name || 'MCP client', title: 'client id ' + g.client_id, all: !g.services, services: g.services || [], read_only: g.read_only, used: g.last_used, created: g.created,
+        save: (v) => api('PUT', `/api/grants/${g.id}/access`, v),
+        remove: async () => { if (confirm(`Disconnect ${g.client_name || 'this app'}? Its tokens stop working at once.`)) { await api('DELETE', '/api/grants/' + g.id); load(); } }, removeLabel: 'Disconnect' }))];
+    const revoked = ks.filter((k) => k.revoked);
+    body.replaceChildren(...rows.flatMap((r) => {
+      const tr = h('tr', {},
+        h('td', { title: r.title }, h('span', { class: 'dot ' + (r.used && Date.now() - r.used < 86400e3 ? 'ok' : '') }), h('b', {}, r.name)),
+        h('td', { class: 'mut nw' }, r.kind),
+        h('td', {}, chips(r.all, r.services, r.read_only)),
+        h('td', { class: 'mut nw', title: r.used ? fmtTime(r.used) : '' }, ago(r.used)),
+        h('td', { class: 'acts' },
+          h('button', { class: 'sm', onclick: () => { editing = editing === r.id ? null : r.id; load(); } }, 'Edit access'),
+          r.connect ? h('button', { class: 'sm ghost', onclick: async (e) => { const row = e.target.closest('tr'); const x = h('tr', { class: 'edit' }, h('td', { colspan: 5 }, await connectPanel())); row.after(x); e.target.disabled = true; } }, 'Connect a client') : null,
+          h('button', { class: 'sm danger', onclick: r.remove }, r.removeLabel)));
+      if (editing !== r.id) return [tr];
+      return [tr, h('tr', { class: 'edit' }, h('td', { colspan: 5 }, accessEditor(r, all, r.save, () => { editing = null; load(); })))];
     }));
-    if (!ks.length) list.replaceChildren(h('p', { class: 'mut' }, 'No keys yet.'));
+    if (!rows.length) body.replaceChildren(h('tr', {}, h('td', { colspan: 5, class: 'mut' }, 'Nothing can use your services yet. Create a key, or connect an app.')));
+    if (revoked.length) body.append(h('tr', {}, h('td', { colspan: 5, class: 'dim', style: 'font-size:var(--fs-xs)' }, `Revoked: ${revoked.map((k) => k.name).join(', ')}`)));
   };
-  $('#main').replaceChildren(h('div', { class: 'head' }, h('h2', {}, 'Agent keys')),
-    h('p', { class: 'mut' }, 'One key per MCP client and machine, such as claude-code-laptop. Apps that can sign in (claude.ai, ChatGPT) need no key: see Connected apps. The key name is what the audit log shows as the agent. A key can use every service unless you limit it here, and you can narrow one key further on a service page.'),
-    h('div', { class: 'row' }, name, h('button', { class: 'pri', onclick: create }, 'Create key')), shown, list);
-  refresh();
+  const appUrl = me?.mcp_url || '';
+  $('#main').replaceChildren(
+    h('div', { class: 'head' }, h('h2', {}, 'Access'), h('span', { class: 'sp' })),
+    h('p', { class: 'help' }, 'Who can call your services: agent keys (one per client and machine) and apps that signed in (claude.ai, ChatGPT). The name shows in the audit log.'),
+    h('div', { class: 'row' }, name, h('button', { class: 'pri', onclick: create }, 'Create key'),
+      me?.oauth && appUrl ? h('details', {}, h('summary', { class: 'mut' }, 'Connect an app'),
+        h('div', { class: 'row' }, h('input', { class: 'mono', value: appUrl, readonly: true, style: 'width:360px', 'aria-label': 'MCP server URL' }),
+          h('button', { class: 'sm', onclick: () => { navigator.clipboard?.writeText(appUrl); toast('Copied'); } }, 'Copy')),
+        h('p', { class: 'help' }, 'Give the app this URL. It opens a sign-in page here where you pick its services.')) : null),
+    shown,
+    h('div', { class: 'panel scroll' }, h('table', { class: 'access' }, h('thead', {}, h('tr', {}, ...['Name', 'Kind', 'Can use', 'Last used', ''].map((x) => h('th', {}, x)))), body)),
+    signin);
+  await load();
+  if (me?.user?.role === 'admin') signin.replaceChildren(await appSignInPanel());
+}
+
+// App sign-in (OAuth for MCP clients): read-only status from the server's
+// settings, plus two switches that can only make it safer.
+async function appSignInPanel() {
+  const o = await api('GET', '/api/oauth').catch(() => null);
+  if (!o) return h('div');
+  const box = h('details', { class: 'sect' }, h('summary', {}, 'App sign-in', h('span', { class: 'mut' }, !o.enabled ? 'off' : o.paused ? 'paused' : 'on')));
+  if (!o.enabled) { box.append(h('p', { class: 'help', style: 'margin-top:10px' }, `Off: ${o.reason}.`)); return box; }
+  const pause = async () => {
+    try { await api('PUT', '/api/oauth/paused', { paused: !o.paused }); toast(o.paused ? 'App sign-ins resumed' : 'New app sign-ins paused'); route(); } catch (e) { toast(e.message, 5000); }
+  };
+  const kill = async () => {
+    if (!confirm('Disconnect every app of every user? They must sign in again.')) return;
+    try { const r = await api('POST', '/api/oauth/disconnect-all', {}); toast(`Disconnected ${r.disconnected} apps`); route(); } catch (e) { toast(e.message, 5000); }
+  };
+  box.append(h('div', { class: 'grid', style: 'margin-top:12px' },
+    h('label', {}, 'Issuer'), h('span', { class: 'mono' }, o.issuer),
+    h('label', {}, 'claude.ai / ChatGPT'), h('span', {}, o.client_metadata ? 'accepted (client metadata documents)' : 'off (SPAREKEY_OAUTH_CLIENT_METADATA=off)'),
+    h('label', {}, 'New sign-ins'), h('div', { class: 'row', style: 'margin:0' }, h('span', { class: o.paused ? 'warn' : 'ok' }, o.paused ? 'paused' : 'allowed'),
+      h('button', { class: 'sm', onclick: pause }, o.paused ? 'Resume' : 'Pause new sign-ins')),
+    h('label', {}, 'Emergency'), h('div', {}, h('button', { class: 'sm danger', onclick: kill }, 'Disconnect all apps'))),
+    h('p', { class: 'help', style: 'margin-top:10px' }, 'To turn app sign-in off for good, set SPAREKEY_OAUTH=off and restart.'));
+  return box;
 }
 
 // ---------- connect a client ----------
@@ -939,36 +1074,6 @@ async function viewUsers() {
   await load();
 }
 
-// ---------- connected apps (OAuth grants) ----------
-async function viewApps() {
-  const list = h('div', { class: 'cards' });
-  const load = async () => {
-    const [gs, all] = await Promise.all([api('GET', '/api/grants'), api('GET', '/api/services')]);
-    const svcName = Object.fromEntries(all.map((x) => [x.id, x.name]));
-    const limits = (g) => [
-      ...(g.services ? (g.services.length ? g.services.map((id) => h('span', { class: 'chip c' }, svcName[id] || 'removed service')) : [h('span', { class: 'chip' }, 'no services')]) : [h('span', { class: 'chip c' }, 'all services')]),
-      g.read_only ? h('span', { class: 'chip' }, 'read only') : null];
-    list.replaceChildren(...(gs.length ? gs.map((g) => h('div', { class: 'card' },
-      h('div', { class: 'body' },
-        h('div', { class: 'title' }, g.client_name || 'MCP client'),
-        h('span', { class: 'url mono', title: 'client id' }, g.client_id),
-        h('div', { class: 'chips', 'aria-label': 'What it may use' }, ...limits(g)),
-        h('div', { class: 'row dim', style: 'font-size:12px;margin-bottom:0' }, `connected ${ago(g.created)} · used ${g.last_used ? ago(g.last_used) : 'never'}`,
-          h('span', { class: 'sp', style: 'flex:1' }),
-          h('button', { class: 'sm danger', onclick: async () => { if (confirm(`Disconnect ${g.client_name || 'this app'}? Its tokens stop working at once.`)) { await api('DELETE', '/api/grants/' + g.id); load(); } } }, 'Disconnect')))))
-      : [h('p', { class: 'mut' }, 'No apps connected yet.')]));
-  };
-  const url = me?.mcp_url || '';
-  $('#main').replaceChildren(h('div', { class: 'head' }, h('h2', {}, 'Connected apps')),
-    h('p', { class: 'mut' }, 'MCP clients that signed in as you, such as claude.ai or ChatGPT. Each uses the services you picked when you approved it, with your rules. To change that, disconnect it and sign in again.'),
-    url ? h('div', { class: 'panel' }, h('h3', { style: 'margin-top:0' }, 'Add an app'),
-      h('p', { class: 'mut' }, 'Give the app this server URL. It opens a sign-in page here, where you pick which services it may use. claude.ai and ChatGPT need sparekey on a public https address.'),
-      h('div', { class: 'row' }, h('input', { class: 'mono', value: url, readonly: true, style: 'flex:1', 'aria-label': 'MCP server URL' }),
-        h('button', { onclick: () => { navigator.clipboard?.writeText(url); toast('Copied'); } }, 'Copy'))) : null,
-    list);
-  await load();
-}
-
 // ---------- usage ----------
 // Smooth path through points (Catmull-Rom as cubic Béziers), kept inside [top, bottom].
 function smooth(pts, top, bottom) {
@@ -1016,14 +1121,14 @@ async function viewUsage(range) {
   $('#main').replaceChildren(
     h('div', { class: 'head' }, h('h2', {}, 'Usage'), h('span', { class: 'sp' }), seg),
     h('div', { class: 'stats' },
-      h('div', { class: 'stat' }, h('div', { class: 'n ok' }, fmtN(u.allow)), h('div', { class: 'l' }, 'calls allowed')),
-      h('div', { class: 'stat' }, h('div', { class: 'n bad' }, fmtN(u.deny)), h('div', { class: 'l' }, 'calls denied by rules')),
-      h('div', { class: 'stat' }, h('div', { class: 'n warn' }, fmtN(u.error)), h('div', { class: 'l' }, 'calls that failed upstream')),
-      h('div', { class: 'stat hero' }, h('div', { class: 'n' }, '≈ ' + fmtN(tokensSaved)), h('div', { class: 'l' }, 'tokens saved by compact output'))),
+      h('div', { class: 'stat' }, h('div', { class: 'n' + (u.allow ? ' ok' : '') }, fmtN(u.allow)), h('div', { class: 'l' }, 'calls allowed')),
+      h('div', { class: 'stat' }, h('div', { class: 'n' + (u.deny ? ' bad' : '') }, fmtN(u.deny)), h('div', { class: 'l' }, 'calls denied by rules')),
+      h('div', { class: 'stat' }, h('div', { class: 'n' + (u.error ? ' warn' : '') }, fmtN(u.error)), h('div', { class: 'l' }, 'calls that failed upstream')),
+      h('div', { class: 'stat hero' + (tokensSaved ? '' : ' zero') }, h('div', { class: 'n' }, tokensSaved ? '≈ ' + fmtN(tokensSaved) : '0'), h('div', { class: 'l' }, 'tokens saved by compact output'))),
     h('div', { class: 'usage' },
       h('div', { class: 'panel', style: 'margin:0' }, h('h3', {}, 'Calls over time'),
         total ? areaChart(u, range) : h('p', { class: 'mut empty' }, 'No agent calls in this range yet.'),
-        h('div', { class: 'legend' }, h('span', {}, h('i', { class: 'lg-a' }), 'allowed'), h('span', {}, h('i', { class: 'lg-d' }), 'denied or failed'))),
+        total ? h('div', { class: 'legend' }, h('span', {}, h('i', { class: 'lg-a' }), 'allowed'), h('span', {}, h('i', { class: 'lg-d' }), 'denied or failed')) : null),
       h('div', { class: 'panel', style: 'margin:0' }, h('h3', {}, 'Compact output'),
         h('div', { class: 'row', style: 'justify-content:center;margin:6px 0 10px' },
           ring(saved, 'magenta', Math.round(saved * 100) + '%', 'smaller', 150, `Agents were sent ${Math.round(saved * 100)}% fewer bytes than the APIs returned`)),
@@ -1057,16 +1162,24 @@ async function viewAudit() {
   const load = async () => {
     const q = new URLSearchParams({ service: svSel.value, decision: dv.value, limit: 300 });
     const rows = await api('GET', '/api/audit?' + q);
-    body.replaceChildren(...rows.map((a) => h('tr', {},
-      h('td', { class: 'mut nw', title: fmtTime(a.ts) }, fmtShort(a.ts)), h('td', { class: 'nw' }, a.agent), h('td', { class: 'nw' }, a.service),
-      h('td', {}, h('span', { class: methClass(a.method) }, a.method)), h('td', { class: 'mono' }, a.path, a.query ? h('span', { class: 'mut' }, '?' + a.query) : null),
-      h('td', { class: 'dec ' + (a.decision === 'allow' ? 'ok' : a.decision === 'suggest' || a.decision === 'probe' ? 'mut' : a.decision === 'error' ? 'warn' : 'bad') }, a.decision), h('td', {}, a.status || ''),
-      h('td', { class: 'mut' }, a.duration_ms + ' ms'), h('td', { class: 'mut mono' }, a.rule || a.error),
-      h('td', {}, allowable(a) ? h('button', { class: 'sm good', onclick: () => allow(a) }, 'Allow') : null))));
+    body.replaceChildren(...rows.map((a) => {
+      const text = a.rule || a.error || '';
+      const tr = h('tr', { class: 'call', title: text ? 'click for the full text' : null },
+        h('td', { class: 'mut nw', title: fmtTime(a.ts) }, fmtShort(a.ts)), h('td', { class: 'nw' }, a.agent), h('td', { class: 'nw' }, a.service),
+        h('td', { class: 'nw' }, a.method === 'SUGGEST' ? '' : h('span', { class: methClass(a.method) }, a.method)), h('td', { class: 'mono clip' }, a.path, a.query ? h('span', { class: 'mut' }, '?' + a.query) : null),
+        h('td', { class: 'nw dec ' + (a.decision === 'allow' ? 'ok' : a.decision === 'suggest' || a.decision === 'probe' ? 'mut' : a.decision === 'error' ? 'warn' : 'bad') }, a.decision), h('td', { class: 'nw' }, a.status || ''),
+        h('td', { class: 'mut nw' }, a.duration_ms + ' ms'), h('td', { class: 'mut mono clip' }, text),
+        h('td', {}, allowable(a) ? h('button', { class: 'sm good', onclick: (e) => { e.stopPropagation(); allow(a); } }, 'Allow') : null));
+      tr.addEventListener('click', () => {
+        if (tr.nextSibling?.classList?.contains('more')) return tr.nextSibling.remove();
+        if (text || a.query) tr.after(h('tr', { class: 'more' }, h('td', { colspan: 10, class: 'mono' }, a.path + (a.query ? '?' + a.query : '') + (text ? '\n' + text : ''))));
+      });
+      return tr;
+    }));
   };
   svSel.addEventListener('change', load); dv.addEventListener('change', load);
   $('#main').replaceChildren(h('div', { class: 'head' }, h('h2', {}, 'Audit log'), h('span', { class: 'sp' }), svSel, dv, h('button', { onclick: load }, 'Refresh')),
-    h('p', { class: 'mut' }, 'Every call, allowed or not. Request and response bodies are never logged; secret-looking query values are masked.'),
-    h('div', { class: 'panel scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ...['Time', 'Agent', 'Service', 'Method', 'Path', 'Decision', 'Status', 'Took', 'Rule / error', ''].map((x) => h('th', {}, x)))), body)));
+    h('p', { class: 'help' }, 'Every call, allowed or not. Bodies are never logged; secret-looking query values are masked.'),
+    h('div', { class: 'panel scroll' }, h('table', { class: 'audit' }, h('thead', {}, h('tr', {}, ...['Time', 'Agent', 'Service', 'Method', 'Path', 'Decision', 'Status', 'Took', 'Rule / error', ''].map((x) => h('th', {}, x)))), body)));
   load();
 }

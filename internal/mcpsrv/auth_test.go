@@ -121,13 +121,13 @@ func TestReadOnlyKey(t *testing.T) {
 		return strings.Join(names, " "), cs
 	}
 	all, rwc := tools(rw)
-	for _, n := range []string{"http_get", "http_write", "http_request", "upload_url"} {
+	for _, n := range []string{"http_get", "http_write", "upload_url"} {
 		if !strings.Contains(all, n) {
 			t.Errorf("full key lacks %s: %s", n, all)
 		}
 	}
 	got, roc := tools(ro)
-	if strings.Contains(got, "http_write") || strings.Contains(got, "http_request") || strings.Contains(got, "upload_url") || !strings.Contains(got, "http_get") {
+	if strings.Contains(got, "http_write") || strings.Contains(got, "upload_url") || !strings.Contains(got, "http_get") {
 		t.Fatalf("read-only tools: %s", got)
 	}
 	call := func(cs *mcp.ClientSession, name string, args map[string]any) (bool, string) {

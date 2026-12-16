@@ -10,7 +10,7 @@ last_checked: 2026-12-16
 
 sparekey gives your AI agent one MCP endpoint for your APIs. The agent never sees the API tokens.
 
-**Your MCP URL** looks like this. Your sparekey shows the real one under **Agent keys > Connect a client**, and serves this page with it filled in at `/setup`:
+**Your MCP URL** looks like this. Your sparekey shows the real one under **Access > Connect a client**, and serves this page with it filled in at `/setup`:
 
 ```
 https://sparekey.example.com/mcp
@@ -23,7 +23,7 @@ There are two ways in:
 | You do | Paste the URL, sign in, pick what it may use | Create a key in sparekey, put it in an environment variable |
 | Works in | claude.ai, Claude Desktop and mobile, ChatGPT, Claude Code, Codex, Cursor, VS Code, Gemini CLI and others | Every client that can send a header, CI, scripts, gateways |
 | Needs | sparekey on a public https URL for cloud apps; sign-in set up (`SPAREKEY_OIDC_*`) | Nothing extra |
-| Stops when | You disconnect it under **Connected apps**, or it goes unused for 30 days | You revoke the key under **Agent keys** |
+| Stops when | You disconnect it under **Access**, or it goes unused for 30 days | You revoke the key under **Access** |
 
 > **Agents:** if you are an AI agent setting yourself up, read [Set up by an agent](#set-up-by-an-agent) first.
 
@@ -67,7 +67,7 @@ flowchart TD
 
 1. sparekey is running and you added at least one service. Allow some endpoints, or let the agent propose them with `suggest_paths` and approve them in the UI.
 2. For OAuth: sign-in through your identity provider is set up and `SPAREKEY_MCP_PUBLIC_URL` is the https address clients use.
-3. For a key: open **Agent keys**, create one key per client (for example `claude-code-laptop`), copy it once and put it in an environment variable:
+3. For a key: open **Access**, create one key per client (for example `claude-code-laptop`), copy it once and put it in an environment variable:
 
 ```sh
 export SPAREKEY_KEY='kh_...'    # macOS and Linux: add it to ~/.zshrc or ~/.bashrc
@@ -360,7 +360,7 @@ Local clients (Claude Code, Codex, Cursor, VS Code) can use `http://localhost:80
 ## Rotate or revoke
 
 - **Agent key:** create a new key, update the environment variable, check the client, then revoke the old key. A revoked key fails at once with `401 invalid_token` and the reason "agent key revoked".
-- **OAuth app:** **Connected apps > Disconnect**. The client asks you to sign in again.
+- **OAuth app:** **Access > Disconnect**. The client asks you to sign in again.
 - **An API's token:** replace it on the service page. Agents don't notice.
 
 ## Troubleshooting
@@ -374,7 +374,7 @@ Local clients (Claude Code, Codex, Cursor, VS Code) can use `http://localhost:80
 | "This app can't sign in" | the app's client metadata failed a check | the page and sparekey's log say which |
 | sign-in stops at "Wrong return address" | the app's callback isn't one it registered | sign in again from the app; check the log for the address |
 | the agent says "denied" | the endpoint isn't allowed yet | allow it in the UI, or let the agent call `suggest_paths` |
-| the agent sees no services, or can't write | the key or sign-in is limited | **Agent keys** > the key, or disconnect the app and pick again |
+| the agent sees no services, or can't write | the key or sign-in is limited | **Access** > the key or app > **Edit access** |
 | Windows: the header is ignored | spaces in `args` | write `Authorization:${VAR}` with no space |
 
 ## Set up by an agent

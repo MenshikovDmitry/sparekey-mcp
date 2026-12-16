@@ -209,7 +209,7 @@ func TestOtherUserIsIsolated(t *testing.T) {
 	if u == nil || u.Role != store.RoleUser || u.ID == v.admin.ID {
 		t.Fatalf("friend: %+v", u)
 	}
-	r, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "http_request", Arguments: map[string]any{"service": "demo", "method": "GET", "path": "/x"}})
+	r, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "http_get", Arguments: map[string]any{"service": "demo", "path": "/x"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -467,4 +467,25 @@ func TestMetadata(t *testing.T) {
 	if m["issuer"] != v.issuer || m["code_challenge_methods_supported"].([]any)[0] != "S256" {
 		t.Fatalf("as meta: %v", m)
 	}
+}
+
+func TestPausedSignIns(t *testing.T) {
+	v := setup(t, time.Hour)
+	v.st.SetMeta(store.OAuthPausedKey, "1")
+	resp, _ := http.Post(v.issuer+"/oauth/register", "application/json", strings.NewReader(`{"redirect_uris":["https://claude.ai/api/mcp/auth_callback"]}`))
+	if resp.StatusCode != 503 {
+		t.Fatalf("register while paused: %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+	r2, _ := http.Get(v.issuer + "/oauth/authorize?client_id=x")
+	if r2.StatusCode != 503 {
+		t.Fatalf("authorize while paused: %d", r2.StatusCode)
+	}
+	r2.Body.Close()
+	v.st.SetMeta(store.OAuthPausedKey, "")
+	resp, _ = http.Post(v.issuer+"/oauth/register", "application/json", strings.NewReader(`{"redirect_uris":["https://claude.ai/api/mcp/auth_callback"]}`))
+	if resp.StatusCode != 201 && resp.StatusCode != 200 {
+		t.Fatalf("register after resume: %d", resp.StatusCode)
+	}
+	resp.Body.Close()
 }
