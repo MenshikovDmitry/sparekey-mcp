@@ -65,7 +65,7 @@ flowchart TD
 
 ## Before you start
 
-1. sparekey is running and you added at least one service. Allow some endpoints, or let the agent propose them with `suggest_paths` and approve them in the UI.
+1. sparekey is running. You don't need any services yet: once connected, the agent can propose them with `suggest_service` and the endpoints it needs with `suggest_paths`, and you approve them in the UI.
 2. For OAuth: sign-in through your identity provider is set up and `SPAREKEY_MCP_PUBLIC_URL` is the https address clients use.
 3. For a key: open **Access**, create one key per client (for example `claude-code-laptop`), copy it once and put it in an environment variable:
 
