@@ -114,6 +114,17 @@ adds a local Dex (users `admin@example.com` and `friend@example.com`, password
 signing in with OAuth; `ui/ui-sso-test.py` does the browser part (run it
 with `--add-host dex:127.0.0.1`). See `testenv/README.md`.
 
+**UI changes are tested in a real browser, every time.** Any change to
+`internal/admin/web/` or the admin API it uses is checked with Playwright
+(`testenv/ui/ui-test.py`, run as its docstring shows): scripted interactions,
+with screenshots saved to `out/` and looked at, not just a green PASS. Keep the
+common scenarios scripted and extend the script when a change touches one:
+add a service (each auth type, credentials on the form), set credentials and
+check connection (saved without reload or scroll jump), edit rules (actions
+and navigation), agent keys and connected apps (per-service access, read-only),
+review suggested paths and services, and SSO sign-in (`ui-sso-test.py`).
+Report which scenarios ran and attach the relevant screenshots.
+
 Admin login in the test environment is `admin` / `test-admin-pass-1`; every
 token there is a dummy. Never use real credentials in tests or fixtures.
 
