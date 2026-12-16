@@ -1,21 +1,113 @@
-# sparekey
+<p align="center">
+  <img src="docs/logo.svg" width="88" alt="sparekey logo">
+</p>
 
-A small self-hosted MCP server that lets AI agents call any HTTP API, self-hosted or public, **without ever seeing the API tokens**.
+<h1 align="center">sparekey</h1>
 
-You add a service in a web UI (just a base URL and a token; an OpenAPI/Swagger spec is optional), let the agent propose the endpoints it needs, approve them with a click, and hand the agent one MCP endpoint. sparekey checks every call against your rules, injects the token server-side, strips anything that could leak it, and writes an audit log.
+<p align="center">
+  <b>Let AI agents call any HTTP API without ever seeing your tokens.</b><br>
+  An ultra-light, self-hosted MCP server: you approve the endpoints, sparekey holds the keys.
+</p>
+
+<p align="center">
+  <a href="https://github.com/MenshikovDmitry/sparekey-mcp/releases"><img src="https://img.shields.io/github/v/release/MenshikovDmitry/sparekey-mcp?color=22d3ee&label=release" alt="Latest release"></a>
+  <a href="https://github.com/MenshikovDmitry/sparekey-mcp/actions/workflows/ci.yml"><img src="https://github.com/MenshikovDmitry/sparekey-mcp/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <img src="https://img.shields.io/badge/image-~8%20MB-a3e635" alt="Image about 8 MB">
+  <img src="https://img.shields.io/badge/RAM%20idle-~20%20MiB-a3e635" alt="About 20 MiB of memory when idle">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-3b82f6" alt="AGPL-3.0"></a>
+</p>
+
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="docs/quickstart.md">Connect a client</a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#reference">Reference</a> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
+  <a href="llms.txt">llms.txt</a>
+</p>
+
+<p align="center"><img src="docs/screenshots/service.webp" alt="A service in sparekey: endpoints an agent suggested wait for approval above the rules tree" width="100%"></p>
+
+> [!WARNING]
+> Early and moving fast (0.x): settings, tools and the database schema change between releases, and the database only migrates forward. Pin a version (for example `0.4.0`), back up `/data` before upgrading, and don't track `latest`.
+
+## Why sparekey
+
+- 🔑 **Agents never hold a token.** Credentials are encrypted at rest, added server-side on each call, and redacted from every answer, even when an API echoes them back.
+- ✅ **Default deny, approved by you.** The agent proposes the endpoints it needs; you allow them with a click. Every call is checked and written to the audit log.
+- 🧩 **Any HTTP API, no MCP server per app.** Bearer, header, query, basic, OAuth2 client credentials or username/password session login. An OpenAPI spec is optional.
+- 🤖 **Agents set it up for you.** An agent can propose a whole service, already filled in from the API's docs; you just paste the secret.
+- ☁️ **Works with claude.ai and ChatGPT directly.** Built-in OAuth sign-in for cloud apps, agent keys for Claude Code, Codex, Cursor and others. No MCP gateway needed.
+- 🪶 **Ultra light.** One static Go binary on distroless: about 8 MB to download, about 20 MiB of memory when idle, one SQLite file for data.
 
 <p align="center"><img src="docs/how-it-works.svg" alt="Two ways in. Cloud apps such as claude.ai and ChatGPT sign in with OAuth through your identity provider; local and CLI agents such as Claude Code, Codex and Cursor send an agent key. sparekey checks the rules, adds the API token from its vault, redacts echoes and writes an audit log, then calls any HTTP API such as Gitea, Firefly III or GitHub. Credentials never leave sparekey and the APIs. You manage it in a browser." width="100%"></p>
 
-> [!WARNING]
-> sparekey is under very rapid development: settings, tools and the database schema change between releases, and the database only migrates forward. If you use it, pin a version (an image tag such as `0.3.0`, or a release) and upgrade deliberately, with a backup of `/data`. Don't track `latest` or `main`.
+## Quick start
 
-Status: early (0.x). Several users with single sign-on, OAuth sign-in for claude.ai, ChatGPT and other MCP clients, and agent keys. It has had internal security reviews with fuzzing and attack passes, not an independent audit.
+```sh
+mkdir -p sparekey/secrets && cd sparekey
+docker run --rm ghcr.io/menshikovdmitry/sparekey-mcp:0.4.0 genkey > secrets/master_key
+printf 'a-long-admin-password' > secrets/admin_password
+docker run -d --name sparekey \
+  -v sparekey-data:/data -v $PWD/secrets:/run/secrets:ro \
+  -e SPAREKEY_MASTER_KEY_FILE=/run/secrets/master_key \
+  -e SPAREKEY_ADMIN_PASSWORD_FILE=/run/secrets/admin_password \
+  -p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081 ghcr.io/menshikovdmitry/sparekey-mcp:0.4.0
+```
 
-**Connect a client:** [docs/quickstart.md](docs/quickstart.md) has setup for claude.ai, ChatGPT, Claude Code, Codex, Cursor, VS Code and others. A running sparekey serves the same page with its own URL at `/setup`, so an agent can set itself up.
+1. Open **http://localhost:8081**, log in as `admin`, and **add a service**: base URL, auth type, secret, **Save and check**.
+2. Under **Access**, create an agent key and follow **Connect a client** (Claude Code, Codex, Cursor, VS Code…). Cloud apps like claude.ai and ChatGPT sign in with OAuth instead; see [docs/quickstart.md](docs/quickstart.md).
+3. Ask your agent to do something with the API. It proposes the endpoints it needs; you allow them in the UI.
 
-![Services, each with its latest connection status](docs/screenshots/services.webp)
+**Back up the master key.** Without it the stored tokens can't be decrypted.
 
-## How tokens are handled
+## Features
+
+| | |
+|---|---|
+| **Rules** | A tree of paths × GET / POST / PUT·PATCH / DELETE. Click to allow or deny; presets; per-key limits on top. Default deny. |
+| **Suggestions** | `suggest_paths` and `suggest_service` let the agent propose endpoints and whole services. Nothing is allowed until you approve it. |
+| **Auth types** | Bearer, custom header, query parameter, basic, OAuth2 client credentials (auto-renewed), session login (username and password, kept in memory). |
+| **Leak protection** | Token echoes redacted in every encoding (raw, URL, JSON, hex, base64), signed URLs masked, `Set-Cookie` dropped, redirects not followed, SSRF guards. |
+| **Output for agents** | Compact tables instead of pretty JSON (25–60% of the tokens), budgets and handles for big answers, `pick` to select fields, errors the agent can act on. |
+| **Files and images** | Images shown to the agent; other files move between APIs by id without passing through the model; one-time upload links for agents with a shell. |
+| **Access** | Agent keys and OAuth apps in one list; limit each to some services or to read-only. Single sign-on through any OpenID Connect provider; one vault per user. |
+| **Visibility** | Audit log of every call, usage charts, and connection checks that find the right base URL and an OpenAPI spec by themselves. |
+
+## Screenshots
+
+| | |
+|---|---|
+| <img src="docs/screenshots/services.webp" alt="Services with their connection status, and a service proposed by an agent"><br><sub>Services, and an API your agent proposed</sub> | <img src="docs/screenshots/proposal.webp" alt="The review form for a proposed service, filled in by the agent; only the client ID and secret are empty"><br><sub>The agent fills in the form; you add the secret</sub> |
+| <img src="docs/screenshots/access.webp" alt="Access page listing agent keys and connected apps"><br><sub>Keys and apps, with what each may use</sub> | <img src="docs/screenshots/usage.webp" alt="Usage: allowed and denied calls, and tokens saved by compact output"><br><sub>Usage and tokens saved</sub> |
+| <img src="docs/screenshots/audit.webp" alt="Audit log of agent calls"><br><sub>Every call in the audit log</sub> | <img src="docs/screenshots/mcp.webp" alt="What the agent sees: a search, a picked table and a denied call"><br><sub>What the agent sees</sub> |
+
+## Install
+
+All three use the same image. Pin a release tag; see Versioning below.
+
+- **Docker Compose:** [`deploy/compose/compose.yaml`](deploy/compose/compose.yaml) runs it non-root with a read-only root filesystem, no capabilities and both ports on localhost:
+  ```sh
+  curl -fsSLO https://raw.githubusercontent.com/MenshikovDmitry/sparekey-mcp/main/deploy/compose/compose.yaml
+  mkdir -p secrets && docker run --rm ghcr.io/menshikovdmitry/sparekey-mcp:0.4.0 genkey > secrets/master_key
+  printf 'a-long-admin-password' > secrets/admin_password && docker compose up -d
+  ```
+- **docker run:** as in the quick start.
+- **Kubernetes:** [`deploy/kubernetes/sparekey-mcp.yaml`](deploy/kubernetes/sparekey-mcp.yaml).
+
+<details>
+<summary><b>Kubernetes details</b></summary>
+
+See `deploy/kubernetes/sparekey-mcp.yaml` (namespace, PVC, Deployment, Service, NetworkPolicy): one replica (SQLite), `Recreate` strategy, non-root, read-only root filesystem, no capabilities, readiness and liveness probes, and a NetworkPolicy that lets only the gateway namespace reach port 8080 and only the ingress namespace reach 8081. Apply it, then create the `sparekey` secret as the file's header shows. The manifest pins a release tag (`0.1.0`); see Versioning. Put the admin port behind https and an auth layer of your choice (forward-auth/SSO); sparekey's own login is a second gate, not the only one.
+
+</details>
+
+**Publishing it.** Put the admin port (8081) behind https. claude.ai and ChatGPT need the MCP port (8080) on a public https address (`SPAREKEY_MCP_PUBLIC_URL`). One hostname for both works if the reverse proxy sends `/mcp`, `/oauth/`, `/.well-known/oauth-*`, `/setup` and `/upload/` to 8080 and everything else to 8081. A gateway such as MetaMCP also works: add sparekey as a Streamable HTTP server with one agent key per namespace.
+
+## Reference
+
+<details>
+<summary><b>How tokens are handled</b></summary>
 
 | where | how |
 |---|---|
@@ -34,7 +126,10 @@ Status: early (0.x). Several users with single sign-on, OAuth sign-in for claude
 | Someone with the database and the master key, or control of the running sparekey | Yes |
 | The service's API | Yes, it receives it |
 
-## What the agent gets
+</details>
+
+<details>
+<summary><b>Tools the agent gets</b></summary>
 
 MCP tools over Streamable HTTP (stateless, JSON responses):
 
@@ -53,7 +148,10 @@ With `SPAREKEY_PUBLIC_URL` set, both suggest tools answer with a `review_url` to
 
 A denied call returns an error and shows up in the UI as an orange "tried" cell you can allow with one click.
 
-### Errors an agent can act on
+</details>
+
+<details>
+<summary><b>Errors an agent can act on</b></summary>
 
 Every failure comes back in one shape, so the agent knows what happened and whether to try again:
 
@@ -77,7 +175,10 @@ error:
 
 Field errors are read from the common shapes (Laravel/Rails, JSON:API, FastAPI, RFC 7807). Error bodies are kept short (1500 characters, the rest behind a handle), an HTML error page is reduced to its title, and sparekey's own errors never include internal addresses or stack traces.
 
-### Output built for tokens
+</details>
+
+<details>
+<summary><b>Output built for tokens</b></summary>
 
 Answers are compact text, not pretty JSON: objects as `key: value` lines, lists of objects as tab-separated tables with a header, nested objects flattened into dotted columns, nulls and empty values dropped, and columns that are the same in every row printed once above the table. Measured on Gitea and Firefly III responses with Claude's tokenizer, this is 25-60% of minified JSON for lists (YAML came out at 105% of minified JSON, so it is not used).
 
@@ -88,9 +189,10 @@ Big responses can't flood the agent's context:
 3. **Handles** keep the full response for 10 minutes, for the agent key that made the call. The agent reads more with `handle` plus `pick` or `offset`, without calling the API again. Rules are checked again on every read.
 4. **Paging hints** from the API's own paging (`Link`, `X-Total-Count`, Firefly-style `meta.pagination`, `next`/`next_cursor` fields) so the agent asks for the next page instead.
 
-![What the agent sees: a search, a picked table and a denied call](docs/screenshots/mcp.webp)
+</details>
 
-### Files and images
+<details>
+<summary><b>Files and images</b></summary>
 
 Files move between APIs without passing through the model:
 
@@ -103,26 +205,17 @@ A file id works only for the agent key that made it, for 30 minutes, in memory o
 
 A service can also list the file types it takes (`image/*, model/stl`); other files are refused before they are sent. Whatever the list, a file whose first bytes contradict its type (an executable or a web page sent as an image, a PDF that is really a zip) is refused at upload, download and send.
 
-## What you get (admin UI, port 8081)
+</details>
 
-- Services: base URL, auth (bearer, custom header, query param, basic, OAuth2 client credentials, session login, none), limits, private-network and plain-http switches, extra pass-through headers, private CA.
-- For an API that hands out a client ID and secret instead of a token (OAuth2 client credentials, as Doorkeeper, Keycloak or Auth0 machine-to-machine apps do), pick `oauth2` and set the token URL (often `/oauth/token`), the scope, and whether the ID and secret go as basic auth (the default) or in the form body. sparekey gets and renews the access token itself.
-- For an API that only has a username and password login, pick `session` and describe the login: the request (method, path, a JSON or form body with `{{username}}` and `{{password}}`, optional headers), where the session comes back (a JSON field like `session.sid`, a cookie or an answer header), and how to send it (a header such as `Authorization: Bearer {{token}}`, a cookie or a query parameter). sparekey logs in when it needs to, one login at a time, and again on a 401 (or the codes you list) or after a set time. The session stays in memory; agents can never call the login path, whatever the rules say. See [session login examples](#session-login-examples).
-- Services proposed by agents wait at the top of the Services page. Review opens the new-service form filled in from the proposal; nothing is created until you press Add service, and the proposed endpoints then wait in the review list.
-- Credentials are write-only. In a secure context (https or localhost) the browser encrypts the token to the server's public key before sending it.
-- Spec import by URL or paste (OpenAPI 3.x or Swagger 2.0, JSON or YAML).
-- Rules as a tree with four columns: **GET · POST · PUT/PATCH · DELETE**. Click a cell to cycle inherit → allow → deny. Buttons: Allow all, Deny all, Read-only (GET), Clear, Suggest `{id}` templates, filter, and a test box.
-- Agent keys (one per agent or per gateway namespace), shown once, revocable.
-- Audit log with filters and an "Allow" button on denied rows.
-- Usage: calls over time, allowed against denied, and how much smaller compact output was than the raw API responses.
+<details>
+<summary><b>Rules</b></summary>
 
-![A service: connection test, the agent's suggestions waiting for review, and the rules tree](docs/screenshots/service.webp)
+Default is deny. A rule is `METHOD pattern → allow|deny`. In patterns, `{name}` or `*` matches one path segment and a trailing `/**` matches everything below. When several rules match, the most specific one wins: compared segment by segment, a literal beats `{param}` beats `*`; then the longer pattern; then an exact method beats `*`. A tie is a deny. `HEAD` counts as `GET`. Paths are canonicalised before checking and forwarded exactly as checked; encoded slashes or dots, `..`, `//`, backslashes and similar tricks are rejected outright.
 
-![Agent keys, with the services each one called](docs/screenshots/keys.webp)
+</details>
 
-![Usage over the last 24 hours](docs/screenshots/usage.webp)
-
-### Session login examples
+<details>
+<summary><b>Session login examples</b></summary>
 
 Generic settings that work for these apps (tested against local containers); adjust for yours.
 
@@ -135,66 +228,17 @@ Generic settings that work for these apps (tested against local containers); adj
 
 Prefer an API token where the app has one (Portainer and Jellyfin do): a session login holds the account's password.
 
-## Rules in one paragraph
+</details>
 
-Default is deny. A rule is `METHOD pattern → allow|deny`. In patterns, `{name}` or `*` matches one path segment and a trailing `/**` matches everything below. When several rules match, the most specific one wins: compared segment by segment, a literal beats `{param}` beats `*`; then the longer pattern; then an exact method beats `*`. A tie is a deny. `HEAD` counts as `GET`. Paths are canonicalised before checking and forwarded exactly as checked; encoded slashes or dots, `..`, `//`, backslashes and similar tricks are rejected outright.
-
-## Install
-
-Three ways, all from the same image. Each pins or names a release tag; see Versioning.
-
-### Docker Compose
-
-`deploy/compose/compose.yaml` runs sparekey non-root with a read-only root filesystem, no capabilities, both ports on localhost and the data in a named volume.
-
-```sh
-mkdir sparekey && cd sparekey
-curl -fsSLO https://raw.githubusercontent.com/MenshikovDmitry/sparekey-mcp/main/deploy/compose/compose.yaml
-mkdir -p secrets
-docker run --rm ghcr.io/menshikovdmitry/sparekey-mcp:0.1.0 genkey > secrets/master_key
-printf 'a-long-admin-password' > secrets/admin_password
-docker compose up -d
-```
-
-The secret files must stay readable by uid 65532 (the default mode 644 is fine).
-
-### docker run
-
-```sh
-mkdir -p secrets
-docker run --rm ghcr.io/menshikovdmitry/sparekey-mcp:latest genkey > secrets/master_key          # 32 random bytes, base64
-printf 'a-long-admin-password' > secrets/admin_password
-docker run -d --name sparekey \
-  -v sparekey-data:/data -v $PWD/secrets:/run/secrets:ro \
-  -e SPAREKEY_MASTER_KEY_FILE=/run/secrets/master_key \
-  -e SPAREKEY_ADMIN_PASSWORD_FILE=/run/secrets/admin_password \
-  -p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081 ghcr.io/menshikovdmitry/sparekey-mcp:latest
-```
-
-### Kubernetes
-
-See `deploy/kubernetes/sparekey-mcp.yaml` (namespace, PVC, Deployment, Service, NetworkPolicy): one replica (SQLite), `Recreate` strategy, non-root, read-only root filesystem, no capabilities, readiness and liveness probes, and a NetworkPolicy that lets only the gateway namespace reach port 8080 and only the ingress namespace reach 8081. Apply it, then create the `sparekey` secret as the file's header shows. The manifest pins a release tag (`0.1.0`); see Versioning. Put the admin port behind https and an auth layer of your choice (forward-auth/SSO); sparekey's own login is a second gate, not the only one.
-
-Then, whichever you chose: open the admin UI (http://localhost:8081 for Compose and docker run), log in as `admin`, add a service (base URL and token; sparekey checks the connection with a few common paths, one a second, and offers to fix the base URL or import an OpenAPI spec it finds), then create an agent key under **Agent keys**. Ask your agent to propose the endpoints it needs with `suggest_paths` and allow them in the UI, or import an OpenAPI spec and set rules yourself.
-
-**Back up the master key.** Without it the stored tokens cannot be decrypted, and sparekey refuses to start with a different key on an existing database.
-
-### Connecting clients
-
-See [docs/quickstart.md](docs/quickstart.md), or **Access > Connect a client** in the UI.
-
-**No MCP proxy or gateway is needed.** claude.ai and ChatGPT connect straight to `https://<your-host>/mcp` and sign in with sparekey's own OAuth (set `SPAREKEY_MCP_PUBLIC_URL`); local agents use an agent key. A gateway such as MetaMCP still works if you already run one: add sparekey as a Streamable HTTP server with one agent key per gateway namespace.
-
-One hostname for both listeners works if the reverse proxy sends `/mcp`, `/oauth/`, `/.well-known/oauth-*` and `/setup` to the MCP port (8080) and everything else to the admin UI (8081); sparekey logs a warning about the shared host, which is safe to ignore in that setup.
-
-## Users, single sign-on and OAuth
+<details>
+<summary><b>Users, single sign-on and OAuth</b></summary>
 
 Optional. Without `SPAREKEY_OIDC_ISSUER` sparekey runs as above: one local admin and agent keys.
 
 - **Sign-in through your identity provider** (any OpenID Connect provider: Authentik, Keycloak, Dex, Google and so on). Code flow with PKCE. Who may sign in: members of `SPAREKEY_OIDC_ALLOWED_GROUPS`, or verified emails at `SPAREKEY_OIDC_ALLOWED_DOMAINS`. Admins: `SPAREKEY_OIDC_ADMIN_GROUPS` or `SPAREKEY_ADMIN_EMAIL`. Anyone else is refused. Roles follow the provider at every sign-in.
 - **Each user has their own** services, credentials, rules, keys, suggestions and audit log. Admins manage accounts (disable, delete) but don't see other users' services.
 - **Upgrading from 0.1:** the existing services and keys go to whoever signs in with `SPAREKEY_ADMIN_EMAIL`. The local password keeps working as a fallback until you set `SPAREKEY_LOCAL_LOGIN=0`.
-- **OAuth for MCP clients** (with `SPAREKEY_MCP_PUBLIC_URL`): claude.ai, ChatGPT, Claude Code, Codex, Cursor, VS Code and other clients register themselves (by client metadata document or dynamic registration), send you through the provider's sign-in and a consent page, where you pick the services the app may use and whether it may only read. The consent page names the app and where it sends you back, and warns about an address sparekey doesn't know. Access tokens last 24 h and refresh tokens 30 days, rotated on every use. **Connected apps** in the UI lists them; disconnecting stops their tokens at once. `kh_` agent keys keep working alongside.
+- **OAuth for MCP clients** (with `SPAREKEY_MCP_PUBLIC_URL`): claude.ai, ChatGPT, Claude Code, Codex, Cursor, VS Code and other clients register themselves (by client metadata document or dynamic registration), send you through the provider's sign-in and a consent page, where you pick the services the app may use and whether it may only read. The consent page names the app and where it sends you back, and warns about an address sparekey doesn't know. Access tokens last 24 h and refresh tokens 30 days, rotated on every use. **Access** in the UI lists them; you can change what each may use, or disconnect it, which stops its tokens at once. `kh_` agent keys keep working alongside.
 
 Provider settings: a confidential client, scopes `openid email profile` (plus whatever puts groups in the ID token, often `groups`), and two redirect URIs:
 
@@ -203,11 +247,12 @@ Provider settings: a confidential client, scopes `openid email profile` (plus wh
 
 Give clients `<SPAREKEY_MCP_PUBLIC_URL>/mcp`. claude.ai and ChatGPT need https and have to reach the MCP port from the internet. Publish only the MCP port, not the admin one.
 
-### Per-key limits
+**Per-key limits.** A key sees every service unless you limit it (**Access** → **Edit access**; the same for apps), where you can also make it read only: it then gets no write tools and only GET and HEAD calls go through. On a service page, **Per-key limits** narrows one key further: its deny rules block, and once it has allow rules there, only those paths get through. The service rules stay the ceiling, so a key rule never allows more. A suggestion records the key that made it; if the service already allows the path, you can allow it for that key only. Per-key rules apply to `kh_` keys. An OAuth app gets the services and read-only choice picked on its consent page.
 
-A key sees every service unless you limit it (**Access** → **Edit access**; the same for apps), where you can also make it read only: it then gets no write tools and only GET and HEAD calls go through. On a service page, **Per-key limits** narrows one key further: its deny rules block, and once it has allow rules there, only those paths get through. The service rules stay the ceiling, so a key rule never allows more. A suggestion records the key that made it; if the service already allows the path, you can allow it for that key only. Per-key rules apply to `kh_` keys. An OAuth app gets the services and read-only choice picked on its consent page.
+</details>
 
-## Configuration
+<details>
+<summary><b>Configuration (environment variables)</b></summary>
 
 | variable | default | meaning |
 |---|---|---|
@@ -246,15 +291,18 @@ Single sign-on and OAuth (all optional; see the section above):
 | `SPAREKEY_ADMIN_EMAIL` | – | this verified email is an admin and takes over the 0.1 data |
 | `SPAREKEY_OIDC_TRUST_EMAIL` | off | `1` = treat emails as verified when the provider sends no `email_verified` |
 | `SPAREKEY_PUBLIC_URL` | – | admin UI address as browsers see it, e.g. `https://sparekey.example.com`; also used for the review links in `suggest_paths` and `suggest_service` answers (no link when unset) |
-| `SPAREKEY_MCP_PUBLIC_URL` | – | MCP address as clients see it, e.g. `https://mcp.example.com`; turns on OAuth for MCP clients . Must be https (plain http only on localhost) |
-| `SPAREKEY_OAUTH` | on | `off` turns OAuth for MCP clients off even with the URL set; agent keys keep working. To stop new sign-ins or disconnect every app without a restart, use Settings → App sign-in in the UI |
+| `SPAREKEY_MCP_PUBLIC_URL` | – | MCP address as clients see it, e.g. `https://mcp.example.com`; turns on OAuth for MCP clients. Must be https (plain http only on localhost) |
+| `SPAREKEY_OAUTH` | on | `off` turns OAuth for MCP clients off even with the URL set; agent keys keep working. To stop new sign-ins or disconnect every app without a restart, use **Access → App sign-in** in the UI |
 | `SPAREKEY_LOCAL_LOGIN` | on | `0` = no password sign-in, single sign-on only |
 | `SPAREKEY_OAUTH_ACCESS_TTL` | `24h` | OAuth access token lifetime |
 | `SPAREKEY_OAUTH_REFRESH_TTL` | `720h` | OAuth refresh token lifetime (rotated on use) |
 | `SPAREKEY_OAUTH_CLIENT_METADATA` | on | `off` = don't fetch client metadata documents (claude.ai and ChatGPT sign in that way; dynamic registration still works) |
 | `SPAREKEY_SETUP_PAGE` | on | `off` = don't serve `/setup` and `/setup.json` on the MCP listener |
 
-## Security details
+</details>
+
+<details>
+<summary><b>Security details</b></summary>
 
 - **At rest:** each token is encrypted with AES-256-GCM using a data key; the data key is itself encrypted with the master key, which is never written to the database. Every ciphertext is bound to its row and field, so a value copied to another row will not decrypt.
 - **In the browser:** with https (or localhost) the token is encrypted to the server's public key (ECDH P-256 + AES-GCM) before it leaves the page, so it stays out of proxy, ingress and HAR logs. It does not protect against a compromised server, XSS or a malicious browser extension.
@@ -269,7 +317,10 @@ Known limits: rules cover the method and path only, so query-routed or GraphQL A
 
 What sparekey does not do yet: rate limits or approval prompts, master-key rotation, downloading a held file to the agent's machine.
 
-## Versioning
+</details>
+
+<details>
+<summary><b>Versioning</b></summary>
 
 [SemVer](https://semver.org). While the version is 0.x, a minor bump (0.1 → 0.2) may break things and a patch bump never does. Every change is listed in [CHANGELOG.md](CHANGELOG.md), breaking ones marked **Breaking**.
 
@@ -283,7 +334,10 @@ Images: a release tag `v1.2.3` publishes `1.2.3`, `1.2` and `latest`. Every push
 
 Database: the schema version is stored in the database and migrations run on start, forward-only. A release refuses to open a database written by a newer one, so roll back by restoring a backup, not by downgrading the image.
 
-## Development
+</details>
+
+<details>
+<summary><b>Development</b></summary>
 
 ```sh
 go test ./...            # unit tests (crypto, rules, redaction, errors, shaping)
@@ -296,9 +350,10 @@ KEY=$KEY node mcp-e2e.mjs        # 52 end-to-end checks (needs @modelcontextprot
 
 CI (`.github/workflows/ci.yml`) runs gofmt, vet, `go test -race`, short fuzz runs, govulncheck and a build on every push and pull request. `.github/workflows/image.yml` builds a linux/amd64 + linux/arm64 image and pushes it to GHCR on `main` and on `v*` tags. To push somewhere else, set the repository variables `IMAGE_REGISTRY` and `IMAGE_NAME` and the secrets `REGISTRY_USERNAME` and `REGISTRY_PASSWORD`.
 
+</details>
+
 ## Licence
 
 Copyright (C) 2026 Dmitrii Menshikov.
 
 sparekey is free software under the [GNU Affero General Public License v3.0 only](LICENSE) (`AGPL-3.0-only`). If you run a modified version as a network service, you must offer its source to its users. Contributions need a signed CLA; see [CONTRIBUTING.md](CONTRIBUTING.md).
-

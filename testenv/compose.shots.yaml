@@ -1,0 +1,6 @@
+# README screenshots only: the sample API answers under a few familiar names.
+services:
+  notes-api:
+    networks:
+      default:
+        aliases: [gitea, firefly, paperless, immich]
