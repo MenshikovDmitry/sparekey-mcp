@@ -6,6 +6,9 @@ You add a service in a web UI (just a base URL and a token; an OpenAPI/Swagger s
 
 <p align="center"><img src="docs/how-it-works.svg" alt="Two ways in. Cloud apps such as claude.ai and ChatGPT sign in with OAuth through your identity provider; local and CLI agents such as Claude Code, Codex and Cursor send an agent key. sparekey checks the rules, adds the API token from its vault, redacts echoes and writes an audit log, then calls any HTTP API such as Gitea, Firefly III or GitHub. Credentials never leave sparekey and the APIs. You manage it in a browser." width="100%"></p>
 
+> [!WARNING]
+> sparekey is under very rapid development: settings, tools and the database schema change between releases, and the database only migrates forward. If you use it, pin a version (an image tag such as `0.2.0`, or a release) and upgrade deliberately, with a backup of `/data`. Don't track `latest` or `main`.
+
 Status: early (0.x). Several users with single sign-on, OAuth sign-in for claude.ai, ChatGPT and other MCP clients, and agent keys. It has had internal security reviews with fuzzing and attack passes, not an independent audit.
 
 **Connect a client:** [docs/quickstart.md](docs/quickstart.md) has setup for claude.ai, ChatGPT, Claude Code, Codex, Cursor, VS Code and others. A running sparekey serves the same page with its own URL at `/setup`, so an agent can set itself up.
