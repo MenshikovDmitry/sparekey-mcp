@@ -1,0 +1,19 @@
+# Adds a local OpenID provider (Dex) and turns on single sign-on and OAuth
+# for MCP clients. Use with: docker compose -f compose.yaml -f compose.sso.yaml up -d
+# The browser must reach Dex as "dex": map it to 127.0.0.1 (e.g. --add-host dex:127.0.0.1).
+services:
+  dex:
+    image: dexidp/dex:v2.43.1
+    command: ["dex", "serve", "/etc/dex/config.yaml"]
+    volumes: ["./dex/config.yaml:/etc/dex/config.yaml:ro"]
+    ports: ["127.0.0.1:5556:5556"]
+  sparekey:
+    depends_on: [dex]
+    environment:
+      SPAREKEY_PUBLIC_URL: http://127.0.0.1:8081
+      SPAREKEY_MCP_PUBLIC_URL: http://127.0.0.1:8080
+      SPAREKEY_OIDC_ISSUER: http://dex:5556/dex
+      SPAREKEY_OIDC_CLIENT_ID: sparekey
+      SPAREKEY_OIDC_CLIENT_SECRET: dummy-dex-client-secret
+      SPAREKEY_OIDC_ALLOWED_DOMAINS: example.com
+      SPAREKEY_ADMIN_EMAIL: admin@example.com

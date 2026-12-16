@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"strings"
@@ -92,9 +93,9 @@ func suggestPath(p string) (string, error) {
 }
 
 // Suggest records proposed endpoints for review. It cannot create or change rules.
-func (e *Engine) Suggest(agent string, in SuggestInput) (*SuggestResult, error) {
-	a := &store.Audit{OwnerID: e.Owner, Agent: agent, Service: in.Service, Method: "SUGGEST", Decision: "suggest"}
-	svc, err := e.S.Service(e.Owner, in.Service)
+func (e *Engine) Suggest(ctx context.Context, agent string, in SuggestInput) (*SuggestResult, error) {
+	a := &store.Audit{OwnerID: Owner(ctx), Agent: agent, Service: in.Service, Method: "SUGGEST", Decision: "suggest"}
+	svc, err := e.Service(ctx, in.Service)
 	if err != nil {
 		return nil, err
 	}
@@ -109,7 +110,7 @@ func (e *Engine) Suggest(agent string, in SuggestInput) (*SuggestResult, error) 
 	if len(in.Paths) > MaxSuggestPerCall {
 		return nil, &Denied{fmt.Sprintf("at most %d paths per call; split them into several calls", MaxSuggestPerCall)}
 	}
-	rs, err := e.S.Rules(svc.ID)
+	dc, err := e.decider(ctx, svc)
 	if err != nil {
 		return nil, err
 	}
@@ -137,11 +138,15 @@ func (e *Engine) Suggest(agent string, in SuggestInput) (*SuggestResult, error) 
 			continue
 		}
 		seen[m+" "+p] = true
-		if r := rules.Decide(rs, m, p, svc.CaseInsensitive); r != nil && r.Effect == rules.Allow {
+		if r, byKey := dc.decide(m, p); r != nil && r.Effect == rules.Allow {
 			res.Skipped = append(res.Skipped, SuggestSkip{m, p, "already allowed"})
 			continue
 		} else if ExplicitDeny(r) {
-			res.Skipped = append(res.Skipped, SuggestSkip{m, p, "the user explicitly denied this; ask them directly if you really need it"})
+			why := "the user explicitly denied this; ask them directly if you really need it"
+			if byKey {
+				why = "the user explicitly denied this for this agent key; ask them directly if you really need it"
+			}
+			res.Skipped = append(res.Skipped, SuggestSkip{m, p, why})
 			continue
 		}
 		if declined[m+" "+p] {
@@ -150,7 +155,7 @@ func (e *Engine) Suggest(agent string, in SuggestInput) (*SuggestResult, error) 
 		}
 		ok = append(ok, store.Suggested{Method: m, Path: p, Note: cleanNote(x.Note)})
 	}
-	added, full, err := e.S.AddSuggested(svc.ID, agent, ok)
+	added, full, err := e.S.AddSuggested(svc.ID, agent, KeyID(ctx), ok)
 	if err != nil {
 		return nil, err
 	}

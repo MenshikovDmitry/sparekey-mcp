@@ -98,20 +98,37 @@ async function sealSecret(value, purpose) {
 }
 
 // ---------- login ----------
-function showLogin() {
+let me = null;
+function setMe(m) {
+  me = m;
+  $('#nav').hidden = false;
+  $('#nav-users').hidden = me?.user?.role !== 'admin';
+  $('#nav-apps').hidden = !me?.oauth;
+  $('#who').textContent = me?.user ? me.user.name + (me.user.role === 'admin' ? ' (admin)' : '') : '';
+}
+async function showLogin() {
   $('#nav').hidden = true;
-  const user = h('input', { value: 'admin', autocomplete: 'username' });
-  const pw = h('input', { type: 'password', autocomplete: 'current-password', placeholder: 'password' });
+  const cfg = await api('GET', '/api/auth-config').catch(() => ({ sso: false, local: true }));
   const err = h('div', { class: 'bad' });
-  const go = async (e) => {
-    e.preventDefault();
-    try { await api('POST', '/api/login', { user: user.value, password: pw.value }); $('#nav').hidden = false; route(); }
-    catch (x) { err.textContent = x.message; }
-  };
-  $('#main').replaceChildren(h('form', { class: 'panel', style: 'max-width:320px', onsubmit: go },
-    h('h2', {}, 'Log in'), h('div', { class: 'row' }, user), h('div', { class: 'row' }, pw),
-    h('div', { class: 'row' }, h('button', { class: 'pri' }, 'Log in')), err));
-  pw.focus();
+  const parts = [h('h2', {}, 'Sign in')];
+  if (cfg.sso) parts.push(h('div', { class: 'row' }, h('a', { class: 'btn pri', href: '/auth/login' }, 'Sign in with single sign-on')));
+  let pw;
+  if (cfg.local) {
+    const user = h('input', { value: cfg.sso ? '' : 'admin', autocomplete: 'username', placeholder: 'user', 'aria-label': 'User' });
+    pw = h('input', { type: 'password', autocomplete: 'current-password', placeholder: 'password', 'aria-label': 'Password' });
+    const go = async (e) => {
+      e.preventDefault();
+      try { await api('POST', '/api/login', { user: user.value, password: pw.value }); setMe(await api('GET', '/api/me')); route(); }
+      catch (x) { err.textContent = x.message; }
+    };
+    if (cfg.sso) parts.push(h('p', { class: 'mut' }, 'or with a local account'));
+    parts.push(h('form', { onsubmit: go }, h('div', { class: 'row' }, user), h('div', { class: 'row' }, pw),
+      h('div', { class: 'row' }, h('button', { class: cfg.sso ? '' : 'pri' }, 'Log in'))));
+  }
+  if (!cfg.sso && !cfg.local) parts.push(h('p', { class: 'mut' }, 'No way to sign in is turned on. Set SPAREKEY_OIDC_ISSUER or SPAREKEY_LOCAL_LOGIN.'));
+  parts.push(err);
+  $('#main').replaceChildren(h('div', { class: 'panel', style: 'max-width:340px' }, ...parts));
+  if (pw && !cfg.sso) pw.focus();
 }
 
 // ---------- router ----------
@@ -139,13 +156,15 @@ async function route() {
     else if (page === 'keys') await viewKeys();
     else if (page === 'audit') await viewAudit();
     else if (page === 'usage') await viewUsage();
+    else if (page === 'users') await viewUsers();
+    else if (page === 'apps') await viewApps();
     else await viewServices();
   } catch (e) { if (e.message !== 'login required') toast(e.message, 5000); }
 }
 window.addEventListener('hashchange', route);
 document.addEventListener('DOMContentLoaded', () => {
-  $('#logout').addEventListener('click', async () => { await api('POST', '/api/logout', {}); showLogin(); });
-  api('GET', '/api/me').then(route).catch(() => {});
+  $('#logout').addEventListener('click', async () => { await api('POST', '/api/logout', {}); me = null; showLogin(); });
+  api('GET', '/api/me').then((m) => { setMe(m); route(); }).catch(() => {});
 });
 
 // ---------- services list ----------
@@ -280,8 +299,59 @@ async function viewService(id) {
   syncAuth();
 
   const parts = [h('div', { class: 'row' }, h('a', { href: '#/services' }, '← Services'), h('h2', { style: 'margin:0' }, isNew ? 'Add a service' : s.name)), form];
-  if (!isNew) parts.push(secretPanel(s), nextStepPanel(tree), suggestPanel(tree), rulesPanel(tree), specPanel(s));
+  if (!isNew) parts.push(secretPanel(s), nextStepPanel(tree), suggestPanel(tree), rulesPanel(tree), keyPanel(s), specPanel(s));
   $('#main').replaceChildren(...parts);
+}
+
+// ---------- per-key limits on one service ----------
+// A key's own rules only narrow the service rules: a key deny blocks, and
+// once a key has an allow rule here, only its allows (that the service also
+// allows) get through.
+function keyPanel(s) {
+  const box = h('div');
+  const panel = h('details', { class: 'panel' }, h('summary', {}, 'Per-key limits ', h('span', { class: 'mut' }, 'narrow what one agent key can do here')), box);
+  const load = async () => {
+    const [ks, keys] = await Promise.all([api('GET', `/api/services/${s.id}/keys`), api('GET', '/api/keys')]);
+    const live = ks.filter((k) => !k.revoked);
+    if (!live.length) return box.replaceChildren(h('p', { class: 'mut' }, 'No agent keys yet.'));
+    const byId = Object.fromEntries(keys.map((k) => [k.id, k]));
+    if (ks.some((k) => k.rules.length)) panel.open = true;
+    box.replaceChildren(h('p', { class: 'mut' }, 'The service rules above are the ceiling. Leave a key without rules to give it everything they allow.'),
+      ...live.map((k) => {
+        const rows = h('div', { class: 'krules' });
+        const addRow = (r) => {
+          const m = h('select', { 'aria-label': 'Method' }, ...['*', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((x) => h('option', { value: x, selected: x === r.method || null }, x)));
+          const p = h('input', { class: 'mono', value: r.pattern, placeholder: '/items/*', 'aria-label': 'Path pattern' });
+          const e = h('select', { 'aria-label': 'Effect' }, h('option', { value: 'allow', selected: r.effect === 'allow' || null }, 'allow'), h('option', { value: 'deny', selected: r.effect === 'deny' || null }, 'deny'));
+          const rm = h('button', { class: 'sm', 'aria-label': 'Remove rule', onclick: () => { [m, p, e, rm].forEach((x) => x.remove()); } }, '✕');
+          rows.append(m, p, e, rm);
+        };
+        k.rules.forEach(addRow);
+        const collect = () => {
+          const out = [], el = [...rows.children];
+          for (let i = 0; i + 3 < el.length; i += 4) if (el[i + 1]?.value) out.push({ method: el[i].value, pattern: el[i + 1].value.trim(), effect: el[i + 2].value });
+          return out;
+        };
+        const save = async () => { try { await api('PUT', `/api/services/${s.id}/keys/${k.id}/rules`, collect()); toast('Saved'); load(); } catch (x) { toast(x.message, 5000); } };
+        const sees = h('input', { type: 'checkbox', checked: k.sees, onchange: async (ev) => {
+          const kk = byId[k.id] || { all_services: true, services: [] };
+          let list;
+          if (ev.target.checked) list = [...new Set([...(kk.services || []), s.id])];
+          else list = kk.all_services ? (await api('GET', '/api/services')).map((x) => x.id).filter((x) => x !== s.id) : (kk.services || []).filter((x) => x !== s.id);
+          const all = ev.target.checked && kk.all_services;
+          try { await api('PUT', `/api/keys/${k.id}/services`, { all, services: list }); toast(ev.target.checked ? 'Key can use this service' : 'Service hidden from this key'); load(); }
+          catch (x) { toast(x.message, 5000); }
+        } });
+        return h('div', { class: 'panel inset' },
+          h('div', { class: 'row' }, h('b', {}, k.name), h('label', {}, sees, ' can use this service'),
+            k.sees ? h('span', { class: 'mut' }, k.rules.some((r) => r.effect === 'allow') ? 'only its allowed paths' : k.rules.length ? 'everything but its denies' : 'everything the service allows') : h('span', { class: 'mut' }, 'hidden from this key')),
+          k.sees ? rows : null,
+          k.sees ? h('div', { class: 'row' }, h('button', { class: 'sm', onclick: () => addRow({ method: 'GET', pattern: '', effect: 'allow' }) }, 'Add rule'), h('button', { class: 'sm pri', onclick: save }, 'Save')) : null);
+      }));
+  };
+  panel.addEventListener('toggle', () => { if (panel.open && !box.childNodes.length) load().catch((e) => toast(e.message, 5000)); });
+  load().catch(() => {});
+  return panel;
 }
 
 function secretPanel(s) {
@@ -423,14 +493,14 @@ function suggestPanel(tree) {
   const svc = tree.service;
   const picked = new Set();
   const key = (x) => x.method + ' ' + x.path;
-  const act = async (what, list) => {
+  const act = async (what, list, keyOnly) => {
     if (!list.length) return toast('Tick some endpoints first');
     if (what === 'approve') {
       const del = list.filter((x) => x.method === 'DELETE').length, wr = list.filter((x) => !['GET', 'DELETE'].includes(x.method)).length;
       if ((del || wr) && !confirm(`Allow ${list.length} endpoints? ${wr} can change data${del ? ` and ${del} can delete` : ''}.`)) return;
     }
-    await api('POST', `/api/services/${svc.id}/suggested/${what}`, { items: list.map((x) => ({ method: x.method, path: x.path })) });
-    toast(`${list.length} ${what === 'approve' ? 'allowed' : 'declined'}`); route();
+    await api('POST', `/api/services/${svc.id}/suggested/${what}`, { items: list.map((x) => ({ method: x.method, path: x.path })), key_only: !!keyOnly });
+    toast(`${list.length} ${what === 'approve' ? (keyOnly ? 'allowed for its key' : 'allowed') : 'declined'}`); route();
   };
   const sel = () => items.filter((x) => picked.has(key(x)));
   const boxes = [];
@@ -439,8 +509,9 @@ function suggestPanel(tree) {
     boxes.push(b);
     const path = h('td', { class: 'mono' }, ...x.path.split(/(\{[^}]*\})/).map((p) => /^\{/.test(p) ? h('span', { class: 'param', title: 'matches any value in this segment' }, p) : p));
     return h('tr', {}, h('td', {}, b), h('td', {}, h('span', { class: methClass(x.method) }, x.method)), path,
-      h('td', {}, x.note || h('span', { class: 'mut' }, '(no note)')), h('td', { class: 'mut' }, x.agent),
+      h('td', {}, x.note || h('span', { class: 'mut' }, '(no note)')), h('td', { class: 'mut' }, x.key_name || x.agent),
       h('td', { class: 'acts' }, h('button', { class: 'sm good', 'aria-label': `Approve ${x.method} ${x.path}`, onclick: () => act('approve', [x]) }, 'Approve'),
+        x.key_only ? h('button', { class: 'sm', title: 'the service rules already allow it; add it to this key\'s own list only', 'aria-label': `Allow ${x.method} ${x.path} for ${x.key_name} only`, onclick: () => act('approve', [x], true) }, `For ${x.key_name} only`) : null,
         h('button', { class: 'sm danger', 'aria-label': `Decline ${x.method} ${x.path}`, onclick: () => act('dismiss', [x]) }, 'Decline')));
   });
   const all = h('input', { type: 'checkbox', title: 'select all', onchange: (e) => { boxes.forEach((b, i) => { b.checked = e.target.checked; e.target.checked ? picked.add(key(items[i])) : picked.delete(key(items[i])); }); } });
@@ -632,6 +703,21 @@ async function viewKeys() {
   const refresh = async () => {
     const [ks, use, all] = await Promise.all([api('GET', '/api/keys'), api('GET', '/api/usage?range=30d').catch(() => null), api('GET', '/api/services')]);
     const names = new Set(all.map((x) => x.name));
+    const svcName = Object.fromEntries(all.map((x) => [x.id, x.name]));
+    const limiter = (k) => {
+      const allBox = h('input', { type: 'checkbox', checked: k.all_services });
+      const boxes = all.map((x) => h('input', { type: 'checkbox', value: x.id, checked: k.all_services || (k.services || []).includes(x.id) }));
+      const sync = () => boxes.forEach((b) => { b.disabled = allBox.checked; });
+      allBox.addEventListener('change', sync); sync();
+      const save = async () => {
+        try { await api('PUT', `/api/keys/${k.id}/services`, { all: allBox.checked, services: boxes.filter((b) => b.checked).map((b) => b.value) }); toast('Saved'); refresh(); }
+        catch (x) { toast(x.message, 5000); }
+      };
+      return h('details', {}, h('summary', { class: 'mut' }, k.all_services ? 'Can use all services' : `Limited to ${(k.services || []).length} of ${all.length} services`),
+        h('div', { class: 'row' }, h('label', {}, allBox, ' all services, including new ones')),
+        h('div', { class: 'row' }, ...all.map((x, i) => h('label', {}, boxes[i], ' ' + x.name))),
+        h('div', { class: 'row' }, h('button', { class: 'sm pri', onclick: save }, 'Save'), h('span', { class: 'mut' }, 'Hidden services look unknown to the agent. Narrow a key further on a service page.')));
+    };
     const live = (k) => !k.revoked && k.last_used && Date.now() - k.last_used < 86400e3;
     list.replaceChildren(...ks.map((k) => {
       // the audit log names an agent "<key name> #<last 6 of the key id>"
@@ -643,6 +729,7 @@ async function viewKeys() {
           h('div', { class: 'title' }, h('span', { class: 'dot ' + (k.revoked ? 'bad' : live(k) ? 'ok' : '') }), k.name, k.revoked ? h('span', { class: 'chip bad' }, 'revoked') : null),
           h('span', { class: 'url mono', title: 'key id' }, k.id),
           h('div', { class: 'chips' }, svcs.length ? svcs.map((x) => h('span', { class: 'chip c' }, x)) : h('span', { class: 'chip' }, 'no calls in 30 days')),
+          k.revoked ? null : limiter(k),
           h('div', { class: 'row dim', style: 'font-size:12px;margin-bottom:0' }, `created ${ago(k.created)} · used ${ago(k.last_used)}`,
             k.revoked ? null : h('span', { class: 'sp', style: 'flex:1' }),
             k.revoked ? null : h('button', { class: 'sm danger', onclick: async () => { if (confirm('Revoke ' + k.name + '?')) { await api('DELETE', '/api/keys/' + k.id); refresh(); } } }, 'Revoke'))));
@@ -650,9 +737,61 @@ async function viewKeys() {
     if (!ks.length) list.replaceChildren(h('p', { class: 'mut' }, 'No keys yet.'));
   };
   $('#main').replaceChildren(h('div', { class: 'head' }, h('h2', {}, 'Agent keys')),
-    h('p', { class: 'mut' }, 'One key per MCP client (behind MetaMCP: one per MetaMCP namespace). The key name is what the audit log shows as the agent. Rules are per service and apply to every key.'),
+    h('p', { class: 'mut' }, 'One key per MCP client (behind MetaMCP: one per MetaMCP namespace). The key name is what the audit log shows as the agent. A key can use every service unless you limit it here, and you can narrow one key further on a service page.'),
     h('div', { class: 'row' }, name, h('button', { class: 'pri', onclick: create }, 'Create key')), shown, list);
   refresh();
+}
+
+// ---------- users (admins only) ----------
+async function viewUsers() {
+  const list = h('tbody');
+  const load = async () => {
+    const us = await api('GET', '/api/users');
+    list.replaceChildren(...us.map((u) => {
+      const self = u.id === me?.user?.id;
+      const act = async (what) => {
+        if (what === 'delete' && !confirm(`Delete ${u.name}? Their services, credentials, rules and keys go too.`)) return;
+        try { await api(what === 'delete' ? 'DELETE' : 'POST', `/api/users/${u.id}` + (what === 'delete' ? '' : '/' + what), what === 'delete' ? undefined : {}); load(); }
+        catch (x) { toast(x.message, 5000); }
+      };
+      return h('tr', {}, h('td', {}, u.name, self ? h('span', { class: 'mut' }, ' (you)') : null), h('td', { class: 'mut' }, u.email || ''),
+        h('td', {}, u.role), h('td', { class: 'mut' }, u.sso ? 'single sign-on' : 'password'),
+        h('td', { class: 'mut', title: fmtTime(u.last_login) }, u.last_login ? ago(u.last_login) : 'never'),
+        h('td', { class: u.disabled ? 'bad' : 'ok' }, u.disabled ? 'disabled' : 'active'),
+        h('td', { class: 'acts' }, self ? null : [
+          u.disabled ? h('button', { class: 'sm', onclick: () => act('enable') }, 'Enable') : h('button', { class: 'sm', onclick: () => act('disable') }, 'Disable'),
+          h('button', { class: 'sm danger', onclick: () => act('delete') }, 'Delete')]));
+    }));
+  };
+  $('#main').replaceChildren(h('div', { class: 'head' }, h('h2', {}, 'Users')),
+    h('p', { class: 'mut' }, 'People join by signing in through your identity provider. Each user has their own services, keys, rules and audit log; admins can\'t see them, only manage accounts here. Roles come from the provider\'s groups.'),
+    h('div', { class: 'panel scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ...['Name', 'Email', 'Role', 'Signs in with', 'Last sign-in', 'State', ''].map((x) => h('th', {}, x)))), list)));
+  await load();
+}
+
+// ---------- connected apps (OAuth grants) ----------
+async function viewApps() {
+  const list = h('div', { class: 'cards' });
+  const load = async () => {
+    const gs = await api('GET', '/api/grants');
+    list.replaceChildren(...(gs.length ? gs.map((g) => h('div', { class: 'card' },
+      h('div', { class: 'body' },
+        h('div', { class: 'title' }, g.client_name || 'MCP client'),
+        h('span', { class: 'url mono', title: 'client id' }, g.client_id),
+        h('div', { class: 'row dim', style: 'font-size:12px;margin-bottom:0' }, `connected ${ago(g.created)} · used ${g.last_used ? ago(g.last_used) : 'never'}`,
+          h('span', { class: 'sp', style: 'flex:1' }),
+          h('button', { class: 'sm danger', onclick: async () => { if (confirm(`Disconnect ${g.client_name || 'this app'}? Its tokens stop working at once.`)) { await api('DELETE', '/api/grants/' + g.id); load(); } } }, 'Disconnect')))))
+      : [h('p', { class: 'mut' }, 'No apps connected yet.')]));
+  };
+  const url = me?.mcp_url || '';
+  $('#main').replaceChildren(h('div', { class: 'head' }, h('h2', {}, 'Connected apps')),
+    h('p', { class: 'mut' }, 'MCP clients that signed in as you (for example a Claude connector). They get your services with your rules; per-key limits don\'t apply to them.'),
+    url ? h('div', { class: 'panel' }, h('h3', { style: 'margin-top:0' }, 'Add an app'),
+      h('p', { class: 'mut' }, 'Give the app this server URL. It opens a sign-in page here and asks you to approve it.'),
+      h('div', { class: 'row' }, h('input', { class: 'mono', value: url, readonly: true, style: 'flex:1', 'aria-label': 'MCP server URL' }),
+        h('button', { onclick: () => { navigator.clipboard?.writeText(url); toast('Copied'); } }, 'Copy'))) : null,
+    list);
+  await load();
 }
 
 // ---------- usage ----------

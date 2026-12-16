@@ -235,7 +235,7 @@ func (e *Engine) probeOnce(ctx context.Context, svc *store.Service, path string)
 		path = "/"
 	}
 	res := &ProbeResult{Path: path}
-	a := &store.Audit{OwnerID: e.Owner, Agent: "admin (test connection)", Service: svc.Name, Method: "GET", Path: path, Decision: "probe"}
+	a := &store.Audit{OwnerID: svc.OwnerID, Agent: "admin (test connection)", Service: svc.Name, Method: "GET", Path: path, Decision: "probe"}
 	defer func() { a.Status, a.DurationMS, a.Error = res.Status, res.MS, res.Error; e.S.AddAudit(a) }()
 	p, err := rules.Canonical(path)
 	if err != nil {

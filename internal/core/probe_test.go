@@ -102,7 +102,7 @@ func mockService(t *testing.T, e *Engine, m *mockAPI, base, token string) *store
 			t.Fatal(err)
 		}
 	}
-	svc, _ = e.S.Service(e.Owner, svc.ID)
+	svc, _ = e.S.Service("", svc.ID)
 	return svc
 }
 
@@ -231,7 +231,7 @@ func TestDeniedPathPending(t *testing.T) {
 	if err := e.S.SaveService(svc); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := e.S.AddSuggested(svc.ID, "agent", []store.Suggested{{Method: "GET", Path: "/items/{id}"}}); err != nil {
+	if _, _, err := e.S.AddSuggested(svc.ID, "agent", "", []store.Suggested{{Method: "GET", Path: "/items/{id}"}}); err != nil {
 		t.Fatal(err)
 	}
 	_, err := e.Call(context.Background(), "agent", CallInput{Service: "api", Method: "GET", Path: "/items/42"})

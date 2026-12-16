@@ -1,5 +1,5 @@
 // Package store is the SQLite persistence layer. Every user-owned table has
-// owner_id so the schema can grow to multi-user; the MVP has one user.
+// owner_id; services, rules and credentials belong to one user.
 package store
 
 import (
@@ -80,6 +80,7 @@ func Open(path string) (*Store, error) {
 var migrations = []string{
 	schema, // 1: 0.1.0 base schema
 	`ALTER TABLE audit ADD COLUMN out_bytes INTEGER NOT NULL DEFAULT 0`, // 2: bytes sent to the agent, for the usage view
+	usersAndOAuth, // 3: 0.2.0 multi-user, OIDC identities, OAuth clients and grants
 }
 
 // SchemaVersion is the schema this build writes.
@@ -139,33 +140,6 @@ func (s *Store) GetMeta(k string) (string, error) {
 func (s *Store) SetMeta(k, v string) error {
 	_, err := s.DB.Exec(`INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, k, v)
 	return err
-}
-
-// ---- users ----
-
-type User struct{ ID, Name, PwHash string }
-
-func (s *Store) UserByName(name string) (*User, error) {
-	u := &User{}
-	err := s.DB.QueryRow(`SELECT id,name,pw_hash FROM users WHERE name=?`, name).Scan(&u.ID, &u.Name, &u.PwHash)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	return u, err
-}
-func (s *Store) UpsertUser(name, hash string) (*User, error) {
-	u, err := s.UserByName(name)
-	if err != nil {
-		return nil, err
-	}
-	if u == nil {
-		u = &User{ID: NewID(), Name: name}
-		_, err = s.DB.Exec(`INSERT INTO users(id,name,pw_hash,created) VALUES(?,?,?,?)`, u.ID, name, hash, now())
-	} else {
-		_, err = s.DB.Exec(`UPDATE users SET pw_hash=? WHERE id=?`, hash, u.ID)
-	}
-	u.PwHash = hash
-	return u, err
 }
 
 // ---- services ----
@@ -369,6 +343,9 @@ type AgentKey struct {
 	Created  int64  `json:"created"`
 	LastUsed *int64 `json:"last_used"`
 	Revoked  bool   `json:"revoked"`
+	// AllServices is true unless the key is limited to Services.
+	AllServices bool     `json:"all_services"`
+	Services    []string `json:"services"`
 }
 
 func (s *Store) AddAgentKey(k *AgentKey) error {
@@ -392,16 +369,19 @@ func (s *Store) TouchAgentKey(id string) {
 	s.DB.Exec(`UPDATE agent_keys SET last_used=? WHERE id=? AND (last_used IS NULL OR last_used < ?)`, t, id, t-60_000)
 }
 func (s *Store) AgentKeys(owner string) ([]AgentKey, error) {
-	rows, err := s.DB.Query(`SELECT id,name,created,last_used,revoked FROM agent_keys WHERE owner_id=? ORDER BY created DESC`, owner)
+	rows, err := s.DB.Query(`SELECT id,name,created,last_used,revoked,all_services FROM agent_keys WHERE owner_id=? ORDER BY created DESC`, owner)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := []AgentKey{}
 	for rows.Next() {
 		var k AgentKey
-		rows.Scan(&k.ID, &k.Name, &k.Created, &k.LastUsed, &k.Revoked)
+		rows.Scan(&k.ID, &k.Name, &k.Created, &k.LastUsed, &k.Revoked, &k.AllServices)
 		out = append(out, k)
+	}
+	rows.Close()
+	for i := range out {
+		out[i].Services, _ = s.keyServices(out[i].ID)
 	}
 	return out, nil
 }
@@ -537,13 +517,14 @@ type Suggested struct {
 	Path    string `json:"path"`
 	Note    string `json:"note"`
 	Agent   string `json:"agent"`
+	KeyID   string `json:"key_id,omitempty"` // the agent key that proposed it
 	Created int64  `json:"created"`
 }
 
 // AddSuggested inserts new suggestions, keeping existing ones as they are
 // (an agent cannot rewrite the note on a suggestion already waiting for review).
 // It returns how many were added and whether the per-service cap stopped it.
-func (s *Store) AddSuggested(svc, agent string, in []Suggested) (added int, full bool, err error) {
+func (s *Store) AddSuggested(svc, agent, keyID string, in []Suggested) (added int, full bool, err error) {
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return 0, false, err
@@ -558,8 +539,8 @@ func (s *Store) AddSuggested(svc, agent string, in []Suggested) (added int, full
 			full = true
 			break
 		}
-		r, err := tx.Exec(`INSERT INTO suggested(service_id,method,path,note,agent,created) VALUES(?,?,?,?,?,?)
-			ON CONFLICT(service_id,method,path) DO NOTHING`, svc, x.Method, x.Path, x.Note, agent, now())
+		r, err := tx.Exec(`INSERT INTO suggested(service_id,method,path,note,agent,key_id,created) VALUES(?,?,?,?,?,?,?)
+			ON CONFLICT(service_id,method,path) DO NOTHING`, svc, x.Method, x.Path, x.Note, agent, keyID, now())
 		if err != nil {
 			return 0, false, err
 		}
@@ -572,7 +553,7 @@ func (s *Store) AddSuggested(svc, agent string, in []Suggested) (added int, full
 }
 
 func (s *Store) SuggestedList(svc string) ([]Suggested, error) {
-	rows, err := s.DB.Query(`SELECT method,path,note,agent,created FROM suggested WHERE service_id=? ORDER BY path, method`, svc)
+	rows, err := s.DB.Query(`SELECT method,path,note,agent,key_id,created FROM suggested WHERE service_id=? ORDER BY path, method`, svc)
 	if err != nil {
 		return nil, err
 	}
@@ -580,7 +561,7 @@ func (s *Store) SuggestedList(svc string) ([]Suggested, error) {
 	out := []Suggested{}
 	for rows.Next() {
 		var x Suggested
-		rows.Scan(&x.Method, &x.Path, &x.Note, &x.Agent, &x.Created)
+		rows.Scan(&x.Method, &x.Path, &x.Note, &x.Agent, &x.KeyID, &x.Created)
 		out = append(out, x)
 	}
 	return out, nil

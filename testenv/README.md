@@ -19,3 +19,19 @@ spec and only `GET /echo` allowed (create it in the UI).
 UI test: `ui/ui-test.py` is a Playwright (Python) script; run it in the
 `mcr.microsoft.com/playwright/python` image with `--network host`, `KEY` set
 and a volume on `/out` for the screenshots.
+
+## Single sign-on and OAuth
+
+`compose.sso.yaml` adds a local OpenID provider (Dex, users
+`admin@example.com` and `friend@example.com`, password `dummy-dex-pass-1`) and
+turns on single sign-on and OAuth for MCP clients. The browser has to reach
+Dex as `dex`, so the Playwright container gets `--add-host dex:127.0.0.1`.
+
+```sh
+docker compose -f compose.yaml -f compose.sso.yaml up -d && KEY=$(./setup.sh | tail -1)
+node oauth-e2e.mjs start                      # registers a client, prints its sign-in URL
+AUTH_URL=<that URL> python -I ui/ui-sso-test.py 1   # signs in through Dex, sets a key rule, approves the client
+node oauth-e2e.mjs finish $(cat ui/out/code)  # trades the code, calls tools, rotates the refresh token
+KEY=$KEY node oauth-e2e.mjs key               # the key rule from step 1 blocks GET /notes/2
+python -I ui/ui-sso-test.py 2                 # connected apps, a second user, disable, disconnect
+```

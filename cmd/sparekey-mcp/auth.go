@@ -1,0 +1,110 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	"sparekey-mcp/internal/sso"
+)
+
+type authCfg struct {
+	sso                   *sso.Provider
+	publicURL, mcpURL     string
+	local                 bool
+	accessTTL, refreshTTL time.Duration
+}
+
+func list(k string) []string {
+	var out []string
+	for _, f := range strings.FieldsFunc(os.Getenv(k), func(r rune) bool { return r == ',' || r == ' ' || r == '\n' }) {
+		if f = strings.TrimSpace(f); f != "" {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func baseURL(k string) (string, error) {
+	v := strings.TrimRight(strings.TrimSpace(os.Getenv(k)), "/")
+	if v == "" {
+		return "", nil
+	}
+	u, err := url.Parse(v)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
+		return "", fmt.Errorf("%s must be a base URL like https://sparekey.example.com", k)
+	}
+	if u.Scheme == "http" && u.Hostname() != "localhost" && u.Hostname() != "127.0.0.1" {
+		fmt.Fprintf(os.Stderr, "warning: %s is plain http; OAuth clients such as claude.ai need https\n", k)
+	}
+	return v, nil
+}
+
+func duration(k string, def time.Duration) (time.Duration, error) {
+	v := os.Getenv(k)
+	if v == "" {
+		return def, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < time.Second {
+		return 0, fmt.Errorf("%s: want a duration such as 24h or 30m", k)
+	}
+	return d, nil
+}
+
+// loadAuth reads the sign-in settings. Without SPAREKEY_OIDC_ISSUER,
+// sparekey runs as before: one local admin and agent keys.
+func loadAuth() (*authCfg, error) {
+	c := &authCfg{local: os.Getenv("SPAREKEY_LOCAL_LOGIN") != "0"}
+	var err error
+	if c.publicURL, err = baseURL("SPAREKEY_PUBLIC_URL"); err != nil {
+		return nil, err
+	}
+	if c.mcpURL, err = baseURL("SPAREKEY_MCP_PUBLIC_URL"); err != nil {
+		return nil, err
+	}
+	if c.accessTTL, err = duration("SPAREKEY_OAUTH_ACCESS_TTL", 24*time.Hour); err != nil {
+		return nil, err
+	}
+	if c.refreshTTL, err = duration("SPAREKEY_OAUTH_REFRESH_TTL", 30*24*time.Hour); err != nil {
+		return nil, err
+	}
+	iss := strings.TrimSpace(os.Getenv("SPAREKEY_OIDC_ISSUER"))
+	if iss == "" {
+		if c.mcpURL != "" {
+			return nil, errors.New("SPAREKEY_MCP_PUBLIC_URL turns on OAuth for MCP clients, which needs SPAREKEY_OIDC_ISSUER and the other OIDC settings")
+		}
+		if !c.local {
+			return nil, errors.New("SPAREKEY_LOCAL_LOGIN=0 needs single sign-on: set SPAREKEY_OIDC_ISSUER")
+		}
+		return c, nil
+	}
+	secretV, err := secret("SPAREKEY_OIDC_CLIENT_SECRET")
+	if err != nil {
+		return nil, err
+	}
+	cfg := sso.Config{
+		Issuer: iss, ClientID: os.Getenv("SPAREKEY_OIDC_CLIENT_ID"), ClientSecret: secretV,
+		Scopes: list("SPAREKEY_OIDC_SCOPES"), GroupsClaim: os.Getenv("SPAREKEY_OIDC_GROUPS_CLAIM"),
+		AllowedGroups: list("SPAREKEY_OIDC_ALLOWED_GROUPS"), AllowedDomains: list("SPAREKEY_OIDC_ALLOWED_DOMAINS"),
+		AdminGroups: list("SPAREKEY_OIDC_ADMIN_GROUPS"), AdminEmail: strings.TrimSpace(os.Getenv("SPAREKEY_ADMIN_EMAIL")),
+		TrustEmail: os.Getenv("SPAREKEY_OIDC_TRUST_EMAIL") == "1",
+	}
+	if cfg.ClientID == "" {
+		return nil, errors.New("SPAREKEY_OIDC_CLIENT_ID is required with SPAREKEY_OIDC_ISSUER")
+	}
+	if cfg.AdminEmail == "" && len(cfg.AdminGroups) == 0 {
+		return nil, errors.New("set SPAREKEY_ADMIN_EMAIL or SPAREKEY_OIDC_ADMIN_GROUPS so someone can sign in as an admin")
+	}
+	if c.publicURL == "" && c.mcpURL == "" {
+		return nil, errors.New("single sign-on needs SPAREKEY_PUBLIC_URL (admin UI) and/or SPAREKEY_MCP_PUBLIC_URL (MCP clients), for the sign-in return addresses")
+	}
+	if c.publicURL == "" && !c.local {
+		return nil, errors.New("SPAREKEY_LOCAL_LOGIN=0 with no SPAREKEY_PUBLIC_URL would leave no way into the admin UI")
+	}
+	c.sso = sso.New(cfg)
+	return c, nil
+}

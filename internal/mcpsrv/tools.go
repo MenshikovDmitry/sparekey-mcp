@@ -41,11 +41,11 @@ type searchRow struct {
 	core.AllowedOp
 }
 
-func search(e *core.Engine, in searchIn) (any, error) {
+func search(ctx context.Context, e *core.Engine, in searchIn) (any, error) {
 	if in.Path == "" && in.Keyword == "" && in.Service == "" && in.Method == "" {
 		return nil, errors.New("give at least one of service, path, keyword or method")
 	}
-	svcs, err := e.S.Services(e.Owner)
+	svcs, err := e.Services(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -91,7 +91,7 @@ func search(e *core.Engine, in searchIn) (any, error) {
 		if svcRe != nil && !svcRe.MatchString(strings.ToLower(svc.Name)) {
 			continue
 		}
-		all, err := e.AllowedOps(svc, "", in.Method)
+		all, err := e.AllowedOps(ctx, svc, "", in.Method)
 		if err != nil {
 			return nil, err
 		}
@@ -122,7 +122,7 @@ func search(e *core.Engine, in searchIn) (any, error) {
 		res = append(res, kv{"service", h.svc.Name}, kv{"base_url", h.svc.BaseURL}, kv{"allowed_total", len(h.all)})
 		if in.Path == "" && in.Keyword == "" && in.Method == "" {
 			if len(h.svc.Ops) > 0 {
-				if d := len(h.svc.Ops) - e.CountAllowedSpecOps(h.svc); d > 0 {
+				if d := len(h.svc.Ops) - e.CountAllowedSpecOps(ctx, h.svc); d > 0 {
 					res = append(res, kv{"not_allowed_in_spec", d})
 				}
 			}
@@ -222,7 +222,7 @@ func waitForReview(ctx context.Context, e *core.Engine, in searchIn) {
 	if in.Wait <= 0 || in.Service == "" || strings.Contains(in.Service, "*") {
 		return
 	}
-	svc, err := e.S.Service(e.Owner, in.Service)
+	svc, err := e.Service(ctx, in.Service)
 	if err != nil || svc == nil {
 		return
 	}
@@ -296,7 +296,7 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 		if h = handles.get(in.Handle, kid); h == nil {
 			return errResult("unknown or expired handle (handles last 10 minutes and only work for the key that made the call); call the endpoint again")
 		}
-		if !e.StillAllowed(h.service, h.method, h.path) {
+		if !e.StillAllowed(ctx, h.service, h.method, h.path) {
 			return errResult("the rules no longer allow the call this handle came from")
 		}
 		res = append(res, kv{"handle", in.Handle})

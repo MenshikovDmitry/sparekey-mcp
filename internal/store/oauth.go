@@ -1,0 +1,204 @@
+package store
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"time"
+)
+
+type OAuthClient struct {
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	RedirectURIs []string `json:"redirect_uris"`
+	SecretHash   string   `json:"-"` // sha256 hex; empty for public clients
+	Created      int64    `json:"created"`
+	CreatedBy    string   `json:"-"`
+	LastUsed     int64    `json:"last_used"`
+}
+
+func (s *Store) AddOAuthClient(c *OAuthClient) error {
+	b, _ := json.Marshal(c.RedirectURIs)
+	c.Created = now()
+	_, err := s.DB.Exec(`INSERT INTO oauth_clients(id,name,redirect_uris,secret_hash,created,created_by) VALUES(?,?,?,?,?,?)`, c.ID, c.Name, string(b), c.SecretHash, c.Created, c.CreatedBy)
+	return err
+}
+
+func (s *Store) OAuthClient(id string) (*OAuthClient, error) {
+	c := &OAuthClient{}
+	var uris string
+	err := s.DB.QueryRow(`SELECT id,name,redirect_uris,secret_hash,created,created_by,last_used FROM oauth_clients WHERE id=?`, id).
+		Scan(&c.ID, &c.Name, &uris, &c.SecretHash, &c.Created, &c.CreatedBy, &c.LastUsed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	err = json.Unmarshal([]byte(uris), &c.RedirectURIs)
+	return c, err
+}
+
+// CountClients counts all registered clients, for the overall cap.
+func (s *Store) CountClients() int {
+	var n int
+	s.DB.QueryRow(`SELECT count(*) FROM oauth_clients`).Scan(&n)
+	return n
+}
+
+// CountClientsSince counts registrations from one source, for the
+// registration limit.
+func (s *Store) CountClientsSince(by string, since time.Time) int {
+	var n int
+	s.DB.QueryRow(`SELECT count(*) FROM oauth_clients WHERE created_by=? AND created>=?`, by, since.UnixMilli()).Scan(&n)
+	return n
+}
+
+type OAuthGrant struct {
+	ID         string `json:"id"`
+	UserID     string `json:"-"`
+	ClientID   string `json:"client_id"`
+	ClientName string `json:"client_name"`
+	Resource   string `json:"-"`
+	Scope      string `json:"scope"`
+	Created    int64  `json:"created"`
+	LastUsed   int64  `json:"last_used"`
+	Revoked    bool   `json:"-"`
+}
+
+// Tok is a token to store: only its hash is kept.
+type Tok struct {
+	Hash, Kind string
+	Exp        time.Time
+}
+
+// NewGrant creates a grant together with its first tokens, in one
+// transaction, so pruning never sees a grant with no token.
+func (s *Store) NewGrant(g *OAuthGrant, toks ...Tok) error {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	g.ID, g.Created = NewID(), now()
+	if _, err := tx.Exec(`INSERT INTO oauth_grants(id,user_id,client_id,resource,scope,created,last_used) VALUES(?,?,?,?,?,?,?)`,
+		g.ID, g.UserID, g.ClientID, g.Resource, g.Scope, g.Created, g.Created); err != nil {
+		return err
+	}
+	for _, t := range toks {
+		if _, err := tx.Exec(`INSERT INTO oauth_tokens(hash,grant_id,kind,expires) VALUES(?,?,?,?)`, t.Hash, g.ID, t.Kind, t.Exp.UnixMilli()); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// Rotate marks refresh token old as used and stores the new tokens, in one
+// transaction. It reports false if old was already used, so two refreshes
+// racing on one token can't both win.
+func (s *Store) Rotate(old, grant string, toks ...Tok) (bool, error) {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`UPDATE oauth_tokens SET used=? WHERE hash=? AND kind='refresh' AND used=0`, now(), old)
+	if err != nil {
+		return false, err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return false, nil
+	}
+	for _, t := range toks {
+		if _, err := tx.Exec(`INSERT INTO oauth_tokens(hash,grant_id,kind,expires) VALUES(?,?,?,?)`, t.Hash, grant, t.Kind, t.Exp.UnixMilli()); err != nil {
+			return false, err
+		}
+	}
+	return true, tx.Commit()
+}
+
+const grantCols = `g.id,g.user_id,g.client_id,c.name,g.resource,g.scope,g.created,g.last_used,g.revoked`
+
+func scanGrant(sc interface{ Scan(...any) error }) (*OAuthGrant, error) {
+	g := &OAuthGrant{}
+	err := sc.Scan(&g.ID, &g.UserID, &g.ClientID, &g.ClientName, &g.Resource, &g.Scope, &g.Created, &g.LastUsed, &g.Revoked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return g, err
+}
+
+// Grants lists a user's live connections, newest first.
+func (s *Store) Grants(user string) ([]*OAuthGrant, error) {
+	rows, err := s.DB.Query(`SELECT `+grantCols+` FROM oauth_grants g JOIN oauth_clients c ON c.id=g.client_id
+		WHERE g.user_id=? AND g.revoked=0 ORDER BY g.created DESC`, user)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []*OAuthGrant{}
+	for rows.Next() {
+		g, err := scanGrant(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) RevokeGrant(user, id string) error {
+	_, err := s.DB.Exec(`UPDATE oauth_grants SET revoked=1 WHERE id=? AND (user_id=? OR ?='')`, id, user, user)
+	if err == nil {
+		_, err = s.DB.Exec(`DELETE FROM oauth_tokens WHERE grant_id=?`, id)
+	}
+	return err
+}
+
+// OAuthTokenInfo is a token joined with its grant, client and user.
+type OAuthTokenInfo struct {
+	Kind    string
+	Expires time.Time
+	Used    int64 // when a refresh token was rotated, 0 if not yet
+	Grant   OAuthGrant
+	UserOK  bool // user exists and is not disabled
+}
+
+func (s *Store) OAuthToken(hash string) (*OAuthTokenInfo, error) {
+	t := &OAuthTokenInfo{}
+	var exp int64
+	var disabled bool
+	g := &t.Grant
+	err := s.DB.QueryRow(`SELECT t.kind,t.expires,t.used,`+grantCols+`,u.disabled FROM oauth_tokens t
+		JOIN oauth_grants g ON g.id=t.grant_id JOIN oauth_clients c ON c.id=g.client_id JOIN users u ON u.id=g.user_id
+		WHERE t.hash=?`, hash).
+		Scan(&t.Kind, &exp, &t.Used, &g.ID, &g.UserID, &g.ClientID, &g.ClientName, &g.Resource, &g.Scope, &g.Created, &g.LastUsed, &g.Revoked, &disabled)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	t.Expires, t.UserOK = time.UnixMilli(exp), !disabled
+	return t, nil
+}
+
+// TouchGrant records use at most once a minute.
+func (s *Store) TouchGrant(id string) {
+	t := now()
+	s.DB.Exec(`UPDATE oauth_grants SET last_used=? WHERE id=? AND last_used < ?`, t, id, t-60_000)
+	s.DB.Exec(`UPDATE oauth_clients SET last_used=? WHERE id=(SELECT client_id FROM oauth_grants WHERE id=?) AND last_used < ?`, t, id, t-60_000)
+}
+
+// PruneOAuth deletes expired tokens, grants with no live token left, and
+// registered clients that never got a grant. Rotated refresh tokens stay
+// until they expire, so reuse of one is always caught. Grants are created
+// together with their first tokens, so none is caught half made.
+func (s *Store) PruneOAuth(unusedClientAge time.Duration) {
+	t := now()
+	s.DB.Exec(`DELETE FROM oauth_tokens WHERE expires < ?`, t)
+	s.DB.Exec(`DELETE FROM oauth_grants WHERE revoked=1`)
+	s.DB.Exec(`DELETE FROM oauth_grants WHERE NOT EXISTS (SELECT 1 FROM oauth_tokens t WHERE t.grant_id=oauth_grants.id)`)
+	s.DB.Exec(`DELETE FROM oauth_clients WHERE created < ? AND NOT EXISTS (SELECT 1 FROM oauth_grants g WHERE g.client_id=oauth_clients.id)`,
+		t-unusedClientAge.Milliseconds())
+}

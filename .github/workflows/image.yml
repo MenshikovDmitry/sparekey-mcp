@@ -1,13 +1,14 @@
 name: image
 # Builds a multi-arch image (amd64, arm64) on every push and PR, and publishes
-# it on pushes to main and on version tags (v*).
+# it on pushes to main, to feat/* branches (tagged with the branch name, e.g.
+# feat-oauth, for testing before a release) and on version tags (v*).
 # Where it goes: GHCR in this repo by default, using GITHUB_TOKEN (no extra
 # secret). To publish elsewhere, set the repository variables IMAGE_REGISTRY
 # and IMAGE_NAME (e.g. docker.io and you/sparekey-mcp) and the secrets
 # REGISTRY_USERNAME and REGISTRY_PASSWORD.
 on:
   push:
-    branches: [main]
+    branches: [main, "feat/**"]
     tags: ["v*"]
   pull_request:
 permissions:

@@ -30,6 +30,7 @@ import (
 	"sparekey-mcp/internal/rules"
 	"sparekey-mcp/internal/seal"
 	"sparekey-mcp/internal/spec"
+	"sparekey-mcp/internal/sso"
 	"sparekey-mcp/internal/store"
 )
 
@@ -40,11 +41,30 @@ type Server struct {
 	E                *core.Engine
 	RequireEncrypted bool   // reject plaintext secret submissions
 	CookieSecure     string // "auto" | "true" | "false"
+	SSO              *sso.Provider
+	PublicURL        string // where the admin UI is reached, for the sign-in callback
+	LocalLogin       bool   // allow user name and password sign-in
+	BootstrapUser    string // the local admin; the admin email's first SSO sign-in takes it over
+	OAuthEnabled     bool   // MCP clients can connect with OAuth (shows Connected apps)
+	MCPURL           string // public MCP endpoint, shown in the UI
 
 	mu        sync.Mutex
-	sessions  map[string]time.Time
+	sessions  map[string]session
 	fails     map[string][]time.Time // per client address, attempts in flight included
 	lastProbe map[string]time.Time   // per service, for probeGap
+}
+
+type session struct {
+	user string
+	exp  time.Time
+}
+
+type userKey struct{}
+
+func (s *Server) owner(r *http.Request) string { return core.Owner(r.Context()) }
+func (s *Server) me(r *http.Request) *store.User {
+	u, _ := r.Context().Value(userKey{}).(*store.User)
+	return u
 }
 
 const sessionTTL = 12 * time.Hour
@@ -105,19 +125,50 @@ func readJSON(r *http.Request, v any) error {
 	return dec.Decode(v)
 }
 
-func (s *Server) authed(r *http.Request) bool {
+// authed returns the signed-in user, or nil. A disabled or deleted user's
+// sessions stop working at once.
+func (s *Server) authed(r *http.Request) *store.User {
 	c, err := r.Cookie("kh_session")
 	if err != nil {
-		return false
+		return nil
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	exp, ok := s.sessions[c.Value]
-	if !ok || time.Now().After(exp) {
+	ss, ok := s.sessions[c.Value]
+	if ok && time.Now().After(ss.exp) {
 		delete(s.sessions, c.Value)
-		return false
+		ok = false
 	}
-	return true
+	s.mu.Unlock()
+	if !ok {
+		return nil
+	}
+	u, err := s.E.S.UserByID(ss.user)
+	if err != nil || u == nil || u.Disabled {
+		return nil
+	}
+	return u
+}
+
+// startSession signs user id in on this browser.
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request, id string) {
+	tok := rnd()
+	now := time.Now()
+	s.mu.Lock()
+	for k, x := range s.sessions {
+		if now.After(x.exp) {
+			delete(s.sessions, k)
+		}
+	}
+	s.sessions[tok] = session{user: id, exp: now.Add(sessionTTL)}
+	s.mu.Unlock()
+	http.SetCookie(w, &http.Cookie{Name: "kh_session", Value: tok, Path: "/", HttpOnly: true, Secure: s.secure(r),
+		SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
+}
+
+func rnd() string {
+	b := make([]byte, 32)
+	rand.Read(b)
+	return base64.RawURLEncoding.EncodeToString(b)
 }
 
 func (s *Server) secure(r *http.Request) bool {
@@ -133,11 +184,20 @@ func (s *Server) secure(r *http.Request) bool {
 // ---- handler ----
 
 func (s *Server) Handler() http.Handler {
-	s.sessions = map[string]time.Time{}
+	s.sessions = map[string]session{}
 	api := http.NewServeMux()
 	api.HandleFunc("POST /api/login", s.login)
 	api.HandleFunc("POST /api/logout", s.logout)
-	api.HandleFunc("GET /api/me", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]bool{"ok": true}) })
+	api.HandleFunc("GET /api/auth-config", s.authConfig)
+	api.HandleFunc("GET /api/me", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"ok": true, "user": s.me(r), "oauth": s.OAuthEnabled, "mcp_url": s.MCPURL})
+	})
+	api.HandleFunc("GET /api/users", s.adminOnly(s.listUsers))
+	api.HandleFunc("POST /api/users/{id}/disable", s.adminOnly(s.disableUser))
+	api.HandleFunc("POST /api/users/{id}/enable", s.adminOnly(s.enableUser))
+	api.HandleFunc("DELETE /api/users/{id}", s.adminOnly(s.deleteUser))
+	api.HandleFunc("GET /api/grants", s.listGrants)
+	api.HandleFunc("DELETE /api/grants/{id}", s.revokeGrant)
 	api.HandleFunc("GET /api/transport-key", s.transportKey)
 	api.HandleFunc("GET /api/services", s.listServices)
 	api.HandleFunc("POST /api/services", s.saveService)
@@ -157,6 +217,9 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/keys", s.listKeys)
 	api.HandleFunc("POST /api/keys", s.createKey)
 	api.HandleFunc("DELETE /api/keys/{id}", s.revokeKey)
+	api.HandleFunc("PUT /api/keys/{key}/services", s.putKeyServices)
+	api.HandleFunc("GET /api/services/{id}/keys", s.keyAccess)
+	api.HandleFunc("PUT /api/services/{id}/keys/{key}/rules", s.putKeyRules)
 	api.HandleFunc("GET /api/audit", s.audit)
 	api.HandleFunc("GET /api/usage", s.usage)
 
@@ -167,17 +230,25 @@ func (s *Server) Handler() http.Handler {
 			fail(w, 415, errors.New("content-type must be application/json"))
 			return
 		}
-		if r.URL.Path != "/api/login" && !s.authed(r) {
+		if r.URL.Path == "/api/login" || r.URL.Path == "/api/auth-config" {
+			api.ServeHTTP(w, r)
+			return
+		}
+		u := s.authed(r)
+		if u == nil {
 			fail(w, 401, errors.New("login required"))
 			return
 		}
-		api.ServeHTTP(w, r)
+		ctx := context.WithValue(core.WithOwner(r.Context(), u.ID), userKey{}, u)
+		api.ServeHTTP(w, r.WithContext(ctx))
 	}))
 
 	sub, _ := fs.Sub(webFS, "web")
 	static := http.FileServerFS(sub)
 	root := http.NewServeMux()
 	root.Handle("/api/", apiH)
+	root.HandleFunc("GET /auth/login", s.ssoLogin)
+	root.HandleFunc("GET /auth/callback", s.ssoCallback)
 	root.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 	root.Handle("/", static)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -201,6 +272,10 @@ func clientAddr(r *http.Request) string {
 const maxLoginFails = 10 // per client address per minute
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	if !s.LocalLogin {
+		fail(w, 403, errors.New("password sign-in is turned off; use single sign-on"))
+		return
+	}
 	ip := clientAddr(r)
 	now := time.Now()
 	// Count this attempt before checking the password, so parallel guesses
@@ -263,7 +338,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	if u != nil {
 		hash = u.PwHash
 	}
-	ok := CheckPassword(hash, in.Password) && u != nil
+	ok := CheckPassword(hash, in.Password) && u != nil && !u.Disabled
 	<-argonSlots
 	if !ok {
 		time.Sleep(300 * time.Millisecond)
@@ -271,14 +346,8 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	undo()
-	b := make([]byte, 32)
-	rand.Read(b)
-	tok := base64.RawURLEncoding.EncodeToString(b)
-	s.mu.Lock()
-	s.sessions[tok] = time.Now().Add(sessionTTL)
-	s.mu.Unlock()
-	http.SetCookie(w, &http.Cookie{Name: "kh_session", Value: tok, Path: "/", HttpOnly: true, Secure: s.secure(r),
-		SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
+	s.E.S.TouchLogin(u.ID)
+	s.startSession(w, r, u.ID)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
@@ -299,7 +368,7 @@ func (s *Server) transportKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) svc(w http.ResponseWriter, r *http.Request) *store.Service {
-	v, err := s.E.S.Service(s.E.Owner, r.PathValue("id"))
+	v, err := s.E.S.Service(s.owner(r), r.PathValue("id"))
 	if err != nil {
 		fail(w, 500, err)
 		return nil
@@ -312,7 +381,7 @@ func (s *Server) svc(w http.ResponseWriter, r *http.Request) *store.Service {
 }
 
 func (s *Server) listServices(w http.ResponseWriter, r *http.Request) {
-	v, err := s.E.S.Services(s.E.Owner)
+	v, err := s.E.S.Services(s.owner(r))
 	if err != nil {
 		fail(w, 500, err)
 		return
@@ -370,7 +439,7 @@ func (s *Server) saveService(w http.ResponseWriter, r *http.Request) {
 	} else {
 		in.ID = ""
 	}
-	v.OwnerID = s.E.Owner
+	v.OwnerID = s.owner(r)
 	v.Name = strings.ToLower(strings.TrimSpace(v.Name))
 	if !validName(v.Name) {
 		fail(w, 400, errors.New("name: 1-40 chars of a-z, 0-9, - or _"))
@@ -413,7 +482,7 @@ func (s *Server) saveService(w http.ResponseWriter, r *http.Request) {
 		s.E.S.DB.Exec(`DELETE FROM credentials WHERE service_id=?`, v.ID)
 	}
 	s.E.P.Forget(v.ID)
-	out, _ := s.E.S.Service(s.E.Owner, v.ID)
+	out, _ := s.E.S.Service(s.owner(r), v.ID)
 	writeJSON(w, 200, out)
 }
 
@@ -422,7 +491,7 @@ func (s *Server) deleteService(w http.ResponseWriter, r *http.Request) {
 	if v == nil {
 		return
 	}
-	s.E.S.DeleteService(s.E.Owner, v.ID)
+	s.E.S.DeleteService(s.owner(r), v.ID)
 	s.E.P.Forget(v.ID)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
@@ -529,7 +598,55 @@ func (s *Server) tree(w http.ResponseWriter, r *http.Request) {
 	if ops == nil {
 		ops = []store.Op{}
 	}
-	writeJSON(w, 200, map[string]any{"service": v, "ops": ops, "rules": rs, "discovered": disc, "suggested": sug})
+	// Name the key behind each suggestion, and say whether it can be allowed
+	// for that key alone: only when the service rules already allow it.
+	keys := map[string]string{}
+	if ks, err := s.E.S.AgentKeys(s.owner(r)); err == nil {
+		for _, k := range ks {
+			keys[k.ID] = k.Name
+		}
+	}
+	type sugItem struct {
+		store.Suggested
+		KeyName string `json:"key_name,omitempty"`
+		KeyOnly bool   `json:"key_only,omitempty"`
+	}
+	sugs := make([]sugItem, 0, len(sug))
+	for _, x := range sug {
+		it := sugItem{Suggested: x, KeyName: keys[x.KeyID]}
+		if d := rules.Decide(rs, x.Method, x.Path, v.CaseInsensitive); x.KeyID != "" && d != nil && d.Effect == rules.Allow {
+			it.KeyOnly = true
+		}
+		sugs = append(sugs, it)
+	}
+	writeJSON(w, 200, map[string]any{"service": v, "ops": ops, "rules": rs, "discovered": disc, "suggested": sugs})
+}
+
+// cleanRules checks and de-duplicates a rule set sent by the UI.
+func cleanRules(in []rules.Rule) ([]rules.Rule, error) {
+	seen := map[string]bool{}
+	out := make([]rules.Rule, 0, len(in))
+	for _, x := range in {
+		x.Method = strings.ToUpper(strings.TrimSpace(x.Method))
+		if x.Method != "*" {
+			if _, err := rules.NormMethod(x.Method); err != nil || x.Method == "HEAD" {
+				return nil, fmt.Errorf("rule method %q", x.Method)
+			}
+		}
+		if err := rules.ValidatePattern(x.Pattern); err != nil {
+			return nil, fmt.Errorf("rule %s: %w", x.Pattern, err)
+		}
+		if x.Effect != rules.Allow && x.Effect != rules.Deny {
+			return nil, errors.New("effect must be allow or deny")
+		}
+		k := x.Method + " " + x.Pattern
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, rules.Rule{Method: x.Method, Pattern: x.Pattern, Effect: x.Effect})
+	}
+	return out, nil
 }
 
 func (s *Server) putRules(w http.ResponseWriter, r *http.Request) {
@@ -542,30 +659,10 @@ func (s *Server) putRules(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, err)
 		return
 	}
-	seen := map[string]bool{}
-	out := make([]rules.Rule, 0, len(in))
-	for _, x := range in {
-		x.Method = strings.ToUpper(strings.TrimSpace(x.Method))
-		if x.Method != "*" {
-			if _, err := rules.NormMethod(x.Method); err != nil || x.Method == "HEAD" {
-				fail(w, 400, fmt.Errorf("rule method %q", x.Method))
-				return
-			}
-		}
-		if err := rules.ValidatePattern(x.Pattern); err != nil {
-			fail(w, 400, fmt.Errorf("rule %s: %w", x.Pattern, err))
-			return
-		}
-		if x.Effect != rules.Allow && x.Effect != rules.Deny {
-			fail(w, 400, errors.New("effect must be allow or deny"))
-			return
-		}
-		k := x.Method + " " + x.Pattern
-		if seen[k] {
-			continue
-		}
-		seen[k] = true
-		out = append(out, rules.Rule{Method: x.Method, Pattern: x.Pattern, Effect: x.Effect})
+	out, err := cleanRules(in)
+	if err != nil {
+		fail(w, 400, err)
+		return
 	}
 	if err := s.E.S.ReplaceRules(r.Context(), v.ID, out); err != nil {
 		fail(w, 500, err)
@@ -573,6 +670,94 @@ func (s *Server) putRules(w http.ResponseWriter, r *http.Request) {
 	}
 	rs, _ := s.E.S.Rules(v.ID)
 	writeJSON(w, 200, rs)
+}
+
+// ownKey returns the caller's agent key named in the path, or writes 404.
+func (s *Server) ownKey(w http.ResponseWriter, r *http.Request) *store.AgentKey {
+	k, err := s.E.S.AgentKey(r.PathValue("key"))
+	if err != nil || k == nil || k.OwnerID != s.owner(r) {
+		fail(w, 404, errors.New("no such agent key"))
+		return nil
+	}
+	return k
+}
+
+// keyAccess lists the user's agent keys as one service sees them: whether
+// each may use it, and the key's own rules there.
+func (s *Server) keyAccess(w http.ResponseWriter, r *http.Request) {
+	v := s.svc(w, r)
+	if v == nil {
+		return
+	}
+	ks, err := s.E.S.AgentKeys(s.owner(r))
+	if err != nil {
+		fail(w, 500, err)
+		return
+	}
+	type item struct {
+		ID      string       `json:"id"`
+		Name    string       `json:"name"`
+		Revoked bool         `json:"revoked"`
+		Sees    bool         `json:"sees"`
+		Rules   []rules.Rule `json:"rules"`
+	}
+	out := []item{}
+	for _, k := range ks {
+		sees, _ := s.E.S.KeySees(k.ID, v.ID)
+		rs, _ := s.E.S.KeyRules(v.ID, k.ID)
+		out = append(out, item{k.ID, k.Name, k.Revoked, sees, rs})
+	}
+	writeJSON(w, 200, out)
+}
+
+// putKeyRules sets one key's own rules on a service. They can only narrow
+// what the service rules allow.
+func (s *Server) putKeyRules(w http.ResponseWriter, r *http.Request) {
+	v := s.svc(w, r)
+	if v == nil {
+		return
+	}
+	k := s.ownKey(w, r)
+	if k == nil {
+		return
+	}
+	var in []rules.Rule
+	if err := readJSON(r, &in); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	out, err := cleanRules(in)
+	if err != nil {
+		fail(w, 400, err)
+		return
+	}
+	if err := s.E.S.ReplaceKeyRules(r.Context(), v.ID, k.ID, out); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	rs, _ := s.E.S.KeyRules(v.ID, k.ID)
+	writeJSON(w, 200, rs)
+}
+
+// putKeyServices limits a key to some services, or lets it see all of them.
+func (s *Server) putKeyServices(w http.ResponseWriter, r *http.Request) {
+	k := s.ownKey(w, r)
+	if k == nil {
+		return
+	}
+	var in struct {
+		All      bool     `json:"all"`
+		Services []string `json:"services"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	if err := s.E.S.SetKeyServices(s.owner(r), k.ID, in.All, in.Services); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
 func (s *Server) check(w http.ResponseWriter, r *http.Request) {
@@ -612,7 +797,7 @@ func (s *Server) clearDiscovered(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listKeys(w http.ResponseWriter, r *http.Request) {
-	k, err := s.E.S.AgentKeys(s.E.Owner)
+	k, err := s.E.S.AgentKeys(s.owner(r))
 	if err != nil {
 		fail(w, 500, err)
 		return
@@ -626,7 +811,7 @@ func (s *Server) createKey(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, errors.New("name required (max 60 chars)"))
 		return
 	}
-	plain, k := mcpsrv.NewAgentKey(s.E.Owner, strings.TrimSpace(in.Name))
+	plain, k := mcpsrv.NewAgentKey(s.owner(r), strings.TrimSpace(in.Name))
 	if err := s.E.S.AddAgentKey(k); err != nil {
 		fail(w, 500, err)
 		return
@@ -635,7 +820,7 @@ func (s *Server) createKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) revokeKey(w http.ResponseWriter, r *http.Request) {
-	s.E.S.RevokeAgentKey(s.E.Owner, r.PathValue("id"))
+	s.E.S.RevokeAgentKey(s.owner(r), r.PathValue("id"))
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
@@ -645,7 +830,7 @@ func (s *Server) audit(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 || limit > 1000 {
 		limit = 200
 	}
-	a, err := s.E.S.AuditList(s.E.Owner, q.Get("service"), q.Get("decision"), limit)
+	a, err := s.E.S.AuditList(s.owner(r), q.Get("service"), q.Get("decision"), limit)
 	if err != nil {
 		fail(w, 500, err)
 		return
@@ -664,7 +849,7 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 		bucket, n = int64(24*time.Hour/time.Millisecond), 30
 	}
 	to := (time.Now().UnixMilli()/bucket + 1) * bucket
-	u, err := s.E.S.Usage(s.E.Owner, to, bucket, n)
+	u, err := s.E.S.Usage(s.owner(r), to, bucket, n)
 	if err != nil {
 		fail(w, 500, err)
 		return
@@ -672,35 +857,35 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, u)
 }
 
-// Bootstrap makes sure the admin user exists. A password from the
-// environment always wins; otherwise one is generated and logged once.
-func Bootstrap(e *core.Engine, user, password string) error {
+// Bootstrap makes sure the local admin user exists. A password from the
+// environment always wins; otherwise one is generated and logged once, unless
+// password sign-in is off.
+func Bootstrap(e *core.Engine, user, password string, logPassword bool) (*store.User, error) {
 	u, err := e.S.UserByName(user)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	switch {
 	case password != "":
 		if u == nil || !CheckPassword(u.PwHash, password) {
-			u, err = e.S.UpsertUser(user, HashPassword(password))
+			u, err = e.S.UpsertUser(user, HashPassword(password), store.RoleAdmin)
 		}
 	case u == nil:
-		b := make([]byte, 15)
-		rand.Read(b)
-		pw := base64.RawURLEncoding.EncodeToString(b)
-		u, err = e.S.UpsertUser(user, HashPassword(pw))
-		log.Printf("created admin user %q with generated password: %s (set SPAREKEY_ADMIN_PASSWORD_FILE to manage it)", user, pw)
+		pw := rnd()[:20]
+		u, err = e.S.UpsertUser(user, HashPassword(pw), store.RoleAdmin)
+		if logPassword {
+			log.Printf("created admin user %q with generated password: %s (set SPAREKEY_ADMIN_PASSWORD_FILE to manage it)", user, pw)
+		}
 	}
-	if err != nil {
-		return err
-	}
-	e.Owner = u.ID
-	return nil
+	return u, err
 }
 
 type suggestedReq struct {
 	Items []store.Suggested `json:"items"`
 	All   bool              `json:"all"`
+	// KeyOnly allows each item only for the agent key that proposed it,
+	// which works when the service rules already allow it.
+	KeyOnly bool `json:"key_only"`
 }
 
 // approveSuggested turns the chosen suggestions into exact allow rules and
@@ -716,20 +901,34 @@ func (s *Server) approveSuggested(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pending, _ := s.E.S.SuggestedList(v.ID)
-	isPending := map[string]bool{}
+	byPath := map[string]store.Suggested{}
 	for _, x := range pending {
-		isPending[x.Method+" "+x.Path] = true
+		byPath[x.Method+" "+x.Path] = x
 	}
 	rs, err := s.E.S.Rules(v.ID)
 	if err != nil {
 		fail(w, 500, err)
 		return
 	}
+	// keyAdds collects, per agent key, paths to add to that key's own rules.
+	keyAdds := map[string][]store.Suggested{}
 	for _, x := range in.Items {
 		k := x.Method + " " + x.Path
-		if !isPending[k] {
+		p, ok := byPath[k]
+		if !ok {
 			fail(w, 400, fmt.Errorf("%s is not in the suggestion list", k))
 			return
+		}
+		if in.KeyOnly {
+			// Only for the proposing key, and only where the service rules
+			// already allow it: key rules never widen the service.
+			d := rules.Decide(rs, p.Method, p.Path, v.CaseInsensitive)
+			if p.KeyID == "" || d == nil || d.Effect != rules.Allow {
+				fail(w, 400, fmt.Errorf("%s can't be allowed for one key: the service rules don't allow it yet", k))
+				return
+			}
+			keyAdds[p.KeyID] = append(keyAdds[p.KeyID], p)
+			continue
 		}
 		replaced := false
 		for i := range rs {
@@ -740,10 +939,49 @@ func (s *Server) approveSuggested(w http.ResponseWriter, r *http.Request) {
 		if !replaced {
 			rs = append(rs, rules.Rule{Method: x.Method, Pattern: x.Path, Effect: rules.Allow})
 		}
+		// A key with its own allow list on this service would still be
+		// blocked, so the path goes on its list too.
+		if p.KeyID != "" {
+			keyAdds[p.KeyID] = append(keyAdds[p.KeyID], p)
+		}
 	}
-	if err := s.E.S.ReplaceRules(r.Context(), v.ID, rs); err != nil {
-		fail(w, 500, err)
-		return
+	if !in.KeyOnly {
+		if err := s.E.S.ReplaceRules(r.Context(), v.ID, rs); err != nil {
+			fail(w, 500, err)
+			return
+		}
+	}
+	for key, items := range keyAdds {
+		if kk, _ := s.E.S.AgentKey(key); kk == nil || kk.OwnerID != v.OwnerID {
+			continue
+		}
+		krs, err := s.E.S.KeyRules(v.ID, key)
+		if err != nil {
+			fail(w, 500, err)
+			return
+		}
+		hasAllow := false
+		for _, x := range krs {
+			hasAllow = hasAllow || x.Effect == rules.Allow
+		}
+		if !in.KeyOnly && !hasAllow {
+			continue
+		}
+		for _, x := range items {
+			replaced := false
+			for i := range krs {
+				if krs[i].Method == x.Method && krs[i].Pattern == x.Path {
+					krs[i].Effect, replaced = rules.Allow, true
+				}
+			}
+			if !replaced {
+				krs = append(krs, rules.Rule{Method: x.Method, Pattern: x.Path, Effect: rules.Allow})
+			}
+		}
+		if err := s.E.S.ReplaceKeyRules(r.Context(), v.ID, key, krs); err != nil {
+			fail(w, 500, err)
+			return
+		}
 	}
 	s.E.S.RemoveSuggested(v.ID, in.Items)
 	for _, x := range in.Items {

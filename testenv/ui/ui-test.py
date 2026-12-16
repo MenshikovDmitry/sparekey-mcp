@@ -27,7 +27,9 @@ with sync_playwright() as p:
     def shot(name, full=True):
         pg.evaluate("document.getElementById('toast').hidden = true")
         pg.screenshot(path="/out/" + name + ".png", full_page=full)
-    pg.goto(B); pg.fill("input[placeholder=password]", "test-admin-pass-1"); pg.click("button:has-text('Log in')")
+    pg.goto(B); pg.wait_for_selector("input[placeholder=password]")
+    if not pg.input_value("input[placeholder=user]"): pg.fill("input[placeholder=user]", "admin")
+    pg.fill("input[placeholder=password]", "test-admin-pass-1"); pg.click("button:has-text('Log in')")
     pg.wait_for_selector("text=notes", timeout=8000); shot("1-services", False)
     ok("login + services list", pg.locator("text=notes").count() > 0)
     ok("services shown as cards with a status ring", pg.locator("a.card svg.ring").count() > 0)

@@ -62,6 +62,10 @@ func safe[In any](h func(ctx context.Context, req *mcp.CallToolRequest, in In) (
 				res, out, err = errorResult("internal", "sparekey hit an internal error on this call (logged for the user). Try a different request.", false), nil, nil
 			}
 		}()
+		ctx = core.WithOwner(ctx, ownerOf(req))
+		if req.Extra != nil && req.Extra.TokenInfo != nil && req.Extra.TokenInfo.Extra["oauth"] != true {
+			ctx = core.WithKey(ctx, keyID(req)) // OAuth grants have no per-key limits
+		}
 		return h(ctx, req, in)
 	}
 }

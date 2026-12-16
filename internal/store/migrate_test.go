@@ -68,3 +68,39 @@ func TestMigrateRefusesNewerSchema(t *testing.T) {
 		t.Fatalf("want refusal, got %v", err)
 	}
 }
+
+// A 0.1 database (schema 2) keeps its user, who becomes the admin.
+func TestMigrate01UserBecomesAdmin(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "s.db")
+	db, err := sql.Open("sqlite", "file:"+p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations[:2] {
+		if _, err := db.Exec(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Exec(`PRAGMA user_version=2`)
+	if _, err := db.Exec(`INSERT INTO users(id,name,pw_hash,created) VALUES('U1','admin','x',1)`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	s, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.DB.Close()
+	u, err := s.UserByName("admin")
+	if err != nil || u == nil || u.Role != RoleAdmin || u.SSO || u.Disabled {
+		t.Fatalf("0.1 user after migration: %+v %v", u, err)
+	}
+	// new users default to the plain role
+	n, err := s.CreateOIDCUser("admin", "https://idp", "sub1", "a@x", RoleUser)
+	if err != nil || n.Name == "admin" || n.Role != RoleUser {
+		t.Fatalf("second user: %+v %v", n, err)
+	}
+	if _, err := s.CreateOIDCUser("other", "https://idp", "sub1", "", RoleUser); err == nil {
+		t.Fatal("same identity created twice")
+	}
+}
