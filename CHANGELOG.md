@@ -4,6 +4,8 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-16
+
 ### Added
 - Files and images. Image answers come back as MCP image content; other binary answers are kept by sparekey and the agent gets a file id with name, type, size and SHA-256. `http_request` sends files with `body_file` (a file id or an https URL sparekey downloads) or as `multipart/form-data` with `form` and `form_files`. New tool `upload_url` gives agents with a shell a one-time link to upload a local file. New settings `SPAREKEY_MAX_FILE_MB`, `SPAREKEY_FILE_STORE_MB`, `SPAREKEY_MAX_IMAGE_KB`, `SPAREKEY_FILE_URLS` and `SPAREKEY_UPLOAD_URL`.
 - `testenv/files-e2e.mjs`: downloads, images, uploads and file URLs end to end.
@@ -59,5 +61,6 @@ First release, licensed under AGPL-3.0-only. Single admin user, bearer agent key
 - Docker image (amd64, arm64) and an example Kubernetes manifest.
 - Numbered, forward-only database migrations; a release refuses a database written by a newer one.
 
-[Unreleased]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/MenshikovDmitry/sparekey-mcp/releases/tag/v0.1.0

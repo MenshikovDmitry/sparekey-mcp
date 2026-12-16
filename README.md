@@ -6,7 +6,10 @@ You add a service in a web UI (just a base URL and a token; an OpenAPI/Swagger s
 
 <p align="center"><img src="docs/how-it-works.svg" alt="An AI agent calls sparekey over MCP, optionally through a gateway such as MetaMCP. sparekey checks rules, injects the token, redacts echoes and writes an audit log, then calls any HTTP API such as Gitea, Firefly III or GitHub. You manage it in a browser." width="100%"></p>
 
-Status: early MVP (v0.1). Single admin user. It has had an internal security review with fuzzing and an attack pass, not an independent audit.
+> [!WARNING]
+> sparekey is under very rapid development: settings, tools and the database schema change between releases, and the database only migrates forward. If you use it, pin a version (an image tag such as `0.2.0`, or a release) and upgrade deliberately, with a backup of `/data`. Don't track `latest` or `main`.
+
+Status: early (v0.2). It has had an internal security review with fuzzing and an attack pass, not an independent audit.
 
 ![Services, each with its latest connection status](docs/screenshots/services.webp)
 
