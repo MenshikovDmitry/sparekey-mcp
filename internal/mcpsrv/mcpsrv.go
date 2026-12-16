@@ -271,24 +271,25 @@ func newServer(e *core.Engine, o Options, readOnly bool) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "sparekey", Version: Version}, &mcp.ServerOptions{
 		Instructions: "sparekey calls HTTP APIs the user has set up, with credentials you never see. Start with list_services, find endpoints with search, read with http_get and change data with http_write. If an endpoint you need is not allowed, propose it with suggest_paths, or a whole API with suggest_service; the user approves it in the sparekey UI. Output is compact: lists are tab-separated tables with a header row; columns identical in every row are listed once above as 'same in every row'; strings that look like numbers are quoted. In operations, params read name(in,req) and body{a*,b} lists body fields (* = required); only what the API spec declares is shown.",
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "list_services", Title: "List services", Description: "List the APIs you can call, with how many operations each allows.",
+	mcp.AddTool(s, &mcp.Tool{Name: "list_services", Title: "List services", Description: "List the APIs you can call and, per method, the paths you may use right now.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
 		safe(func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
 			svcs, err := e.Services(ctx)
 			if err != nil {
 				return errResult(err.Error()), nil, nil
 			}
-			type item struct {
-				Name        string `json:"name"`
-				Description string `json:"description,omitempty"`
-				BaseURL     string `json:"base_url"`
-				Allowed     int    `json:"allowed_operations"`
-				HasSpec     bool   `json:"has_api_spec"`
-			}
-			out := []item{}
+			svcList := obj{}
 			for _, v := range svcs {
 				ops, _ := e.AllowedOps(ctx, v, "", "")
-				out = append(out, item{v.Name, v.Description, v.BaseURL, len(ops), len(v.Ops) > 0})
+				blk := obj{}
+				if v.Description != "" {
+					blk = append(blk, kv{"description", v.Description})
+				}
+				blk = append(blk, kv{"base_url", v.BaseURL})
+				for _, line := range groupOps(ops, readOnly || core.LimitOf(ctx).ReadOnly) {
+					blk = append(blk, kv{line.method, line.text})
+				}
+				svcList = append(svcList, kv{v.Name, blk})
 			}
 			var waiting []string
 			if ps, err := e.S.SuggestedServices(core.Owner(ctx)); err == nil {
@@ -300,11 +301,11 @@ func newServer(e *core.Engine, o Options, readOnly bool) *mcp.Server {
 			}
 			switch {
 			case len(waiting) > 0:
-				return text(obj{{"services", out}, {"proposed_waiting_for_user", strings.Join(waiting, ", ")}}), nil, nil
-			case len(out) == 0:
-				return text(obj{{"services", out}, {"hint", "No services yet. If you know the API you need, propose it with suggest_service; the user sets it up in the sparekey UI."}}), nil, nil
+				return text(obj{{"services", svcList}, {"proposed_waiting_for_user", strings.Join(waiting, ", ")}}), nil, nil
+			case len(svcList) == 0:
+				return text(obj{{"hint", "No services yet. If you know the API you need, propose it with suggest_service; the user sets it up in the sparekey UI."}}), nil, nil
 			}
-			return text(out), nil, nil
+			return text(obj{{"services", svcList}, {"note", "Paths are what this caller may use now. Each method shows up to 5; '+N more' means search (with method=) lists the rest."}}), nil, nil
 		}))
 	mcp.AddTool(s, &mcp.Tool{Name: "search", Title: "Find endpoints", Description: "Find allowed operations. Filters are optional and take * wildcards. With just a service, small results list operations and large ones return path groups: pass a group as path to go down.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
