@@ -4,6 +4,8 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-16
+
 ### Security
 
 - File-URL fetches (`body_file`/`form_files` with an https URL) no longer reveal why a fetch failed. The agent picks the URL, so the old messages (the exact HTTP status, connection refused, DNS failure) were an SSRF scanner and status oracle, worse under `SPAREKEY_FILE_URLS=private` where fetches reach the LAN. Every non-200 and every network failure now gives one message; only the address guard, which fires on the URL before any connection, is still named.
@@ -82,6 +84,7 @@ First release, licensed under AGPL-3.0-only. Single admin user, bearer agent key
 - Docker image (amd64, arm64) and an example Kubernetes manifest.
 - Numbered, forward-only database migrations; a release refuses a database written by a newer one.
 
-[Unreleased]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/MenshikovDmitry/sparekey-mcp/releases/tag/v0.1.0
