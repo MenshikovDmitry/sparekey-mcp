@@ -4,6 +4,8 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-16
+
 ### Added
 - `SPAREKEY_OIDC_PROVIDER_NAME` and `SPAREKEY_OIDC_PROVIDER_ICON`: the sign-in button names your identity provider and shows its logo (**Sign in with Authentik**). 18 logos are built in (GitHub, Google, Microsoft, Apple, Okta, Auth0, Authentik, Keycloak, Authelia, GitLab and others); both are guessed from the issuer when unset.
 
@@ -120,7 +122,8 @@ First release, licensed under AGPL-3.0-only. Single admin user, bearer agent key
 - Docker image (amd64, arm64) and an example Kubernetes manifest.
 - Numbered, forward-only database migrations; a release refuses a database written by a newer one.
 
-[Unreleased]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.2.0...v0.3.0
