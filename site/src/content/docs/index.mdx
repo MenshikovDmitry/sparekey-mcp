@@ -20,6 +20,7 @@ hero:
 ---
 
 import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+import WorksWith from '../../components/WorksWith.astro';
 import { Image } from 'astro:assets';
 import diagram from '../../assets/how-it-works.svg';
 
@@ -33,30 +34,30 @@ import diagram from '../../assets/how-it-works.svg';
 
 <CardGrid>
 	<Card title="Agents never hold a token" icon="seti:lock">
-		Credentials are encrypted at rest, added on the server for each call, and redacted from every answer, even
-		when an API echoes them back.
+		Encrypted at rest, added on the server per call, redacted from every answer.
 	</Card>
-	<Card title="Default deny, approved by you" icon="approve-check">
-		The agent proposes the endpoints it needs. You allow them with a click. Every call is checked and written to
-		the audit log.
+	<Card title="Default deny" icon="approve-check">
+		The agent proposes endpoints. You allow them with a click. Every call is audited.
 	</Card>
 	<Card title="One MCP URL, any HTTP API" icon="puzzle">
-		Bearer, header, query, basic, OAuth2 client credentials or session login. No MCP server per app, and no proxy
-		settings or certificates on the agent's machine.
+		Bearer, header, query, basic, OAuth2 or session login. No MCP server per app.
 	</Card>
-	<Card title="Works from claude.ai and phones" icon="laptop">
-		Cloud apps sign in with OAuth. Claude Code, Codex, Cursor and scripts use an agent key.
+	<Card title="Cloud apps and local agents" icon="laptop">
+		OAuth for claude.ai and phones. Agent keys for Claude Code and scripts.
 	</Card>
 </CardGrid>
+
+## Works with
+
+<WorksWith />
+
+- Each one is from a real run. [Services](services/) has versions and untested recipes.
+- Any MCP client over streamable HTTP works. [Guides](agents/other-clients/) for ChatGPT, Codex, Cursor, VS Code, Windsurf, Gemini CLI.
 
 ## Start here
 
 <CardGrid>
 	<LinkCard title="Quick start" description="Docker Compose to your first approved call." href="start/quick-start/" />
-	<LinkCard title="Services" description="Recipes for apps people run, with the versions they were tested on." href="services/" />
-	<LinkCard title="Security" description="What sparekey protects, and what it does not." href="concepts/security/" />
+	<LinkCard title="Services" description="Per-app recipes: auth, rules, gotchas." href="services/" />
+	<LinkCard title="Security" description="What sparekey protects, and what it doesn't." href="concepts/security/" />
 </CardGrid>
-
-## Tested with
-
-Firefly III, Gitea, Manyfold, qBittorrent, Pi-hole, Portainer and Jellyfin, each from a real run. See [Services](services/) for versions and the recipes still waiting for a test.

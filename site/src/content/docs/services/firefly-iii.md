@@ -1,6 +1,6 @@
 ---
 title: Firefly III
-description: Let an agent read and categorise transactions in Firefly III without seeing your personal access token.
+description: Agent reads and categorises transactions in Firefly III, without your token.
 service: Firefly III
 auth: Bearer token
 spec: Firefly III API documentation (OpenAPI)
@@ -10,50 +10,37 @@ status: tested
 
 ## What you can do
 
-- Ask about spending: "What did I spend on groceries last month?"
-- Let an agent suggest or set categories on uncategorised transactions, one rule at a time.
-- Keep accounts, budgets and deletes out of reach.
+- *"What did I spend on groceries last month?"*
+- Categorise transactions, with one write rule.
 
 ## Before you start
 
-1. In Firefly III, open **Options > Profile > OAuth** and create a **Personal Access Token**. Copy it once.
-2. The token has your user's full rights. sparekey's rules are what limit the agent, so plan them before you allow any write.
-3. Your API base URL is `https://firefly.example.com/api`.
+- Firefly III > **Options > Profile > OAuth** > **Personal Access Token**.
+- It has your full rights and can't be scoped. The rules are the only lock.
 
 ## Add the service
 
 | setting | value |
 |---|---|
-| Name | `firefly` |
 | API base URL | `https://firefly.example.com/api` |
 | Auth | **Bearer token** |
-| Token | your personal access token |
 
-Under **Advanced**, check **private/LAN address** if Firefly III is on your network. Click **Save and check**.
-
-Import Firefly III's OpenAPI file under **API spec** if you have it: the agent then sees query parameters such as `start`, `end` and `limit`. A spec generated from routes alone may leave them out.
+Import Firefly III's OpenAPI file so the agent sees query params (`start`, `end`, `limit`).
 
 ## Suggested rules
 
-Read-only first:
-
 ```
-GET /v1/** → allow
-```
-
-To let the agent categorise transactions, add one write:
-
-```
-PUT /v1/transactions/{id} → allow
+GET /v1/**                  → allow
+PUT /v1/transactions/{id}   → allow   # to categorise
 ```
 
 ## Try it
 
-Ask your agent: *"List last month's transactions with no category, and suggest one for each."*
+*"List last month's uncategorised transactions and suggest a category for each."*
 
-It reads `GET /v1/transactions?start=2026-11-01&end=2026-11-30&limit=500`, and with `pick` it can keep the answer to the fields it needs.
+Read: `GET /v1/transactions?start=2026-11-01&end=2026-11-30&limit=500`
 
-To set a category, it sends:
+Write:
 
 ```json
 PUT /v1/transactions/{id}
@@ -67,16 +54,14 @@ PUT /v1/transactions/{id}
 
 ## Gotchas
 
-- **Group id, not journal id.** The `{id}` in `/v1/transactions/{id}` is the transaction group. Each split inside it has its own `transaction_journal_id`, which goes in the body.
-- **Splits.** A group can hold several splits. A pick such as `data.*.attributes.transactions.0` reads only the first, so check for more before you change one.
-- **`apply_rules: false`** stops Firefly III's own rules from rewriting the change you just made.
-- **Big answers.** `limit=500` on a busy month is large. sparekey cuts it to fit and gives the agent a handle to read the rest.
+- `{id}` is the **group** id. The split's `transaction_journal_id` goes in the body.
+- A group can hold several splits. `transactions.0` reads only the first.
+- `apply_rules: false` stops Firefly's own rules overwriting the change.
 
 ## Known limitations
 
-- An allowed `PUT /v1/transactions/{id}` can change any field of a transaction, not only the category. Review what the agent proposes before you allow it.
-- The personal access token can't be scoped in Firefly III, so the rules are the only lock.
+- An allowed `PUT` can change any field, not just the category.
 
 ## Remove it
 
-Delete the service under **Services**, then revoke the token in Firefly III under **Options > Profile > OAuth**.
+Delete the service, then revoke the token under **Options > Profile > OAuth**.

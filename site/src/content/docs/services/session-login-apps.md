@@ -1,6 +1,6 @@
 ---
 title: qBittorrent, Pi-hole, Portainer, Jellyfin
-description: Apps that only take a username and password. sparekey logs in for the agent and keeps the session to itself.
+description: Apps with only a username and password. sparekey logs in and keeps the session.
 service: qBittorrent, Pi-hole v6, Portainer, Jellyfin
 auth: Log in with username and password (session login)
 spec: optional; import the app's own OpenAPI file where it has one
@@ -8,54 +8,51 @@ tested: local containers with sparekey 0.3, 2026-12-16 (app versions not recorde
 status: tested
 ---
 
-Some apps have no API token, only a login. For these, pick **Log in with username and password** as the auth type. sparekey sends the login request, keeps the session in memory, sends it on every call and logs in again when it expires. The agent never sees the password or the session.
+- Auth: **Log in with username and password**.
+- sparekey logs in, keeps the session in memory, re-logs in when it expires.
+- The agent sees neither password nor session.
+- Portainer and Jellyfin also have API tokens. Prefer those.
 
-Prefer an API token where the app has one: Portainer and Jellyfin do. A session login holds the account's password.
+## Settings
 
-## Settings that work
-
-These were checked against local containers, including logging in again after the session was revoked. Adjust them for your version.
+Tested, including re-login after the session was revoked:
 
 | app | Login | Session from | Send it as |
 |---|---|---|---|
-| qBittorrent | `POST /api/v2/auth/login`, form `username={{username}}&password={{password}}` | cookie `SID` (`QBT_SID_<port>` in recent versions) | cookie of the same name; log in again on `403` |
+| qBittorrent | `POST /api/v2/auth/login`, form `username={{username}}&password={{password}}` | cookie `SID` (`QBT_SID_<port>` in recent versions) | same cookie; log in again on `403` |
 | Pi-hole v6 | `POST /api/auth`, JSON `{"password":"{{password}}"}` | JSON `session.sid` | header `X-FTL-SID` |
-| Portainer | `POST /api/auth`, JSON `{"username":"{{username}}","password":"{{password}}"}` | JSON `jwt` | header `Authorization: Bearer {{token}}`; log in again after 28000 s |
-| Jellyfin | `POST /Users/AuthenticateByName`, JSON `{"Username":"{{username}}","Pw":"{{password}}"}` | JSON `AccessToken` | header `Authorization: MediaBrowser Client="sparekey", Device="sparekey", DeviceId="sparekey-1", Version="1.0", Token="{{token}}"` |
+| Portainer | `POST /api/auth`, JSON `{"username":"{{username}}","password":"{{password}}"}` | JSON `jwt` | `Authorization: Bearer {{token}}`; log in again after 28000 s |
+| Jellyfin | `POST /Users/AuthenticateByName`, JSON `{"Username":"{{username}}","Pw":"{{password}}"}` | JSON `AccessToken` | `Authorization: MediaBrowser Client="sparekey", Device="sparekey", DeviceId="sparekey-1", Version="1.0", Token="{{token}}"` |
 
-Jellyfin also needs a login header: `Authorization: MediaBrowser Client="sparekey", Device="sparekey", DeviceId="sparekey-1", Version="1.0"`.
+Jellyfin login header: `Authorization: MediaBrowser Client="sparekey", Device="sparekey", DeviceId="sparekey-1", Version="1.0"`.
 
 ## Add the service
 
-1. Under **Services**, add the app with its base URL, for example `https://pihole.example.com`.
-2. Pick **Log in with username and password**, then fill **Login path**, **Login request**, **Login body**, **Session from**, **Send it as** and **Log in again** from the table.
-3. Enter the username and password.
-4. Tick **private/LAN address** for an app on your network. Click **Save and check**.
-
-Use a dedicated account with the least rights the app allows, not your admin login.
+1. Base URL, e.g. `https://pihole.example.com`.
+2. Fill **Login path**, **Login request**, **Login body**, **Session from**, **Send it as**, **Log in again** from the table.
+3. Username and password of a **dedicated, low-rights account**.
 
 ## Suggested rules
 
-The logins above were tested. These rules are starting points taken from each app's API docs, so check the paths against your version. Start read-only, for example:
+Starting points from each app's API docs (not tested):
 
-| app | rules |
+| app | read-only rules |
 |---|---|
-| qBittorrent | `GET /api/v2/torrents/info → allow`, `GET /api/v2/transfer/info → allow` |
-| Pi-hole v6 | `GET /api/stats/** → allow`, `GET /api/history/** → allow` |
-| Portainer | `GET /api/endpoints/** → allow`, `GET /api/stacks/** → allow` |
-| Jellyfin | `GET /Items/** → allow`, `GET /Sessions → allow` |
+| qBittorrent | `GET /api/v2/torrents/info`, `GET /api/v2/transfer/info` |
+| Pi-hole v6 | `GET /api/stats/**`, `GET /api/history/**` |
+| Portainer | `GET /api/endpoints/**`, `GET /api/stacks/**` |
+| Jellyfin | `GET /Items/**`, `GET /Sessions` |
 
 ## Gotchas
 
-- **The login path is always denied to agents,** whatever the rules say, so an agent can't log in as you with other details. That also means the login path can't be one the agent needs for normal calls.
-- **Session lifetime.** sparekey logs in again on `401` by default. Set the status (qBittorrent answers `403`) or a fixed lifetime (Portainer) where the app differs.
-- **qBittorrent's cookie name** changed to `QBT_SID_<port>` in recent versions. Check the `Set-Cookie` your version sends.
+- The login path is **always denied** to agents. It can't double as a normal API path.
+- Re-login is on `401` by default. qBittorrent needs `403`; Portainer a fixed lifetime.
+- Check qBittorrent's cookie name in its `Set-Cookie`.
 
 ## Known limitations
 
-- Rules match method and path only. On qBittorrent, actions such as delete are separate paths, so rules can tell them apart. Check this for any other app before you allow writes.
-- The password is stored encrypted like a token. Anyone who controls the sparekey host can still read it.
+- Anyone controlling the sparekey host can read the password.
 
 ## Remove it
 
-Delete the service under **Services**, then change the account's password or remove the account in the app.
+Delete the service, then change the password or remove the account.

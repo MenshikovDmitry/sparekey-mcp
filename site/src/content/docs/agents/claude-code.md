@@ -1,54 +1,43 @@
 ---
 title: Claude Code
-description: Connect Claude Code to sparekey with an agent key or OAuth sign-in.
+description: Connect Claude Code to sparekey with an agent key or OAuth.
 ---
 
-Claude Code runs on your machine, so it can reach a sparekey on `localhost` or your LAN. An agent key is the quickest way in.
+## Agent key (quickest)
 
-## With an agent key
+1. **Access** > create a key, e.g. `claude-code-laptop`.
+2. `export SPAREKEY_KEY='kh_...'` in `~/.zshrc` or `~/.bashrc`.
+3. `.mcp.json` (safe to commit):
 
-1. In the sparekey admin UI, open **Access** and create a key named after the client, for example `claude-code-laptop`. Copy it once.
-2. Put it in an environment variable, not in a file:
+```json
+{
+  "mcpServers": {
+    "sparekey": {
+      "type": "http",
+      "url": "http://localhost:8080/mcp",
+      "headers": { "Authorization": "Bearer ${SPAREKEY_KEY}" }
+    }
+  }
+}
+```
 
-   ```sh
-   export SPAREKEY_KEY='kh_...'   # add it to ~/.zshrc or ~/.bashrc
-   ```
+4. `claude mcp list` shows `sparekey` connected.
 
-3. Add sparekey to `.mcp.json` in your project. This file is safe to commit: the key stays in your environment.
+`401`? The variable is empty in the shell that started Claude Code. With a header set, it won't fall back to OAuth.
 
-   ```json
-   {
-     "mcpServers": {
-       "sparekey": {
-         "type": "http",
-         "url": "http://localhost:8080/mcp",
-         "headers": { "Authorization": "Bearer ${SPAREKEY_KEY}" }
-       }
-     }
-   }
-   ```
-
-   Use your https address instead of `localhost` when sparekey runs elsewhere.
-
-4. Run `claude mcp list`. It should list `sparekey` as connected. Then ask: *"List my sparekey services."*
-
-With an `Authorization` header set, Claude Code doesn't fall back to OAuth if the key is refused. A `401` usually means the variable is empty in the shell that started Claude Code.
-
-## With OAuth sign-in
-
-If sparekey has single sign-on set up, you can skip the key:
+## OAuth (with single sign-on)
 
 ```sh
 claude mcp add --transport http sparekey https://sparekey.example.com/mcp
 ```
 
-Then type `/mcp` in Claude Code, pick `sparekey` and sign in.
+Then `/mcp` > `sparekey` > sign in.
 
 ## Tips
 
-- **One key per machine or project.** Revoke one under **Access** without touching the others.
-- **Read-only keys** for agents that only need to look things up.
-- **Rotate** by creating a new key, updating `SPAREKEY_KEY`, checking the client, then revoking the old key. A revoked key fails at once with `401 invalid_token`.
-- **Let Claude Code do the set-up.** Ask it to add a service: it proposes one with `suggest_service`, and you paste the token in the UI. The [quick start](../../start/quick-start/) walks through it.
+- One key per machine or project.
+- Read-only keys for lookups.
+- **Rotate:** new key > update `SPAREKEY_KEY` > check > revoke old.
+- Let Claude Code add services with `suggest_service`. See the [quick start](../../start/quick-start/).
 
-Other ways to configure Claude Code, including managed policies, are in the [client guide](https://github.com/MenshikovDmitry/sparekey-mcp/blob/main/docs/quickstart.md).
+Managed policies and more: [client guide](https://github.com/MenshikovDmitry/sparekey-mcp/blob/main/docs/quickstart.md).

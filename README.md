@@ -42,6 +42,13 @@
 
 <p align="center"><img src="docs/how-it-works.svg" alt="Two ways in. Cloud apps such as claude.ai and ChatGPT sign in with OAuth through your identity provider; local and CLI agents such as Claude Code, Codex and Cursor send an agent key. sparekey checks the rules, adds the API token from its vault, redacts echoes and writes an audit log, then calls any HTTP API such as Gitea, Firefly III or GitHub. Credentials never leave sparekey and the APIs. You manage it in a browser." width="100%"></p>
 
+## Works with
+
+Each one from a real run:
+
+- **Agents:** Claude (claude.ai, Desktop, mobile), Claude Code. Any MCP client over streamable HTTP should work; [set-up guides](docs/quickstart.md) cover ChatGPT, Codex, Cursor, VS Code, Windsurf and Gemini CLI.
+- **Apps:** Gitea, Firefly III, Manyfold, qBittorrent, Pi-hole, Portainer, Jellyfin. Or any HTTP API with a token, a key, OAuth2 client credentials or a login.
+
 ## Quick start
 
 ```sh

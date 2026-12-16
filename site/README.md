@@ -13,6 +13,7 @@ npm run build     # static site in dist/, with search, llms.txt and a .md copy o
 
 ## Writing pages
 
+- Short and skimmable: lead with the point, then bullets, tables and code blocks. Paragraphs of two sentences at most.
 - Link between pages with relative links (`../security/`), so they work under any base path.
 - Use placeholder hosts such as `app.example.com`, never a real one.
 - Name buttons and menus exactly as the admin UI does, in bold.

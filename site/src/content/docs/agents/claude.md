@@ -1,39 +1,31 @@
 ---
 title: Claude (web, Desktop, mobile)
-description: Connect claude.ai, Claude Desktop and the Claude mobile apps to sparekey with OAuth sign-in, or bridge a local sparekey into Claude Desktop.
+description: Connect claude.ai, Claude Desktop and the Claude mobile apps to sparekey.
 ---
 
-Claude on the web, on the desktop and on your phone shares one list of connectors. Add sparekey once and it shows everywhere.
+Add sparekey once. It shows on the web, Desktop and phone.
 
-## Before you start
+## Needs
 
-Claude connects from Anthropic's cloud, not from your computer. So:
+- sparekey's MCP port (8080) on **public https**. Claude connects from Anthropic's cloud.
+- **Single sign-on** set up (`SPAREKEY_OIDC_*`) and `SPAREKEY_MCP_PUBLIC_URL` set. See the [README](https://github.com/MenshikovDmitry/sparekey-mcp#reference).
+- Keep the admin port (8081) private.
 
-- sparekey must be on a **public https address** for the MCP port (8080). A reverse proxy or a tunnel pointed at port 8080 only both work. Keep the admin port (8081) private.
-- **Sign-in through your identity provider** must be set up (`SPAREKEY_OIDC_*`), and `SPAREKEY_MCP_PUBLIC_URL` must be the https address Claude uses. See the [README](https://github.com/MenshikovDmitry/sparekey-mcp#reference) for the settings.
+Your real URL is under **Access > Connect a client**. Placeholder here: `https://sparekey.example.com/mcp`.
 
-Your sparekey shows its real MCP URL under **Access > Connect a client**. This page uses a placeholder:
+## Add it
 
-```
-https://sparekey.example.com/mcp
-```
+1. claude.ai or Desktop: **Customize > Connectors > Add custom connector**.
+2. Name `sparekey`, paste the URL, **Connect**.
+3. Sign in, pick the services Claude may use.
+4. Ask: *"List my sparekey services."*
 
-## Add the connector
+- **Team / Enterprise:** an Owner adds it under **Organization settings > Connectors**.
+- **Disconnect:** **Access > Disconnect**. Unused for 30 days disconnects too.
 
-1. In claude.ai or Claude Desktop, open **Customize > Connectors > Add custom connector**.
-2. Name it `sparekey` and paste your MCP URL.
-3. Click **Connect**, sign in to sparekey and pick which services Claude may use.
-4. Ask Claude: *"List my sparekey services."*
+## Desktop with a local sparekey
 
-The mobile apps pick up the connector once you've added it on the web or in Claude Desktop.
-
-On a Team or Enterprise plan, an Owner adds the connector under **Organization settings > Connectors**. Members then click **Connect** and sign in with their own sparekey account.
-
-To stop it, use **Access > Disconnect** in sparekey. An app that goes unused for 30 days is disconnected too.
-
-## Claude Desktop with a local sparekey
-
-If sparekey only runs on your computer or LAN, the connectors UI can't reach it. Bridge it with `mcp-remote` and an agent key in `claude_desktop_config.json` (macOS `~/Library/Application Support/Claude/`, Windows `%APPDATA%\Claude\`):
+Not public? Bridge it with `mcp-remote` in `claude_desktop_config.json`:
 
 ```json
 {
@@ -49,17 +41,17 @@ If sparekey only runs on your computer or LAN, the connectors UI can't reach it.
 }
 ```
 
-- Write `Authorization:${SPAREKEY_AUTH}` with no space. Claude Desktop and Windows split arguments on spaces.
-- Use `--allow-http` only for a plain-http local URL.
-- This file holds the key in plain text. Keep it out of backups you share, and make the key read-only if Claude only needs to read.
+- No space in `Authorization:${SPAREKEY_AUTH}` (Windows splits on spaces).
+- `--allow-http` only for plain-http local URLs.
+- The key sits in this file in plain text. Make it read-only if you can.
 
-## If it doesn't connect
+## Troubleshooting
 
 | you see | fix |
 |---|---|
-| Claude can't connect | Open `https://sparekey.example.com/.well-known/oauth-protected-resource` from your phone. If it doesn't load, sparekey isn't public yet, or `SPAREKEY_MCP_PUBLIC_URL` is wrong |
-| "This app can't sign in" | The page and sparekey's log say which check failed |
-| The agent says "denied" | Allow the endpoint in the UI, or let Claude propose it with `suggest_paths` |
-| Claude sees no services | **Access** > the app > **Edit access** |
+| can't connect | open `https://sparekey.example.com/.well-known/oauth-protected-resource` from your phone; if it fails, sparekey isn't public or the URL setting is wrong |
+| "This app can't sign in" | the page and sparekey's log say which check failed |
+| "denied" | allow it in the UI, or let Claude call `suggest_paths` |
+| no services | **Access** > the app > **Edit access** |
 
-More clients and troubleshooting are in the [client guide](https://github.com/MenshikovDmitry/sparekey-mcp/blob/main/docs/quickstart.md).
+More: [client guide](https://github.com/MenshikovDmitry/sparekey-mcp/blob/main/docs/quickstart.md).
