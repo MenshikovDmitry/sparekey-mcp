@@ -42,7 +42,7 @@ var consentTmpl = template.Must(template.New("c").Parse(head + `
 {{end}}<label><input type="checkbox" name="later" checked> Services I add later</label>
 </fieldset>
 <label class="ro"><input type="checkbox" name="read_only"> Read only (GET and HEAD calls)</label>
-<p class="mut">It calls APIs only where your rules allow and never sees their credentials. Disconnect it any time under Connected apps.</p>
+<p class="mut">It calls APIs only where your rules allow and never sees their credentials. Disconnect it or change its services any time under Access in sparekey.</p>
 <div class="row"><button class="pri" name="action" value="allow" autofocus>Allow</button><button name="action" value="deny">Cancel</button></div></form>
 </main></html>`))
 

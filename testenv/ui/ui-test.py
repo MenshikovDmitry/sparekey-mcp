@@ -7,6 +7,7 @@ an agent key in KEY for the suggestion step. Run with Playwright's image:
 import json, os, urllib.request
 from playwright.sync_api import sync_playwright
 B = "http://127.0.0.1:8081"
+URL = "input[placeholder='https://api.example.com/v1']"
 res = []
 def ok(name, cond, extra=""): res.append(("PASS " if cond else "FAIL ") + name + ("" if cond else "  " + str(extra)))
 
@@ -18,6 +19,8 @@ def suggest(service, paths, tool="suggest_paths", args=None):
         "Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
     return urllib.request.urlopen(rq).read().decode()
 
+import atexit
+atexit.register(lambda: print("\n".join(res)))
 with sync_playwright() as p:
     br = p.chromium.launch(); pg = br.new_page(viewport={"width": 1280, "height": 900})
     errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
@@ -38,14 +41,17 @@ with sync_playwright() as p:
     # the dead-simple path: URL + token
     pg.goto(B + "/#/service/new"); pg.wait_for_selector("input[placeholder='https://api.example.com/v1']")
     pg.fill("input[placeholder='https://api.example.com/v1']", "http://notes-api:9000")
-    pg.fill("input[placeholder='API token']", "dummy-notes-token-123")
+    ok("auth type visible on the add form", pg.is_visible("select[aria-label=Auth]"))
+    ok("host shown under the URL", "notes-api:9000" in pg.locator(".hint").first.inner_text())
+    pg.fill("input[aria-label=Token]", "dummy-notes-token-123")
     pg.fill("input[placeholder=firefly]", "notes-ui")
-    pg.click("button:has-text('Add service')")
+    shot("0-add-form", False)
+    pg.click("button:has-text('Save and check')")
     pg.wait_for_selector(".probe b", timeout=20000)
     ok("service created from URL + token", "/service/" in pg.url and not pg.url.endswith("/new"))
     ok("token sent as envelope, not in clear", bodies and all("dummy-notes-token-123" not in b and "envelope" in b for b in bodies), bodies)
     ok("connection checked on its own after create", pg.locator(".probe b").inner_text() == "Connected", pg.locator(".probe").inner_text())
-    ok("next-step panel shown for an empty service", pg.locator("text=let your agent propose").count() > 0)
+    ok("next-step panel shown for an empty service", pg.locator("text=ask your agent for the endpoints").count() > 0)
     pg.wait_for_selector(".probe button:has-text('Import it')", timeout=10000)
     ok("spec found after connecting", "Found an API description at /openapi.json" in pg.locator(".probe").inner_text(), pg.locator(".probe").inner_text())
     ok("paths tried are behind a details toggle", pg.locator(".probe details").count() == 1 and pg.locator(".probe details").get_attribute("open") is None)
@@ -53,20 +59,26 @@ with sync_playwright() as p:
     pg.click(".probe button:has-text('Import it')"); pg.wait_for_timeout(1200)
     ok("found spec imported", len(pg.request.get(B + "/api/services/" + pg.url.split("/service/")[1] + "/tree").json().get("ops") or []) >= 8)
     sid = pg.url.split("/service/")[1]
-    pg.click("summary:has-text('Settings')")
+    pg.click("summary:has-text('Settings')"); pg.click("summary:has-text('Advanced')")
     pg.check("label:has-text('agents may send files from URLs') input")
     pg.fill("input[placeholder^='any type']", "image/*, model/stl")
-    pg.click("button:has-text('Save settings')"); pg.wait_for_timeout(800)
+    pg.fill("[aria-label='Default headers']", "Accept: application/vnd.notes+json\nx-tenant: one")
+    pg.locator("button:has-text('Save settings')").scroll_into_view_if_needed(); y0 = pg.evaluate("window.scrollY")
+    pg.click("button:has-text('Save settings')"); pg.wait_for_timeout(1000)
+    ok("saving settings keeps the scroll position", abs(pg.evaluate("window.scrollY") - y0) < 40, (y0, pg.evaluate("window.scrollY")))
     sv = pg.request.get(B + "/api/services/" + sid + "/tree").json()["service"]
     ok("file settings saved from the service form", sv["file_urls"] is True and sv["file_types"] == "image/*, model/stl", sv)
+    ok("default headers saved, names canonical", sv["default_headers"] == ["Accept: application/vnd.notes+json", "X-Tenant: one"], sv["default_headers"])
+    bad = pg.request.put(B + "/api/services/" + sid, data={**sv, "default_headers": ["Authorization: Bearer x"]})
+    ok("a credential header is refused as a default header", bad.status == 400, bad.status)
     # a base URL missing the version: one click fixes it
     for sv in pg.request.get(B + "/api/services").json():
         if sv["name"] == "notes-api-base": pg.request.delete(B + "/api/services/" + sv["id"])
     pg.goto(B + "/#/service/new"); pg.wait_for_selector("input[placeholder='https://api.example.com/v1']")
     pg.fill("input[placeholder='https://api.example.com/v1']", "http://notes-api:9000/api")
-    pg.fill("input[placeholder='API token']", "dummy-notes-token-123")
+    pg.fill("input[aria-label=Token]", "dummy-notes-token-123")
     pg.fill("input[placeholder=firefly]", "notes-api-base")
-    pg.click("button:has-text('Add service')")
+    pg.click("button:has-text('Save and check')")
     pg.wait_for_selector(".probe button:has-text('as the base URL')", timeout=20000)
     ok("base fix offered", "Use http://notes-api:9000/api/v1 as the base URL" in pg.locator(".probe").inner_text(), pg.locator(".probe").inner_text())
     shot("2b-base-fix")
@@ -76,30 +88,44 @@ with sync_playwright() as p:
     pg.click("button:has-text('Check connection')"); pg.wait_for_selector(".probe b:has-text('Connected')", timeout=20000)
     ok("connected after the fix", True)
     pg.request.delete(B + "/api/services/" + fixed["id"])
-    # OAuth2 client credentials: token settings in the form, ID and secret on the service page
+    # OAuth2 client credentials: everything on the add form, one button
     for sv in pg.request.get(B + "/api/services").json():
-        if sv["name"] == "cc-ui": pg.request.delete(B + "/api/services/" + sv["id"])
-    pg.goto(B + "/#/service/new"); pg.wait_for_selector("input[placeholder='https://api.example.com/v1']")
-    pg.fill("input[placeholder='https://api.example.com/v1']", "http://notes-api:9000")
+        if sv["name"] in ("cc-ui", "basic-ui"): pg.request.delete(B + "/api/services/" + sv["id"])
+    pg.goto(B + "/#/service/new"); pg.wait_for_selector(URL)
+    pg.fill(URL, "http://notes-api:9000")
     pg.fill("input[placeholder=firefly]", "cc-ui")
-    pg.click("summary:has-text('More options')")
-    pg.select_option("select:has(option[value=oauth2])", "oauth2")
-    ok("oauth2 hides the token box", not pg.is_visible("input[placeholder='API token']"))
-    pg.fill("input[placeholder='https://idp.example.com/oauth/token']", "http://notes-api:9000/oauth/token")
-    pg.fill("input[placeholder^='e.g. read write']", "read  write")
-    pg.click("button:has-text('Add service')")
-    pg.wait_for_selector("input[placeholder=client_secret]", timeout=10000)
+    pg.select_option("select[aria-label=Auth]", "oauth2")
+    ok("oauth2 asks for client ID and secret, no token", pg.is_visible("input[aria-label='Client ID']") and pg.is_visible("input[aria-label='Client secret']") and not pg.is_visible("input[aria-label=Token]"))
+    pg.fill("input[placeholder='https://api.example.com/oauth/token']", "http://notes-api:9000/oauth/token")
+    pg.fill("input[placeholder^='leave empty']", "read  write")
     bodies.clear()
-    pg.fill("input[placeholder=client_id]", "dummy-ui-client-id")
-    pg.locator("input[placeholder=client_id] ~ button:has-text('Set')").click(); pg.wait_for_selector("input[placeholder=client_secret]")
-    pg.wait_for_timeout(600)
-    pg.fill("input[placeholder=client_secret]", "dummy-ui-client-secret")
-    pg.locator("input[placeholder=client_secret] ~ button:has-text('Set')").click(); pg.wait_for_timeout(800)
+    pg.fill("input[aria-label='Client ID']", "dummy-ui-client-id")
+    pg.fill("input[aria-label='Client secret']", "dummy-ui-client-secret")
+    shot("2d-oauth2-form", False)
+    pg.click("button:has-text('Save and check')")
+    pg.wait_for_selector(".probe b", timeout=20000)
     cc = [x for x in pg.request.get(B + "/api/services").json() if x["name"] == "cc-ui"][0]
     ok("oauth2 service saved with token settings", cc["auth_type"] == "oauth2" and cc["token_url"] == "http://notes-api:9000/oauth/token" and cc["token_scope"] == "read write" and cc["token_auth"] == "basic", cc)
-    ok("client ID and secret stored, sent sealed", sorted(cc["secrets_set"]) == ["client_id", "client_secret"] and bodies and all("dummy-ui-client" not in b for b in bodies), (cc, bodies))
-    pg.click("button:has-text('Check connection')"); pg.wait_for_timeout(2500)
+    ok("client ID and secret stored from the add form, sent sealed", sorted(cc["secrets_set"]) == ["client_id", "client_secret"] and len(bodies) == 2 and all("dummy-ui-client" not in b for b in bodies), (cc, bodies))
     ok("token failure explained in the check", "access token" in pg.locator(".probe").inner_text(), pg.locator(".probe").inner_text())
+    shot("2c-oauth2")
+    # Basic auth: username and password both kept (the old form dropped them)
+    pg.goto(B + "/#/service/new"); pg.wait_for_selector(URL)
+    pg.fill(URL, "http://notes-api:9000"); pg.fill("input[placeholder=firefly]", "basic-ui")
+    pg.select_option("select[aria-label=Auth]", "basic")
+    pg.fill("input[aria-label=Username]", "dummy-basic-user"); pg.fill("input[aria-label=Password]", "dummy-basic-pass")
+    pg.click("button:has-text('Save and check')"); pg.wait_for_selector(".probe b", timeout=20000)
+    ba = [x for x in pg.request.get(B + "/api/services").json() if x["name"] == "basic-ui"][0]
+    ok("basic auth: username and password stored from the add form", sorted(ba["secrets_set"]) == ["password", "username"], ba)
+    # replace one field on the service page: no reload, no jump, check runs
+    pg.click("summary:has-text('Replace credential')")
+    pg.evaluate("window.scrollTo(0, document.body.scrollHeight)"); y0 = pg.evaluate("window.scrollY")
+    pg.fill("input[aria-label=Password]", "dummy-basic-pass-2")
+    pg.locator(".panel:has-text('Credential and connection') button:has-text('Save and check')").click()
+    pg.wait_for_timeout(2500)
+    ok("credential replaced in place, page did not jump", abs(pg.evaluate("window.scrollY") - y0) < 40 and pg.input_value("input[aria-label=Password]") == "", (y0, pg.evaluate("window.scrollY")))
+    ok("check ran after saving", pg.locator(".probe b").count() > 0)
+    pg.request.delete(B + "/api/services/" + ba["id"])
     # An agent proposes a whole service; the review link opens a prefilled form, and
     # nothing changes until the signed-in user presses Add service.
     for sv in pg.request.get(B + "/api/services").json():
@@ -107,23 +133,28 @@ with sync_playwright() as p:
     for x in pg.request.get(B + "/api/service-suggestions").json():
         if x["name"] == "kuma-ui": pg.request.post(B + f"/api/service-suggestions/{x['id']}/decline")
     out = suggest("", [], "suggest_service", {"name": "kuma-ui", "base_url": "http://notes-api:9000", "auth_type": "session", "note": "log in with the admin user",
+                                              "default_headers": ["accept: application/json"],
+                                              "login": {"method": "POST", "path": "/auth/login", "body": '{"user":"{{username}}","pass":"{{password}}"}', "body_type": "json",
+                                                        "token_from": "json", "token_key": "data.token", "send_as": "header", "send_name": "Authorization", "send_value": "Bearer {{token}}"},
                                               "paths": [{"method": "GET", "path": "/notes"}, {"method": "POST", "path": "/auth/login"}]})
+    bad = suggest("", [], "suggest_service", {"name": "bad-ui", "base_url": "http://notes-api:9000", "auth_type": "bearer", "default_headers": ["Authorization: Bearer leak"]})
+    ok("suggest_service refuses a credential in default headers", '"isError":true' in bad, bad[:300])
     import re
     m = re.search(r"review_url: (\S+)", json.loads(out)["result"]["content"][0]["text"])
     ok("suggest_service answers with a review link", m and "/#/proposal/" in m.group(1), out[:400])
     pg.goto(B + "/#/services"); pg.wait_for_selector("text=Proposed by your agents", timeout=8000); shot("8-proposals", False)
     ok("proposal listed on the services page", pg.locator(".panel:has-text('Proposed by your agents') >> text=kuma-ui").count() > 0)
-    pg.goto(m.group(1).replace("http://127.0.0.1:8081", B)); pg.wait_for_selector("text=Check the base URL", timeout=8000)
-    ok("review link opens a prefilled form", pg.input_value("input[placeholder='https://api.example.com/v1']") == "http://notes-api:9000" and pg.input_value("input[placeholder=firefly]") == "kuma-ui")
+    pg.goto(m.group(1).replace("http://127.0.0.1:8081", B)); pg.wait_for_selector("text=Proposed by", timeout=8000)
+    ok("review link opens a prefilled form", pg.input_value(URL) == "http://notes-api:9000" and pg.input_value("input[placeholder=firefly]") == "kuma-ui")
     ok("opening the link changes nothing", any(x["name"] == "kuma-ui" for x in pg.request.get(B + "/api/service-suggestions").json()))
-    ok("session login fields shown", pg.is_visible("[aria-label='login path']") and not pg.is_visible("input[placeholder='API token']"))
-    pg.fill("[aria-label='login path']", "/auth/login")
-    pg.fill("[aria-label='login body']", '{"user":"{{username}}","pass":"{{password}}"}')
-    pg.fill("[aria-label='login token_key']", "data.token")
-    pg.fill("[aria-label='login send_value']", "Bearer {{token}}")
-    pg.fill("[aria-label='login send_name']", "Authorization"); shot("9-session-form")
-    pg.click("button:has-text('Add service')")
-    try: pg.wait_for_selector("input[placeholder=password]", timeout=10000)
+    ok("agent's login prefilled, only secrets asked", pg.input_value("[aria-label='login path']") == "/auth/login" and pg.input_value("[aria-label='login token_key']") == "data.token"
+       and pg.input_value("[aria-label='Default headers']") == "Accept: application/json" and pg.is_visible("input[aria-label=Password]") and not pg.is_visible("[aria-label='login body']"))
+    ok("first secret field focused", pg.evaluate("document.activeElement.getAttribute('aria-label')") == "Username")
+    bodies.clear()
+    pg.fill("input[aria-label=Username]", "dummy-ui-user"); pg.fill("input[aria-label=Password]", "dummy-ui-pass")
+    shot("9-session-form")
+    pg.click("button:has-text('Save and check')")
+    try: pg.wait_for_selector(".probe b", timeout=20000)
     except Exception: print("toast:", pg.locator("#toast").inner_text(), pg.url); raise
     kuma = [x for x in pg.request.get(B + "/api/services").json() if x["name"] == "kuma-ui"]
     lg = (kuma[0].get("login") or {}) if kuma else {}
@@ -131,17 +162,11 @@ with sync_playwright() as p:
     queued = [(x["method"], x["path"]) for x in pg.request.get(B + f"/api/services/{kuma[0]['id']}/tree").json()["suggested"]]
     ok("proposal closed, its paths queued, login path left out",
        not any(x["name"] == "kuma-ui" for x in pg.request.get(B + "/api/service-suggestions").json()) and queued == [("GET", "/notes")], queued)
-    bodies.clear()
-    pg.fill("input[placeholder=username]", "dummy-ui-user")
-    pg.locator("input[placeholder=username] ~ button:has-text('Set')").click(); pg.wait_for_selector("input[placeholder=password]"); pg.wait_for_timeout(600)
-    pg.fill("input[placeholder=password]", "dummy-ui-pass")
-    pg.locator("input[placeholder=password] ~ button:has-text('Set')").click(); pg.wait_for_timeout(800)
     k = [x for x in pg.request.get(B + "/api/services").json() if x["name"] == "kuma-ui"][0]
     ok("username and password stored, sent sealed", sorted(k["secrets_set"]) == ["password", "username"] and bodies and all("dummy-ui-" not in b for b in bodies), (k, bodies))
-    pg.click("button:has-text('Check connection')"); pg.wait_for_timeout(2500); shot("10-session-check")
+    pg.wait_for_timeout(2500); shot("10-session-check")
     ok("login failure explained in the check", "could not log in" in pg.locator(".probe").inner_text(), pg.locator(".probe").inner_text())
     pg.request.delete(B + "/api/services/" + k["id"])
-    shot("2c-oauth2")
     pg.request.delete(B + "/api/services/" + cc["id"])
     pg.goto(B + "/#/service/" + [x for x in pg.request.get(B + "/api/services").json() if x["name"] == "notes-ui"][0]["id"]); pg.wait_for_timeout(800)
     shot("2-new-service")
@@ -175,8 +200,16 @@ with sync_playwright() as p:
     t = pg.request.get(B + f"/api/services/{sid}/tree").json()
     ok("tree has spec ops", len(t.get("ops") or []) >= 8)
     pg.click("button:has-text('Expand all')"); pg.wait_for_timeout(300); shot("4-rules-tree")
-    pg.goto(B + "/#/keys"); pg.wait_for_timeout(2600); shot("5-keys")
-    ok("keys shown as cards", pg.locator(".card").count() > 0)
+    pg.select_option("select[aria-label=Presets]", "read"); pg.wait_for_timeout(300)
+    ok("preset asks first, then leaves unsaved changes", pg.locator(".savebar").count() == 1 and pg.is_enabled("button:has-text('Save rules')"))
+    shot("4b-rules-dirty", False)
+    pg.goto(B + "/#/service/" + sid); pg.wait_for_timeout(800)  # drop the preset
+    # the agent calls an allowed path, so usage and audit have something to show
+    got = suggest("", [], "http_get", {"service": "notes-ui", "path": "/notes"})
+    ok("agent call goes through", '"isError":true' not in got, got[:300])
+    pg.goto(B + "/#/keys"); pg.wait_for_selector("table.access", timeout=5000); pg.wait_for_timeout(800); shot("5-access")
+    ok("old keys link lands on Access", pg.url.endswith("#/access"))
+    ok("keys listed in the access table", pg.locator("table.access tbody tr").count() > 0)
     # a new key shows the copy-once box and the Connect a client panel
     pg.fill("input[aria-label='Key name']", "ui-connect-test"); pg.click("button:has-text('Create key')")
     pg.wait_for_selector(".newkey .connect", timeout=5000)
@@ -194,14 +227,39 @@ with sync_playwright() as p:
     shot("5b-connect", False)
     for k in pg.request.get(B + "/api/keys").json():
         if k["name"] == "ui-connect-test": pg.request.delete(B + "/api/keys/" + k["id"])
-    # read-only switch on a key
-    pg.goto(B + "/#/keys"); pg.wait_for_timeout(1500)
+    # one access editor: make a key read only and limited to notes-ui
+    pg.request.post(B + "/api/keys", data={"name": "ui-access-test"})
+    pg.goto(B + "/#/access"); pg.reload(); pg.wait_for_selector("text=ui-access-test")
+    row = pg.locator("table.access tr:has-text('ui-access-test')")
+    row.locator("button:has-text('Edit access')").click(); pg.wait_for_selector(".editor")
+    ed = pg.locator(".editor")
+    ed.locator("label:has-text('All services') input").uncheck()
+    ok("unticking all keeps today's services ticked", ed.locator(".svcs input:checked").count() == ed.locator(".svcs input").count())
+    for b in ed.locator(".svcs input").all(): b.uncheck()
+    ed.locator("label:has-text('notes-ui') input").check()
+    ed.locator("label:has-text('Read only') input").check(); shot("5c-access-edit", False)
+    ed.locator("button:has-text('Save access')").click(); pg.wait_for_timeout(800)
+    kk = [k for k in pg.request.get(B + "/api/keys").json() if k["name"] == "ui-access-test"][0]
+    ok("key access edited: one service, read only", not kk["all_services"] and kk["services"] == [sid] and kk["read_only"], kk)
+    pg.request.delete(B + "/api/keys/" + kk["id"])
+    # admin: pause new app sign-ins and resume
+    if pg.locator("summary:has-text('App sign-in')").count():
+        pg.click("summary:has-text('App sign-in')")
+        if pg.locator("button:has-text('Pause new sign-ins')").count():
+            pg.click("button:has-text('Pause new sign-ins')"); pg.wait_for_timeout(800)
+            ok("sign-ins paused", pg.request.get(B + "/api/oauth").json()["paused"] is True)
+            pg.click("summary:has-text('App sign-in')"); pg.click("button:has-text('Resume')"); pg.wait_for_timeout(800)
+            ok("sign-ins resumed", pg.request.get(B + "/api/oauth").json()["paused"] is False)
     pg.goto(B + "/#/usage"); pg.wait_for_timeout(600); pg.click(".seg button:has-text('24h')"); pg.wait_for_timeout(900); shot("6-usage")
     ok("usage chart and gauge render", pg.locator("svg.chart").count() == 1 and pg.locator("svg.ring").count() >= 1)
     u = pg.request.get(B + "/api/usage?range=24h").json()
     ok("usage counts calls and output size", u["allow"] > 0 and u["out_bytes"] > 0 and u["raw_bytes"] > 0, {k: u[k] for k in ("allow", "raw_bytes", "out_bytes")})
     pg.goto(B + "/#/audit"); pg.wait_for_timeout(800); shot("7-audit", False)
     ok("audit page renders", pg.locator("table").count() > 0)
+    tall = pg.evaluate("Math.max(...[...document.querySelectorAll('table.audit tbody tr')].map(r => r.getBoundingClientRect().height))")
+    ok("audit rows stay one line", tall < 48, tall)
+    pg.locator("table.audit tbody tr.call").first.click(); pg.wait_for_timeout(200)
+    ok("clicking a row shows its full text", pg.locator("table.audit tr.more").count() == 1)
     pg.request.delete(B + "/api/services/" + sid)
     br.close()
-print("\n".join(res)); print("page errors:", errs); print("CSP violations:", csp)
+print("page errors:", errs); print("CSP violations:", csp)

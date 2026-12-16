@@ -181,7 +181,7 @@ Then, whichever you chose: open the admin UI (http://localhost:8081 for Compose 
 
 ### Connecting clients
 
-See [docs/quickstart.md](docs/quickstart.md), or **Agent keys > Connect a client** in the UI.
+See [docs/quickstart.md](docs/quickstart.md), or **Access > Connect a client** in the UI.
 
 **No MCP proxy or gateway is needed.** claude.ai and ChatGPT connect straight to `https://<your-host>/mcp` and sign in with sparekey's own OAuth (set `SPAREKEY_MCP_PUBLIC_URL`); local agents use an agent key. A gateway such as MetaMCP still works if you already run one: add sparekey as a Streamable HTTP server with one agent key per gateway namespace.
 
@@ -205,7 +205,7 @@ Give clients `<SPAREKEY_MCP_PUBLIC_URL>/mcp`. claude.ai and ChatGPT need https a
 
 ### Per-key limits
 
-A key sees every service unless you limit it (**Agent keys** → the key's service list), where you can also make it read only: it then gets no write tools and only GET and HEAD calls go through. On a service page, **Per-key limits** narrows one key further: its deny rules block, and once it has allow rules there, only those paths get through. The service rules stay the ceiling, so a key rule never allows more. A suggestion records the key that made it; if the service already allows the path, you can allow it for that key only. Per-key rules apply to `kh_` keys. An OAuth app gets the services and read-only choice picked on its consent page.
+A key sees every service unless you limit it (**Access** → **Edit access**; the same for apps), where you can also make it read only: it then gets no write tools and only GET and HEAD calls go through. On a service page, **Per-key limits** narrows one key further: its deny rules block, and once it has allow rules there, only those paths get through. The service rules stay the ceiling, so a key rule never allows more. A suggestion records the key that made it; if the service already allows the path, you can allow it for that key only. Per-key rules apply to `kh_` keys. An OAuth app gets the services and read-only choice picked on its consent page.
 
 ## Configuration
 
