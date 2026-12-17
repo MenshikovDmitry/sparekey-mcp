@@ -438,6 +438,11 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 		if resp.Redacted {
 			res = append(res, kv{"redacted", true})
 		}
+		if resp.Status >= 200 && resp.Status < 300 && isHTML(ct) && !acceptsHTML(ctx, e, in) {
+			// Many APIs answer a missing Accept with their web UI: a 200 that
+			// is no data, easy to misread as an empty or odd result.
+			res = append(res, kv{"warning", "The API sent a web page (HTML), not data. It may need an Accept header such as application/json; the user can set a default Accept header on the service in sparekey, or send Accept yourself."})
+		}
 		if resp.Raw != nil {
 			return binaryResult(e, kid, in, resp, res, errAt)
 		}
@@ -550,6 +555,33 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 		return errResult(out)
 	}
 	return raw(out)
+}
+
+// isHTML reports whether a Content-Type is a web page.
+func isHTML(ct string) bool {
+	mt, _, _ := strings.Cut(strings.ToLower(ct), ";")
+	mt = strings.TrimSpace(mt)
+	return mt == "text/html" || mt == "application/xhtml+xml"
+}
+
+// acceptsHTML reports whether the call asked for HTML: the agent's Accept,
+// or else the service's default one.
+func acceptsHTML(ctx context.Context, e *core.Engine, in httpIn) bool {
+	for k, v := range in.Headers {
+		if strings.EqualFold(k, "Accept") {
+			return strings.Contains(strings.ToLower(v), "html")
+		}
+	}
+	svc, err := e.Service(ctx, in.Service)
+	if err != nil || svc == nil {
+		return false
+	}
+	for _, hl := range svc.DefaultHeaders {
+		if k, v, ok := strings.Cut(hl, ":"); ok && strings.EqualFold(strings.TrimSpace(k), "Accept") {
+			return strings.Contains(strings.ToLower(v), "html")
+		}
+	}
+	return false
 }
 
 // htmlErrorPage reports an error answer that is a whole HTML page.
