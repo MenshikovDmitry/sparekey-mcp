@@ -4,6 +4,8 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-17
+
 ### Added
 - Guide for AI agents setting sparekey up for someone (**For AI agents** in the docs, linked from the README top and `llms.txt`): the user signs in, adds sparekey to their agent and pastes a key; the agent does the rest.
 - `key_help` and `key_url` on `suggest_service`: where the user gets the key, shown next to the key box on the proposal (marked as the agent's words).
@@ -16,6 +18,7 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 - The "needs approval" browser notification has **Allow** and **Open** buttons (Chrome, Edge, Firefox 152+; Safari shows a plain notification) and stays on screen until answered. **Allow** shows only when the notification shows the whole call. Signed out, it opens sparekey.
 - **Always allow** on a waiting call: approves it and adds an allow rule for that method and path. Not offered when an agent key's own rule asks for it.
 - A request body cut at 600 characters on **Approvals** is marked **truncated**, with **Show all**.
+- **Ignore** on suggested endpoints (each row, **Ignore selected**, **Ignore all**) and on proposed services: takes it off the list with no rule and no 7-day block, so the agent can suggest it again any time.
 
 ### Changed
 - Changes (POST, PUT, PATCH, DELETE) from **Suggested endpoints** default to **ask**, so each call needs your OK. The admin API takes `effect: "ask" | "allow"` for every item, or `writes` for changes only (default ask).
@@ -179,7 +182,8 @@ First release, licensed under AGPL-3.0-only. Single admin user, bearer agent key
 - Docker image (amd64, arm64) and an example Kubernetes manifest.
 - Numbered, forward-only database migrations; a release refuses a database written by a newer one.
 
-[Unreleased]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.4.0...v0.4.1

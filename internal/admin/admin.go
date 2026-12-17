@@ -244,10 +244,12 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/services/{id}/probe-plan", s.probePlan)
 	api.HandleFunc("POST /api/services/{id}/probe", s.probe)
 	api.HandleFunc("POST /api/services/{id}/suggested/approve", s.approveSuggested)
-	api.HandleFunc("POST /api/services/{id}/suggested/dismiss", s.dismissSuggested)
+	api.HandleFunc("POST /api/services/{id}/suggested/dismiss", s.dropSuggested(true))
+	api.HandleFunc("POST /api/services/{id}/suggested/ignore", s.dropSuggested(false))
 	api.HandleFunc("GET /api/service-suggestions", s.listServiceSuggestions)
 	api.HandleFunc("POST /api/service-suggestions/{id}/accept", s.acceptServiceSuggestion)
 	api.HandleFunc("POST /api/service-suggestions/{id}/decline", s.declineServiceSuggestion)
+	api.HandleFunc("POST /api/service-suggestions/{id}/ignore", s.ignoreServiceSuggestion)
 	api.HandleFunc("GET /api/service-suggestions/declined", s.listDeclinedServices)
 	api.HandleFunc("POST /api/service-suggestions/{id}/restore", s.restoreServiceSuggestion)
 	api.HandleFunc("POST /api/services/{id}/declined/allow", s.allowDeclined)
@@ -958,6 +960,18 @@ func (s *Server) declineServiceSuggestion(w http.ResponseWriter, r *http.Request
 	}
 }
 
+// ignoreServiceSuggestion drops a proposal as if it was never made: no
+// decline is kept, so the agent may propose it again any time.
+func (s *Server) ignoreServiceSuggestion(w http.ResponseWriter, r *http.Request) {
+	if x := s.serviceSuggestion(w, r); x != nil {
+		if err := s.E.S.DeleteSuggestedService(s.owner(r), x.ID); err != nil {
+			fail(w, 500, err)
+			return
+		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	}
+}
+
 func (s *Server) listDeclinedServices(w http.ResponseWriter, r *http.Request) {
 	list, err := s.E.S.DeclinedServices(s.owner(r))
 	if err != nil {
@@ -1298,32 +1312,39 @@ func (s *Server) approveSuggested(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]int{"approved": len(in.Items)})
 }
 
-func (s *Server) dismissSuggested(w http.ResponseWriter, r *http.Request) {
-	v := s.svc(w, r)
-	if v == nil {
-		return
+// dropSuggested takes suggestions off the review list. Declining also
+// remembers them for DeclinedFor, so the agent can't propose them again
+// meanwhile; ignoring drops them as if they were never made.
+func (s *Server) dropSuggested(decline bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		v := s.svc(w, r)
+		if v == nil {
+			return
+		}
+		var in suggestedReq
+		if err := readJSON(r, &in); err != nil {
+			fail(w, 400, err)
+			return
+		}
+		items := in.Items
+		if in.All {
+			items = nil
+		} else if len(items) == 0 {
+			fail(w, 400, errors.New("items or all required"))
+			return
+		}
+		if decline {
+			if err := s.E.S.Decline(v.ID, items); err != nil {
+				fail(w, 500, err)
+				return
+			}
+		}
+		if err := s.E.S.RemoveSuggested(v.ID, items); err != nil {
+			fail(w, 500, err)
+			return
+		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
 	}
-	var in suggestedReq
-	if err := readJSON(r, &in); err != nil {
-		fail(w, 400, err)
-		return
-	}
-	items := in.Items
-	if in.All {
-		items = nil
-	} else if len(items) == 0 {
-		fail(w, 400, errors.New("items or all required"))
-		return
-	}
-	if err := s.E.S.Decline(v.ID, items); err != nil {
-		fail(w, 500, err)
-		return
-	}
-	if err := s.E.S.RemoveSuggested(v.ID, items); err != nil {
-		fail(w, 500, err)
-		return
-	}
-	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
 // probePlan lists the GETs "Test connection" may make, in order.

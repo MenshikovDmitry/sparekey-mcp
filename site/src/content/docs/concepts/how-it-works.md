@@ -49,7 +49,7 @@ Nobody reads a stored token back, you included. You can only replace it.
 | tool | proposes | you |
 |---|---|---|
 | `suggest_service` | a whole API: URL, auth, endpoints | paste the secret, **Save and check** |
-| `suggest_paths` | endpoints not yet allowed | **Allow** / **Decline** under **Suggested endpoints** |
+| `suggest_paths` | endpoints not yet allowed | **Allow** / **Ask** / **Decline** / **Ignore** under **Suggested endpoints** |
 | a denied call | shows as "tried" in the rules tree | allow with one click |
 
 Each proposal can carry a **purpose**: what the agent needs it for, in plain words. You read it while reviewing; an allowed path keeps it on its rule (hover **ⓘ** in Rules, **✎** to edit).

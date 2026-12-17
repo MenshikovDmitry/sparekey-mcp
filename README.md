@@ -33,7 +33,7 @@
 <p align="center"><img src="docs/screenshots/service.webp" alt="A service in sparekey: endpoints an agent suggested wait for approval above the rules tree" width="100%"></p>
 
 > [!WARNING]
-> Early and moving fast (0.x): settings, tools and the database schema change between releases, and the database only migrates forward. Pin a version (for example `0.5.1`), back up `/data` before upgrading, and don't track `latest`.
+> Early and moving fast (0.x): settings, tools and the database schema change between releases, and the database only migrates forward. Pin a version (for example `0.6.0`), back up `/data` before upgrading, and don't track `latest`.
 
 ## Why sparekey
 
@@ -59,13 +59,13 @@ Recipes for each app, with versions: [docs site](https://menshikovdmitry.github.
 
 ```sh
 mkdir -p sparekey/secrets && cd sparekey
-docker run --rm ghcr.io/menshikovdmitry/sparekey-mcp:0.5.1 genkey > secrets/master_key
+docker run --rm ghcr.io/menshikovdmitry/sparekey-mcp:0.6.0 genkey > secrets/master_key
 printf 'a-long-admin-password' > secrets/admin_password
 docker run -d --name sparekey \
   -v sparekey-data:/data -v $PWD/secrets:/run/secrets:ro \
   -e SPAREKEY_MASTER_KEY_FILE=/run/secrets/master_key \
   -e SPAREKEY_ADMIN_PASSWORD_FILE=/run/secrets/admin_password \
-  -p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081 ghcr.io/menshikovdmitry/sparekey-mcp:0.5.1
+  -p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081 ghcr.io/menshikovdmitry/sparekey-mcp:0.6.0
 ```
 
 1. Open **http://localhost:8081** and log in as `admin`.
@@ -102,7 +102,7 @@ All three use the same image. Pin a release tag; see Versioning below.
 - **Docker Compose:** [`deploy/compose/compose.yaml`](deploy/compose/compose.yaml) runs it non-root with a read-only root filesystem, no capabilities and both ports on localhost:
   ```sh
   curl -fsSLO https://raw.githubusercontent.com/MenshikovDmitry/sparekey-mcp/main/deploy/compose/compose.yaml
-  mkdir -p secrets && docker run --rm ghcr.io/menshikovdmitry/sparekey-mcp:0.5.1 genkey > secrets/master_key
+  mkdir -p secrets && docker run --rm ghcr.io/menshikovdmitry/sparekey-mcp:0.6.0 genkey > secrets/master_key
   printf 'a-long-admin-password' > secrets/admin_password && docker compose up -d
   ```
 - **docker run:** as in the quick start.
@@ -111,7 +111,7 @@ All three use the same image. Pin a release tag; see Versioning below.
 <details>
 <summary><b>Kubernetes details</b></summary>
 
-See `deploy/kubernetes/sparekey-mcp.yaml` (namespace, PVC, Deployment, Service, NetworkPolicy): one replica (SQLite), `Recreate` strategy, non-root, read-only root filesystem, no capabilities, readiness and liveness probes, and a NetworkPolicy that lets only the gateway namespace reach port 8080 and only the ingress namespace reach 8081. Apply it, then create the `sparekey` secret as the file's header shows. The manifest pins a release tag (`0.5.1`); see Versioning. Put the admin port behind https and an auth layer of your choice (forward-auth/SSO); sparekey's own login is a second gate, not the only one.
+See `deploy/kubernetes/sparekey-mcp.yaml` (namespace, PVC, Deployment, Service, NetworkPolicy): one replica (SQLite), `Recreate` strategy, non-root, read-only root filesystem, no capabilities, readiness and liveness probes, and a NetworkPolicy that lets only the gateway namespace reach port 8080 and only the ingress namespace reach 8081. Apply it, then create the `sparekey` secret as the file's header shows. The manifest pins a release tag (`0.6.0`); see Versioning. Put the admin port behind https and an auth layer of your choice (forward-auth/SSO); sparekey's own login is a second gate, not the only one.
 
 </details>
 
@@ -153,7 +153,7 @@ MCP tools over Streamable HTTP (stateless, JSON responses):
 | `http_get` | reads: `service`, `path`, optional `query`, `headers` → status, safe headers, body. Marked read-only, so clients such as ChatGPT don't ask before each call. |
 | `http_write` | changes data: `service`, `method` (POST, PUT, PATCH, DELETE), `path`, optional `query`, `headers`, `body`. Marked as able to change data, so clients may ask you first. |
 | both | `pick` returns part of a JSON body (`data.0:10.name`, or several fields as a table: `data.{id,attributes.name}`; `*` flattens nested lists into one row each: `items.*.lines.*.{sku,qty}`). `tidy` shortens decimal strings and midnight datetimes. |
-| `suggest_paths` | proposes endpoints the API has but you have not allowed yet. They land in the UI for you to allow or decline, one by one. Each can say its `purpose` (what the agent needs it for); an allowed path keeps it on the rule, shown on hover in Rules. Each gets **Allow**, **Ask** (each call waits for your OK; highlighted for POST, PUT, PATCH, DELETE) or **Decline**. |
+| `suggest_paths` | proposes endpoints the API has but you have not allowed yet. They land in the UI for you to allow or decline, one by one. Each can say its `purpose` (what the agent needs it for); an allowed path keeps it on the rule, shown on hover in Rules. Each gets **Allow**, **Ask** (each call waits for your OK; highlighted for POST, PUT, PATCH, DELETE), **Decline** (blocked for 7 days) or **Ignore** (just dropped; it can be suggested again). |
 | `suggest_service` | proposes an API you have not set up yet: name, base URL, auth type, the endpoints it needs, and where you get the key (`key_help`, `key_url`, shown next to the key box). You create it in the UI and add the credential there; the agent never sends or sees one. `wait` (up to 25 s) waits for you. |
 | `upload_url` | for agents with a shell: a one-time URL to send a local file to sparekey (`curl -T model.stl <url>`). Gives a file id. |
 

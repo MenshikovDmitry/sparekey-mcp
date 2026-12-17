@@ -325,9 +325,11 @@ async function proposalsPanel() {
   const row = (x) => {
     const review = () => { sessionStorage.setItem('kh_sug', JSON.stringify(x)); location.hash = '#/service/new'; };
     const decline = async () => { try { await api('POST', `/api/service-suggestions/${x.id}/decline`, {}); toast(`Declined ${x.name}`); route(); } catch (e) { toast(e.message, 5000); } };
+    const ignore = async () => { try { await api('POST', `/api/service-suggestions/${x.id}/ignore`, {}); toast(`Ignored ${x.name}`); route(); } catch (e) { toast(e.message, 5000); } };
     return h('div', { class: 'panel inset' },
       h('div', { class: 'row' }, h('b', {}, x.name), h('span', { class: 'url mono' }, x.base_url), h('span', { class: 'sp' }),
-        h('button', { class: 'sm pri', onclick: review }, 'Review'), h('button', { class: 'sm', onclick: decline }, 'Decline')),
+        h('button', { class: 'sm pri', onclick: review }, 'Review'), h('button', { class: 'sm', onclick: decline, title: 'The agent is told you declined it and can\'t propose it again for 7 days' }, 'Decline'),
+        h('button', { class: 'sm ghost', onclick: ignore, title: 'Take it off the list as if it was never proposed. Nothing is remembered: the agent can propose it again any time.' }, 'Ignore')),
       h('div', { class: 'chips' },
         x.auth_type ? h('span', { class: 'chip' }, x.auth_type + ' auth') : null,
         x.paths.length ? h('span', { class: 'chip sug' }, `${x.paths.length} ${x.paths.length === 1 ? 'path' : 'paths'}`) : null,
@@ -565,7 +567,10 @@ async function viewService(id) {
   const sugBox = sug ? h('div', { class: 'panel inset' },
     h('div', { class: 'row', style: 'margin:0' }, h('b', {}, `Proposed by ${sug.agent}`),
       sug.paths.length ? h('span', { class: 'chip sug' }, `${sug.paths.length} ${sug.paths.length === 1 ? 'path' : 'paths'} to review after`) : null,
-      sug.key_id ? h('label', {}, grant, ' let this agent key use it') : null),
+      sug.key_id ? h('label', {}, grant, ' let this agent key use it') : null, h('span', { class: 'sp' }),
+      h('button', { class: 'sm ghost', title: 'Take it off the list as if it was never proposed. Nothing is remembered: the agent can propose it again any time.', onclick: async () => {
+        try { await api('POST', `/api/service-suggestions/${sug.id}/ignore`, {}); toast(`Ignored ${sug.name}`); location.hash = '#/services'; } catch (e) { toast(e.message, 5000); }
+      } }, 'Ignore')),
     sug.purpose ? h('div', { class: 'why-line' }, h('span', { class: 'mut' }, 'Wants it to: '), sug.purpose, h('span', { class: 'mut' }, ' (agent\'s words, unverified)')) : null,
     sug.note ? h('div', { class: 'mut' }, 'Agent note (unverified): ' + sug.note) : null,
     sug.docs_url ? h('div', { class: 'mut mono' }, 'Docs: ', h('a', { href: sug.docs_url, target: '_blank', rel: 'noopener noreferrer' }, sug.docs_url)) : null) : null;
@@ -822,7 +827,7 @@ function suggestPanel(tree) {
     const writes = list.filter((x) => !isRead(x)).length;
     if (what === 'approve' && effect === 'allow' && !keyOnly && list.length > 1 && writes && !confirm(`Allow ${list.length} endpoints with no question each time? ${writes} can change or delete data. Ask selected makes those wait for your OK.`)) return;
     await api('POST', `/api/services/${svc.id}/suggested/${what}`, { items: list.map((x) => ({ method: x.method, path: x.path })), key_only: !!keyOnly, effect: keyOnly ? undefined : effect });
-    toast(`${list.length} ${what === 'dismiss' ? 'declined' : keyOnly ? 'allowed for its key' : effect === 'ask' ? 'set to ask you each time' : 'allowed'}`); route();
+    toast(`${list.length} ${what === 'dismiss' ? 'declined' : what === 'ignore' ? 'ignored' : keyOnly ? 'allowed for its key' : effect === 'ask' ? 'set to ask you each time' : 'allowed'}`); route();
   };
   const sel = () => items.filter((x) => picked.has(key(x)));
   const anyWrite = items.some((x) => !isRead(x));
@@ -838,7 +843,8 @@ function suggestPanel(tree) {
         h('button', { class: 'sm ' + (isRead(x) ? 'pri' : 'good'), title: 'Calls go through without asking', 'aria-label': `Allow ${x.method} ${x.path}`, onclick: () => act('approve', [x], 'allow') }, 'Allow'),
         h('button', { class: 'sm ' + (isRead(x) ? '' : 'pri'), title: 'Each call waits for your OK, here or in a notification', 'aria-label': `Ask for ${x.method} ${x.path}`, onclick: () => act('approve', [x], 'ask') }, 'Ask'),
         x.key_only ? h('button', { class: 'sm', title: 'the service rules already allow it; add it to this key\'s own list only', 'aria-label': `Allow ${x.method} ${x.path} for ${x.key_name} only`, onclick: () => act('approve', [x], 'allow', true) }, `For ${x.key_name} only`) : null,
-        h('button', { class: 'sm danger', 'aria-label': `Decline ${x.method} ${x.path}`, onclick: () => act('dismiss', [x]) }, 'Decline')));
+        h('button', { class: 'sm danger', title: 'The agent can\'t suggest it again for 7 days', 'aria-label': `Decline ${x.method} ${x.path}`, onclick: () => act('dismiss', [x]) }, 'Decline'),
+        h('button', { class: 'sm ghost', title: 'Take it off the list as if it was never proposed. Nothing is remembered: the agent can propose it again any time.', 'aria-label': `Ignore ${x.method} ${x.path}`, onclick: () => act('ignore', [x]) }, 'Ignore')));
   });
   const all = h('input', { type: 'checkbox', title: 'select all', onchange: (e) => { boxes.forEach((b, i) => { b.checked = e.target.checked; e.target.checked ? picked.add(key(items[i])) : picked.delete(key(items[i])); }); } });
   return h('div', { class: 'panel' },
@@ -849,7 +855,9 @@ function suggestPanel(tree) {
       h('button', { class: anyWrite ? '' : 'pri', onclick: () => act('approve', sel(), 'allow') }, 'Allow selected'),
       h('button', { class: anyWrite ? 'pri' : '', onclick: () => act('approve', sel(), 'ask') }, 'Ask selected'),
       h('button', { class: 'danger', onclick: () => act('dismiss', sel()) }, 'Decline selected'),
-      h('button', { onclick: async () => { if (confirm('Decline all suggestions?')) { await api('POST', `/api/services/${svc.id}/suggested/dismiss`, { all: true }); route(); } } }, 'Decline all')));
+      h('button', { onclick: async () => { if (confirm('Decline all suggestions?')) { await api('POST', `/api/services/${svc.id}/suggested/dismiss`, { all: true }); route(); } } }, 'Decline all'),
+      h('button', { class: 'ghost', title: 'Take it off the list as if it was never proposed. Nothing is remembered: the agent can propose it again any time.', onclick: () => act('ignore', sel()) }, 'Ignore selected'),
+      h('button', { class: 'ghost', title: 'Take it off the list as if it was never proposed. Nothing is remembered: the agent can propose it again any time.', onclick: async () => { await api('POST', `/api/services/${svc.id}/suggested/ignore`, { all: true }); toast('Ignored all'); route(); } }, 'Ignore all')));
 }
 
 // ---------- rules: matching (same algorithm as the server) ----------
