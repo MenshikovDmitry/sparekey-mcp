@@ -12,6 +12,7 @@ func FuzzShape(f *testing.F) {
 	f.Add(`[1,2,3]`, "-1", 10)
 	f.Add(`{"a":[[1],[2,3]]}`, "a.0:1|0", 50)
 	f.Add(`{"a":"`+"ééé"+`"}`, "", 3)
+	f.Add(`{"result_info":{"page":1,"total_pages":2,"cursors":{"after":"x"}},"view":{"next":{"@id":"/m?page=2"}}}`, "", 100)
 	f.Fuzz(func(t *testing.T, body, path string, budget int) {
 		v, err := decodeOrdered([]byte(body))
 		if err != nil {
@@ -21,6 +22,7 @@ func FuzzShape(f *testing.F) {
 			budget = 100
 		}
 		_ = missingFields(v, path)
+		_ = pagingHint(nil, v)
 		base := path
 		p, err := pick(v, path)
 		if err != nil {

@@ -68,6 +68,29 @@ func TestPaging(t *testing.T) {
 	if got := pagingHint(nil, ff); got != "page 1 of 3, 50 per page, 120 items; next page: query page=2" {
 		t.Error(got)
 	}
+	cases := map[string]string{
+		// Cloudflare, page numbers.
+		`{"result":[],"result_info":{"page":2,"per_page":20,"count":20,"total_count":45,"total_pages":3}}`: "page 2 of 3, 20 per page, 45 items; next page: query page=3",
+		`{"result":[],"result_info":{"page":3,"per_page":20,"count":5,"total_count":45,"total_pages":3}}`:  "page 3 of 3, 20 per page, 45 items",
+		// Cloudflare, cursors.
+		`{"result":[],"result_info":{"count":50,"per_page":50,"cursors":{"after":"Mzk0","before":"MQ"}}}`: "next: cursor=Mzk0",
+		`{"result":[],"result_info":{"count":3,"per_page":50,"cursors":{"after":""}}}`:                    "",
+		// Hydra / JSON-LD as Manyfold sends it.
+		`{"@context":"x","totalItems":120,"member":[],"view":{"@id":"/models?page=1","first":"/models?page=1","next":"/models?order=name&page=2"}}`: "total 120; next page: query order=name&page=2",
+		`{"hydra:member":[],"hydra:totalItems":7,"hydra:view":{"hydra:next":"https://h/api/books?page=2"}}`:                                         "total 7; next page: query page=2",
+		`{"member":[],"view":{"next":{"@id":"/models?page=4"}}}`:                                                                                    "next page: query page=4",
+		`{"member":[],"view":{"@id":"/models?page=3","last":"/models?page=3"}}`:                                                                     "",
+	}
+	for body, want := range cases {
+		if got := pagingHint(nil, dec(t, body)); got != want {
+			t.Errorf("%s:\n got %q\nwant %q", body, got, want)
+		}
+	}
+	// A Link header and a body link: one next page, one total.
+	h = map[string]string{"X-Total-Count": "120", "Link": `<http://m/models?page=2>; rel="next"`}
+	if got := pagingHint(h, dec(t, `{"totalItems":120,"view":{"next":"/models?page=2"}}`)); got != "total 120; next page: query page=2" {
+		t.Error(got)
+	}
 }
 
 func mustGlob(p string, a bool) *regexp.Regexp {
