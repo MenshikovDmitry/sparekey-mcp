@@ -1085,14 +1085,14 @@ async function viewAccess() {
     const rows = [
       ...ks.filter((k) => !k.revoked).map((k) => ({ id: k.id, kind: 'Agent key', name: k.name, rawName: k.name, icon: h('span', { class: 'appicon letter key', 'aria-hidden': 'true' }, '⚿'), title: 'key id ' + k.id,
         rename: (v) => api('PUT', `/api/keys/${k.id}/name`, { name: v }), all: k.all_services, services: k.services || [], read_only: k.read_only, used: k.last_used, created: k.created, expires: k.expires,
-        setExpiry: (v) => api('PUT', `/api/keys/${k.id}/expiry`, { expires: v }),
+        setExpiry: async (v) => { await api('PUT', `/api/keys/${k.id}/expiry`, { expires: v }); load(); },
         save: (v) => api('PUT', `/api/keys/${k.id}/services`, v),
         connect: true,
         remove: async () => { if (confirm(`Revoke ${k.name}? Clients using it stop working at once.`)) { await api('DELETE', '/api/keys/' + k.id); load(); } }, removeLabel: 'Revoke' })),
       ...gs.map((g) => ({ id: g.id, kind: APP_LABEL[g.app] ? 'App · ' + APP_LABEL[g.app] : 'App', name: g.name || g.client_name || 'MCP client', rawName: g.name, defaultName: g.client_name || 'MCP client',
         icon: appIcon(g.app, g.client_name), title: `signed in as ${g.client_name || 'MCP client'}, ${fmtTime(g.created)}`,
         rename: (v) => api('PUT', `/api/grants/${g.id}/name`, { name: v }), all: !g.services, services: g.services || [], read_only: g.read_only, used: g.last_used, created: g.created, expires: g.expires,
-        setExpiry: (v) => api('PUT', `/api/grants/${g.id}/expiry`, { expires: v }),
+        setExpiry: async (v) => { await api('PUT', `/api/grants/${g.id}/expiry`, { expires: v }); load(); },
         save: (v) => api('PUT', `/api/grants/${g.id}/access`, v),
         remove: async () => { if (confirm(`Disconnect ${g.name || g.client_name || 'this app'}? Its tokens stop working at once.`)) { await api('DELETE', '/api/grants/' + g.id); load(); } }, removeLabel: 'Disconnect' }))];
     const revoked = ks.filter((k) => k.revoked);
