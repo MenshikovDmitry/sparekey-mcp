@@ -4,7 +4,8 @@ an agent key in KEY for the suggestion step. Run with Playwright's image:
     mcr.microsoft.com/playwright/python:v1.58.0-noble \\
     sh -c "pip install -q --break-system-packages playwright==1.58.0 && python -I ui-test.py"
 """
-import json, os, urllib.request
+import json
+import re, os, urllib.request
 from playwright.sync_api import sync_playwright
 B = "http://127.0.0.1:8081"
 URL = "input[placeholder='https://api.example.com/v1']"
@@ -141,6 +142,7 @@ with sync_playwright() as p:
     for x in pg.request.get(B + "/api/service-suggestions").json():
         if x["name"] == "kuma-ui": pg.request.post(B + f"/api/service-suggestions/{x['id']}/decline")
     out = suggest("", [], "suggest_service", {"name": "kuma-ui", "base_url": "http://notes-api:9000", "auth_type": "session", "note": "log in with the admin user",
+                                              "key_help": "Settings > Users > Add a user for sparekey", "key_url": "http://notes-api:9000/settings",
                                               "default_headers": ["accept: application/json"],
                                               "login": {"method": "POST", "path": "/auth/login", "body": '{"user":"{{username}}","pass":"{{password}}"}', "body_type": "json",
                                                         "token_from": "json", "token_key": "data.token", "send_as": "header", "send_name": "Authorization", "send_value": "Bearer {{token}}"},
@@ -157,6 +159,8 @@ with sync_playwright() as p:
     ok("opening the link changes nothing", any(x["name"] == "kuma-ui" for x in pg.request.get(B + "/api/service-suggestions").json()))
     ok("agent's login prefilled, only secrets asked", pg.input_value("[aria-label='login path']") == "/auth/login" and pg.input_value("[aria-label='login token_key']") == "data.token"
        and pg.input_value("[aria-label='Default headers']") == "Accept: application/json" and pg.is_visible("input[aria-label=Password]") and not pg.is_visible("[aria-label='login body']"))
+    ok("where to get the key shown, credited to the agent", "Settings > Users > Add a user for sparekey" in pg.inner_text("#main")
+       and pg.locator("a:has-text('Open it on notes-api:9000')").get_attribute("rel") == "noopener noreferrer" and "agent's words" in pg.inner_text("#main"), pg.inner_text("#main")[:600])
     ok("first secret field focused", pg.evaluate("document.activeElement.getAttribute('aria-label')") == "Username")
     bodies.clear()
     pg.fill("input[aria-label=Username]", "dummy-ui-user"); pg.fill("input[aria-label=Password]", "dummy-ui-pass")
@@ -187,17 +191,18 @@ with sync_playwright() as p:
     ok("suggestions appear without reload", True)
     ok("{id} highlighted", pg.locator("span.param").count() == 1)
     ok("review shows what the agent wants it for", "read my notes for the weekly summary" in pg.inner_text("#main") and "what for (agent says)" in pg.inner_text("#main").lower())
+    ok("Ask is the highlighted choice for writes, Allow for reads",
+       "pri" in (pg.get_attribute("button[aria-label='Ask for POST /notes']", "class") or "")
+       and "pri" in (pg.get_attribute("button[aria-label='Allow GET /notes']", "class") or ""))
     shot("3-suggested")
-    rows = pg.locator("tbody tr")
-    for i in range(rows.count()):
-        if rows.nth(i).locator("td").nth(1).inner_text() in ("GET", "POST"): rows.nth(i).locator("input").check()
-    pg.click("button:has-text('Allow selected')"); pg.wait_for_selector("text=Suggested endpoints (1)", timeout=8000)
+    pg.click("button[aria-label='Allow GET /notes']"); pg.wait_for_selector("text=Suggested endpoints (2)", timeout=8000)
+    pg.click("button[aria-label='Ask for POST /notes']"); pg.wait_for_selector("text=Suggested endpoints (1)", timeout=8000)
     for i in range(pg.locator("tbody tr").count()):
         r = pg.locator("tbody tr").nth(i)
         if r.locator("td").nth(1).inner_text() == "DELETE": r.locator("input").check()
     pg.click("button:has-text('Decline selected')"); pg.wait_for_timeout(800)
     t = pg.request.get(B + f"/api/services/{sid}/tree").json()
-    ok("GET and POST allowed", sorted((x["method"], x["pattern"]) for x in t["rules"] if x["effect"] == "allow") == [("GET", "/notes"), ("POST", "/notes")], t["rules"])
+    ok("GET allowed, POST asks", sorted((x["method"], x["pattern"], x["effect"]) for x in t["rules"]) == [("GET", "/notes", "allow"), ("POST", "/notes", "ask")], t["rules"])
     ok("DELETE declined, queue empty", not t["suggested"], t["suggested"])
     out = suggest("notes-ui", [{"method": "DELETE", "path": "/notes/{id}"}])
     ok("declined path refused when suggested again", "declined this recently" in out, out[:300])
@@ -268,10 +273,25 @@ with sync_playwright() as p:
         + [{"method": "DELETE", "pattern": "/notes/{id}", "effect": "ask"}]), headers={"Content-Type": "application/json"})
     held = suggest(None, None, tool="http_write", args={"service": "notes-ui", "method": "DELETE", "path": "/notes/1"})
     ok("ask rule holds the agent's call", "approval_pending" in held, held[:200])
-    pg.goto(B + "/#/approvals"); pg.wait_for_selector(".appr"); shot("8-approvals", False)
+    apid = re.search(r"ap_[0-9a-z]+", held).group(0)
+    ok("agent gets a link to that exact request", "/#/approvals/" + apid in held, held[:300])
+    pg.goto(B + "/#/approvals/" + apid); pg.wait_for_selector(".appr.focus"); shot("8-approvals", False)
     ok("nav badge counts it", pg.inner_text("#appr-n") == "1")
-    pg.click(".appr button:has-text('Approve')"); pg.wait_for_timeout(800)
+    ok("Allow, Deny and Always allow offered", all(pg.locator(f".appr button:text-is('{b}')").count() == 1 for b in ("Allow", "Deny", "Always allow")))
+    pg.click(".appr button:text-is('Allow')"); pg.wait_for_timeout(800)
     ok("approved call no longer waits", pg.locator(".appr").count() == 0 and "approved" in pg.inner_text("#main"))
+    # Always allow turns the call into a rule; a long body is marked truncated
+    suggest(None, None, tool="http_write", args={"service": "notes-ui", "method": "DELETE", "path": "/notes/2"})
+    suggest(None, None, tool="http_write", args={"service": "notes-ui", "method": "POST", "path": "/notes", "body": {"text": "x" * 900}})
+    pg.goto(B + "/#/approvals"); pg.wait_for_selector(".appr")
+    long_card = pg.locator(".appr", has_text="POST")
+    ok("long body labelled truncated", long_card.locator(".chip:text-is('truncated')").count() == 1)
+    long_card.locator("button:text-is('Show all')").click()
+    ok("Show all shows the whole body", pg.locator(".appr", has_text="POST").locator("pre").inner_text().count("x") >= 900)
+    pg.locator(".appr", has_text="DELETE").locator("button:text-is('Always allow')").click(); pg.wait_for_timeout(800)
+    rs = pg.request.get(B + f"/api/services/{sid}/tree").json()["rules"]
+    ok("Always allow added a rule for that call", any(r["method"] == "DELETE" and r["pattern"] == "/notes/2" and r["effect"] == "allow" for r in rs), rs)
+    pg.locator(".appr", has_text="POST").locator("button:text-is('Deny')").click(); pg.wait_for_timeout(800)
     # admin: pause new app sign-ins and resume
     if pg.locator("summary:has-text('App sign-in')").count():
         pg.click("summary:has-text('App sign-in')")

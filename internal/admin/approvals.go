@@ -37,6 +37,21 @@ func (s *Server) decideApproval(approve bool) http.HandlerFunc {
 	}
 }
 
+// alwaysAllow approves a waiting call and adds a standing allow rule for
+// its method and exact path.
+func (s *Server) alwaysAllow(w http.ResponseWriter, r *http.Request) {
+	by := "user"
+	if u := s.me(r); u != nil {
+		by = u.Name
+	}
+	x, err := s.E.AlwaysAllow(r.Context(), s.owner(r), r.PathValue("id"), by)
+	if err != nil {
+		fail(w, 409, err)
+		return
+	}
+	writeJSON(w, 200, x)
+}
+
 // ---- expiry ----
 
 type expiryIn struct {

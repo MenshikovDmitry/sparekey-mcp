@@ -87,15 +87,38 @@ func TestKeyLimitsAPI(t *testing.T) {
 	if st, _ := r.do(boss, "POST", "/api/services/"+sid+"/suggested/approve", `{"items":[{"method":"GET","path":"/items/2"}],"key_only":true}`); st != 200 {
 		t.Fatalf("key-only approval: %d", st)
 	}
-	// service-wide approval also adds the path to k1's own allow list
+	// service-wide approval also adds the path to k1's own allow list; a
+	// write is added as ask unless the user picks allow
 	if st, _ := r.do(boss, "POST", "/api/services/"+sid+"/suggested/approve", `{"items":[{"method":"POST","path":"/items"}]}`); st != 200 {
 		t.Fatalf("approval: %d", st)
 	}
 	krs, _ := r.s.E.S.KeyRules(sid, key1)
 	srs, _ := r.s.E.S.Rules(sid)
 	if kj, sj := toJSON(krs), toJSON(srs); !strings.Contains(kj, `"/items/2"`) || !strings.Contains(kj, `"pattern":"/items","effect":"allow"`) ||
-		strings.Contains(sj, `"/items/2"`) || !strings.Contains(sj, `"pattern":"/items","effect":"allow"`) {
+		strings.Contains(sj, `"/items/2"`) || !strings.Contains(sj, `"pattern":"/items","effect":"ask"`) {
 		t.Fatalf("key rules %s, service rules %s", kj, sj)
+	}
+	if _, _, err := r.s.E.S.AddSuggested(sid, "agent", "", []store.Suggested{{Method: "PUT", Path: "/items/{id}"}, {Method: "DELETE", Path: "/items/{id}"}}); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := r.do(boss, "POST", "/api/services/"+sid+"/suggested/approve", `{"items":[{"method":"PUT","path":"/items/{id}"}],"writes":"sometimes"}`); st != 400 {
+		t.Fatalf("bad writes value: %d", st)
+	}
+	r.do(boss, "POST", "/api/services/"+sid+"/suggested/approve", `{"items":[{"method":"PUT","path":"/items/{id}"}],"writes":"allow"}`)
+	r.do(boss, "POST", "/api/services/"+sid+"/suggested/approve", `{"items":[{"method":"DELETE","path":"/items/{id}"}]}`)
+	srs, _ = r.s.E.S.Rules(sid)
+	if sj := toJSON(srs); !strings.Contains(sj, `"method":"PUT","pattern":"/items/{id}","effect":"allow"`) || !strings.Contains(sj, `"method":"DELETE","pattern":"/items/{id}","effect":"ask"`) {
+		t.Fatalf("writes allow and default: %s", sj)
+	}
+	// The Ask button: every item asks, reads included.
+	r.s.E.S.AddSuggested(sid, "agent", "", []store.Suggested{{Method: "GET", Path: "/secret"}})
+	if st, _ := r.do(boss, "POST", "/api/services/"+sid+"/suggested/approve", `{"items":[{"method":"GET","path":"/secret"}],"effect":"maybe"}`); st != 400 {
+		t.Fatalf("bad effect value: %d", st)
+	}
+	r.do(boss, "POST", "/api/services/"+sid+"/suggested/approve", `{"items":[{"method":"GET","path":"/secret"}],"effect":"ask"}`)
+	srs, _ = r.s.E.S.Rules(sid)
+	if sj := toJSON(srs); !strings.Contains(sj, `"method":"GET","pattern":"/secret","effect":"ask"`) {
+		t.Fatalf("effect ask on a read: %s", sj)
 	}
 }
 

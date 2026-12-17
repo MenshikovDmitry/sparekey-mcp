@@ -32,7 +32,7 @@ export default defineConfig({
 				{ tag: 'link', attrs: { rel: 'alternate', type: 'text/plain', href: `${base}/llms.txt`, title: 'llms.txt' } },
 			],
 			sidebar: [
-				{ label: 'Get started', items: [{ slug: 'start/quick-start' }] },
+				{ label: 'Get started', items: [{ slug: 'start/quick-start' }, { slug: 'agents/for-agents' }] },
 				{
 					label: 'Connect your agent',
 					items: [{ slug: 'agents/claude' }, { slug: 'agents/claude-code' }, { slug: 'agents/other-clients' }],
@@ -64,7 +64,6 @@ export default defineConfig({
 					],
 				},
 				{ label: 'Understand', items: [{ slug: 'concepts/how-it-works' }, { slug: 'concepts/approvals' }, { slug: 'concepts/access' }, { slug: 'concepts/security' }] },
-				{ label: 'For agents', items: [{ slug: 'agents/for-agents' }] },
 			],
 			plugins: [
 				starlightLlmsTxt({

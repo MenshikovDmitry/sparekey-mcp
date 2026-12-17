@@ -73,6 +73,7 @@ details>summary.mut{font-weight:500}
 .head{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:0 0 16px}.head h2{margin:0}.head .sp{flex:1}
 .grid{display:grid;grid-template-columns:130px 1fr;gap:12px 14px;align-items:center;max-width:780px}
 .grid .hint{font-size:var(--fs-xs);color:var(--mut);margin-top:4px}
+.grid .keyhelp{font-size:var(--fs-sm);line-height:18px;max-width:72ch}
 .grid label{color:var(--mut)}
 .panel{background:linear-gradient(160deg,var(--panel),var(--bg2));border:1px solid rgba(120,150,255,.07);border-radius:16px;padding:20px 24px;margin:16px 0;box-shadow:var(--raise)}
 /* secondary settings: a plain disclosure, not a raised card */
@@ -245,6 +246,7 @@ body.signin #main{max-width:none;padding:0}
 /* approvals, expiry, app icons, push */
 .navbadge{display:inline-block;min-width:18px;padding:0 5px;margin-left:4px;border-radius:999px;background:var(--orange);color:#1a1205;font-size:var(--fs-xs);font-weight:700;text-align:center;line-height:18px}
 .appr{border-left:3px solid var(--orange)}
+.appr.focus{box-shadow:0 0 0 2px var(--cyan)}
 .appr .what{font-family:var(--mono,ui-monospace,monospace);font-size:1.05em;word-break:break-all}
 .appr pre{max-height:220px;overflow:auto;white-space:pre-wrap;word-break:break-all;background:var(--well);border-radius:8px;padding:8px 10px;margin:8px 0;font-size:var(--fs-xs)}
 .appr dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;margin:8px 0;font-size:var(--fs-sm,.9em)}

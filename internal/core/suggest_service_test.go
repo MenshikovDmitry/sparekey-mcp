@@ -39,9 +39,23 @@ func TestSuggestService(t *testing.T) {
 		{Name: "x", BaseURL: "https://x.example/a b"},
 		{Name: "x", BaseURL: "https://x.example", AuthType: "kerberos"},
 		{Name: "x", BaseURL: "https://x.example", DocsURL: "javascript:alert(1)"},
+		{Name: "x", BaseURL: "https://x.example", KeyURL: "javascript:alert(1)"},
+		{Name: "x", BaseURL: "https://x.example", KeyURL: "https://u:p@x.example/keys"},
 	} {
 		if _, err := e.SuggestService(ctx, "agent", in); !errors.As(err, &d) {
 			t.Errorf("accepted %+v", in)
+		}
+	}
+	// Where to get the key: tidied text and a checked link, kept with the
+	// other settings for the review form.
+	if _, err := e.SuggestService(ctx, "agent", ServiceSuggestInput{Name: "forge", BaseURL: "https://forge.example/api",
+		KeyHelp: "Settings >\n Applications > Generate token", KeyURL: "https://forge.example/user/settings/applications"}); err != nil {
+		t.Fatal(err)
+	}
+	ps, _ = e.S.SuggestedServices("")
+	for _, p := range ps {
+		if p.Name == "forge" && (p.Settings == nil || p.Settings.KeyHelp != "Settings > Applications > Generate token" || p.Settings.KeyURL != "https://forge.example/user/settings/applications") {
+			t.Fatalf("key help: %+v", p.Settings)
 		}
 	}
 	if err := e.S.SaveService(&store.Service{Name: "notes", BaseURL: "https://n.example", AuthType: "none"}); err != nil {
@@ -49,5 +63,41 @@ func TestSuggestService(t *testing.T) {
 	}
 	if _, err := e.SuggestService(ctx, "agent", ServiceSuggestInput{Name: "notes", BaseURL: "https://n.example"}); !errors.As(err, &d) || !strings.Contains(d.Msg, "already exists") {
 		t.Fatalf("existing name: %v", err)
+	}
+}
+
+func TestLoopbackHost(t *testing.T) {
+	for u, want := range map[string]bool{"http://127.0.0.1:9000": true, "http://localhost/api": true, "http://[::1]:80": true,
+		"http://192.168.1.5:9000": false, "https://notes.example.com": false, "http://notes-api:9000": false} {
+		if loopbackHost(u) != want {
+			t.Errorf("%s: want %v", u, want)
+		}
+	}
+}
+
+// Proposing an existing name with another base URL says it can't change it.
+func TestSuggestServiceExistingOtherURL(t *testing.T) {
+	e := testEngine(t)
+	e.S.SaveService(&store.Service{Name: "notes", BaseURL: "http://192.168.1.5:9000", AuthType: "bearer"})
+	res, err := e.SuggestService(context.Background(), "agent", ServiceSuggestInput{Name: "notes", BaseURL: "http://192.168.1.6:9000"})
+	if err != nil || res.Status != "created" || !strings.Contains(res.Message, "can't change it") {
+		t.Fatalf("%+v %v", res, err)
+	}
+	res, _ = e.SuggestService(context.Background(), "agent", ServiceSuggestInput{Name: "notes", BaseURL: "http://192.168.1.5:9000/"})
+	if strings.Contains(res.Message, "can't change it") {
+		t.Fatalf("same URL: %+v", res)
+	}
+}
+
+// localhost is sparekey's own machine: refused up front, with the reason.
+func TestSuggestServiceLoopback(t *testing.T) {
+	e := testEngine(t)
+	e.P.AllowLoopback = false
+	for _, u := range []string{"http://127.0.0.1:9000", "http://localhost/api"} {
+		_, err := e.SuggestService(context.Background(), "agent", ServiceSuggestInput{Name: "x", BaseURL: u})
+		var d *Denied
+		if !errors.As(err, &d) || !strings.Contains(d.Error(), "network") {
+			t.Fatalf("%s: %v", u, err)
+		}
 	}
 }

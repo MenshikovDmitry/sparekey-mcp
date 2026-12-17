@@ -88,6 +88,15 @@ browser ─▶ admin (API + embedded web UI) ─▶ core / store
 8. **One bad call must not take the server down.** Tool handlers are wrapped in
    `safe()`; user-supplied patterns are length-capped and compiled with
    `regexp.Compile`.
+9. **The client address comes only from `clientip`.** Login and OAuth
+   registration limits, and anything else keyed on who is calling, use
+   `clientip` (it reads `X-Forwarded-For` only from peers in
+   `SPAREKEY_TRUSTED_PROXIES`, right to left, skipping trusted hops). Never
+   read `X-Forwarded-For`, `X-Real-IP` or `Forwarded` yourself: any client
+   could pick its address and dodge the limits. Unset means the connecting
+   address is the client (limits shared behind a proxy, nothing breaks). Docs
+   for operators: security page, Trusted proxies; for agents: For AI agents,
+   Helping run the server.
 
 ## Build, test, run
 

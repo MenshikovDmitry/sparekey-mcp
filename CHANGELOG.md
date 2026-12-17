@@ -4,6 +4,31 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Added
+- Guide for AI agents setting sparekey up for someone (**For AI agents** in the docs, linked from the README top and `llms.txt`): the user signs in, adds sparekey to their agent and pastes a key; the agent does the rest.
+- `key_help` and `key_url` on `suggest_service`: where the user gets the key, shown next to the key box on the proposal (marked as the agent's words).
+- `approval_url` on a call waiting for approval, linking straight to that request (needs `SPAREKEY_PUBLIC_URL`). **Approve** is now **Allow**.
+- `/setup` and `/setup.json` are also served on the admin address, so an agent given the sparekey address can find its MCP URL.
+- **Allow again** on a service page for paths you declined in the last 7 days, and **Review again** on the Services page for a declined proposal. Agents' messages point the user there.
+- The agent guide has a short checklist for whoever runs the server: `SPAREKEY_PUBLIC_URL`, app sign-in and `SPAREKEY_TRUSTED_PROXIES`.
+- The MCP address opened in a browser goes to the setup page. The admin page tells an agent where the guide is.
+- **Ask** next to **Allow** and **Decline** on each suggested endpoint, and **Ask selected**. Ask is highlighted for POST, PUT, PATCH and DELETE, Allow for GET.
+- The "needs approval" browser notification has **Allow** and **Open** buttons (Chrome, Edge, Firefox 152+; Safari shows a plain notification) and stays on screen until answered. **Allow** shows only when the notification shows the whole call. Signed out, it opens sparekey.
+- **Always allow** on a waiting call: approves it and adds an allow rule for that method and path. Not offered when an agent key's own rule asks for it.
+- A request body cut at 600 characters on **Approvals** is marked **truncated**, with **Show all**.
+
+### Changed
+- Changes (POST, PUT, PATCH, DELETE) from **Suggested endpoints** default to **ask**, so each call needs your OK. The admin API takes `effect: "ask" | "allow"` for every item, or `writes` for changes only (default ask).
+- `SPAREKEY_OAUTH=off` lets you set `SPAREKEY_MCP_PUBLIC_URL` without single sign-on, so the setup page and agent guide can show the MCP URL with agent keys.
+- `suggest_service` refuses a `localhost` base URL (sparekey's own machine, always blocked) and says to use the app's network address. `blocked_address` errors say which case it is and who can fix it.
+- Proposing an existing service name with another base URL says the proposal can't change it, instead of "use it as usual".
+- Server instructions and tool messages tell the agent never to ask the user to add services or rules by hand, and to send the `review_url`. Without `SPAREKEY_PUBLIC_URL` they say where to look instead.
+
+### Fixed
+- A declined suggestion was refused for about 10 minutes instead of 7 days.
+- A proposed service's `spec_url` was never imported. It is now imported when you save the proposal.
+- The notification for a new proposed service opens that proposal, not the Services list.
+
 ## [0.5.1] - 2026-12-17
 
 **Upgrading:** back up `/data` first. This release moves the database to schema 10 (rules and suggestions gain a purpose), and 0.5.0 can't open it, so a rollback means restoring that backup.

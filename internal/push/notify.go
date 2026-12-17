@@ -78,6 +78,10 @@ type message struct {
 	Body  string `json:"body,omitempty"`
 	Tag   string `json:"tag,omitempty"`
 	URL   string `json:"url,omitempty"`
+	// Approval is the id of a waiting call; Whole says the note shows the
+	// whole call, so the notification may offer Allow, not just Open.
+	Approval string `json:"approval,omitempty"`
+	Whole    bool   `json:"whole,omitempty"`
 }
 
 // Notify sends note to owner's browsers that want its kind. Errors are
@@ -87,7 +91,8 @@ func (n *Notifier) Notify(owner string, note core.Note) {
 	if err != nil || len(subs) == 0 {
 		return
 	}
-	msg, _ := json.Marshal(message{Title: trim(note.Title, 120), Body: trim(note.Body, 300), Tag: note.Tag, URL: note.URL})
+	msg, _ := json.Marshal(message{Title: trim(note.Title, 120), Body: trim(note.Body, core.NoteBodyMax), Tag: note.Tag, URL: note.URL,
+		Approval: note.Approval, Whole: note.Whole && note.Kind == "approval"})
 	for _, s := range subs {
 		if (note.Kind == "approval" && !s.Approvals) || (note.Kind == "suggestion" && !s.Suggestions) {
 			continue

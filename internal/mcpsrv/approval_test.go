@@ -26,6 +26,7 @@ func TestAskOverMCP(t *testing.T) {
 	if err := e.S.ReplaceRules(context.Background(), svc.ID, []rules.Rule{{Method: "GET", Pattern: "/*", Effect: rules.Allow}, {Method: "POST", Pattern: "/upload", Effect: rules.Ask}}); err != nil {
 		t.Fatal(err)
 	}
+	e.AdminURL = "https://sparekey.example.com"
 	srv := httptest.NewServer(Handler(e, Options{}))
 	t.Cleanup(srv.Close)
 	plain, k := NewAgentKey(u.ID, "test")
@@ -49,7 +50,7 @@ func TestAskOverMCP(t *testing.T) {
 	write := map[string]any{"service": "api", "method": "POST", "path": "/upload", "body": map[string]any{"a": 1}}
 	isErr, out := call("http_write", write)
 	id := regexp.MustCompile(`ap_[0-9a-z]+`).FindString(out)
-	if !isErr || !strings.Contains(out, "approval_pending") || id == "" || g.body != nil {
+	if !isErr || !strings.Contains(out, "approval_pending") || id == "" || g.body != nil || !strings.Contains(out, "https://sparekey.example.com/#/approvals/"+id) {
 		t.Fatalf("held: %s", out)
 	}
 	if _, out := call("list_services", nil); !strings.Contains(out, "/upload (asks the user)") {

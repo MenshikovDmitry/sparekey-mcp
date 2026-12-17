@@ -786,6 +786,10 @@ type SuggestedSettings struct {
 	DefaultHeaders []string `json:"default_headers,omitempty"`
 	SpecURL        string   `json:"spec_url,omitempty"`
 	Login          *Login   `json:"login,omitempty"`
+	// KeyHelp and KeyURL: where the user gets the credential, as the agent
+	// says. Shown next to the credential box; unverified.
+	KeyHelp string `json:"key_help,omitempty"`
+	KeyURL  string `json:"key_url,omitempty"`
 	// TokenURLForeign: the token URL is on another host than the base URL.
 	// The client secret goes there, so the UI makes the user confirm it.
 	TokenURLForeign bool `json:"token_url_foreign,omitempty"`
@@ -904,6 +908,30 @@ func (s *Store) DeclineSuggestedService(owner, id string) error {
 	return err
 }
 
+// DeclinedServices lists an owner's proposals declined within DeclinedFor.
+func (s *Store) DeclinedServices(owner string) ([]*SuggestedService, error) {
+	rows, err := s.DB.Query(`SELECT `+ssCols+` FROM suggested_services WHERE owner_id=? AND declined >= ? ORDER BY declined DESC`, owner, now()-DeclinedFor)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []*SuggestedService{}
+	for rows.Next() {
+		x, err := scanSS(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, x)
+	}
+	return out, rows.Err()
+}
+
+// RestoreSuggestedService puts a declined proposal back up for review.
+func (s *Store) RestoreSuggestedService(owner, id string) error {
+	_, err := s.DB.Exec(`UPDATE suggested_services SET declined=0 WHERE owner_id=? AND id=? AND declined > 0`, owner, id)
+	return err
+}
+
 // DeleteSuggestedService drops a proposal (the user created the service).
 func (s *Store) DeleteSuggestedService(owner, id string) error {
 	_, err := s.DB.Exec(`DELETE FROM suggested_services WHERE owner_id=? AND id=?`, owner, id)
@@ -912,7 +940,7 @@ func (s *Store) DeleteSuggestedService(owner, id string) error {
 
 // DeclinedFor is how long a dismissed suggestion is reported back to agents
 // and refused if suggested again.
-const DeclinedFor = 7 * 24 * 3600
+const DeclinedFor = 7 * 24 * 3600 * 1000 // ms, like now()
 
 // Decline records dismissed suggestions so agents stop waiting for them.
 func (s *Store) Decline(svc string, items []Suggested) error {

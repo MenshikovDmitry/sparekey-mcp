@@ -7,10 +7,10 @@ An **ask** rule lets the agent make a call, but only after you say yes to that o
 
 ## How it works
 
-1. Set a rule to **ask**: click a toggle in the rules tree until it shows `?` (inherit → allow → ask → deny).
+1. Set a rule to **ask**: press **Ask** on a suggested endpoint (the highlighted choice for POST, PUT, PATCH, DELETE), or click a toggle in the rules tree until it shows `?` (inherit → allow → ask → deny).
 2. The agent's matching call is held. Nothing is sent upstream.
-3. You see it under **Approvals**: method, path, service, agent, query and a body preview with secrets masked.
-4. **Approve** or **Deny**. Both go to the audit log.
+3. The agent gets an `approval_url` to send you: it opens that request. You see method, path, service, agent, query and the body with secrets masked. A body over 600 characters is marked **truncated**; **Show all** shows up to 4000 bytes.
+4. **Allow** (this call, once), **Deny**, or **Always allow** (this call, and a rule so the same method and path stop asking). All go to the audit log.
 5. The agent calls `check_approval` (it can wait up to 25 s per call), then sends the exact same call again.
 
 ## Rules of the hold
@@ -32,6 +32,23 @@ An **ask** rule lets the agent make a call, but only after you say yes to that o
 - One subscription per browser, up to 10. Remove old ones on the same page.
 - Delivered by the browser's own push service (Google for Chrome, Mozilla for Firefox, Apple for Safari). The message is end-to-end encrypted; no third-party service and no webhooks.
 - Keys (VAPID) are made on first start and stored sealed in the database.
+
+### Buttons on the notification
+
+| button | does |
+|---|---|
+| **Allow** | approves this call, using this browser's sign-in, then shows "Approved" |
+| **Open** | opens this request: Allow, Deny or Always allow |
+
+- **Allow** shows only when the notification shows the whole call: no query, no body, path not cut off. Otherwise only **Open**.
+- Signed out or session expired: **Allow** opens sparekey instead.
+- Notifications stay on screen until you answer (Chrome and Edge; Firefox on Windows).
+
+| browser | buttons |
+|---|---|
+| Chrome, Edge (desktop, Android) | yes |
+| Firefox 152+ | yes |
+| Safari (macOS, iPhone) | no: a plain notification; tap it to open the request |
 
 | setting | default | meaning |
 |---|---|---|

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"sparekey-mcp/internal/rules"
 	"sparekey-mcp/internal/store"
 )
 
@@ -50,12 +51,20 @@ type Approval struct {
 	Path    string `json:"path"`
 	Query   string `json:"query,omitempty"`
 	Body    string `json:"body,omitempty"` // a short preview, secrets masked
-	Rule    string `json:"rule"`
-	Created int64  `json:"created"`
-	Expires int64  `json:"expires"` // when it stops waiting, or when an approval lapses
-	Decided int64  `json:"decided,omitempty"`
+	// Truncated says Body is cut short. BodyFull then holds more of it
+	// (secrets masked too), and FullCut says even that is only the start.
+	Truncated bool   `json:"truncated,omitempty"`
+	BodyFull  string `json:"body_full,omitempty"`
+	FullCut   bool   `json:"full_cut,omitempty"`
+	Rule      string `json:"rule"`
+	// CanAlways says "Always allow" can turn this into a standing allow
+	// rule for the method and path.
+	CanAlways bool  `json:"can_always"`
+	Created   int64 `json:"created"`
+	Expires   int64 `json:"expires"` // when it stops waiting, or when an approval lapses
+	Decided   int64 `json:"decided,omitempty"`
 
-	owner, caller, fp string
+	owner, caller, fp, svcID string
 }
 
 // PendingApproval is the error an agent gets when its call waits for the user.
@@ -64,9 +73,13 @@ type PendingApproval struct {
 	State   string
 	Expires time.Time
 	Msg     string
+	URL     string // where the user approves it; "" when the admin URL is unknown
 }
 
 func (p *PendingApproval) Error() string { return p.Msg }
+
+// NoteBodyMax is the longest note body a notification carries whole.
+const NoteBodyMax = 300
 
 // Note is something worth telling the user about right away.
 type Note struct {
@@ -75,6 +88,11 @@ type Note struct {
 	Body  string
 	Tag   string // notifications with the same tag replace each other
 	URL   string // admin UI path to open, e.g. "/#approvals"
+	// For approvals: the id, and whether the note shows the whole call (no
+	// query or body, path not cut off). Only then may the notification
+	// offer Allow; otherwise it offers Open.
+	Approval string
+	Whole    bool
 }
 
 type approvals struct {
@@ -260,6 +278,55 @@ func (e *Engine) Decide(owner, id string, approve bool, by string) (*Approval, e
 	return &c, nil
 }
 
+// AlwaysAllow approves a pending call and adds a standing allow rule for
+// its method and exact path on the service, so the next such call goes
+// through without asking. The rule is written first: if it can't be, the
+// call stays pending.
+func (e *Engine) AlwaysAllow(ctx context.Context, owner, id, by string) (*Approval, error) {
+	e.appr.mu.Lock()
+	e.appr.sweep(time.Now())
+	x := e.appr.byID[id]
+	var c Approval
+	if x != nil {
+		c = *x
+	}
+	e.appr.mu.Unlock()
+	if x == nil || c.owner != owner {
+		return nil, errNoApproval
+	}
+	if c.State != Pending {
+		return nil, fmt.Errorf("this call is already %s", c.State)
+	}
+	if !c.CanAlways {
+		return nil, errors.New("this call can't become a standing rule here (an agent key's own rule asks for it, or the path has wildcard characters); allow it once, or change the rules on the service's page")
+	}
+	svc, err := e.S.Service(owner, c.svcID)
+	if err != nil {
+		return nil, err
+	}
+	if svc == nil {
+		return nil, errors.New("the service is gone")
+	}
+	rs, err := e.S.Rules(svc.ID)
+	if err != nil {
+		return nil, err
+	}
+	replaced := false
+	for i := range rs {
+		if rs[i].Method == c.Method && rs[i].Pattern == c.Path {
+			rs[i].Effect, replaced = rules.Allow, true
+		}
+	}
+	if !replaced {
+		rs = append(rs, rules.Rule{Method: c.Method, Pattern: c.Path, Effect: rules.Allow})
+	}
+	if err := e.S.ReplaceRules(ctx, svc.ID, rs); err != nil {
+		return nil, err
+	}
+	// The audit row says the rule was added: "(ap_..., by NAME; now always allowed)".
+	return e.Decide(owner, id, true, by+"; now always allowed")
+}
+
 // CheckApproval reports on a held call the agent on ctx asked for. With
 // wait > 0 it waits up to that long for the user to decide.
 func (e *Engine) CheckApproval(ctx context.Context, id string, wait time.Duration) (*Approval, error) {
@@ -299,19 +366,20 @@ func (e *Engine) notify(owner string, n Note) {
 
 var secretField = regexp.MustCompile(`(?i)("[^"]*(?:key|token|secret|pass|auth|sig|cookie)[^"]*"\s*:\s*)("(?:[^"\\]|\\.)*"|[^,}\]\s]+)`)
 
-// bodyPreview is a short, masked view of a request body for the approval
-// screen. Values of fields named like secrets are masked, and so is any
-// stored credential of the service that shows up.
-func bodyPreview(body []byte, file bool, scrub func(string) string) string {
+// bodyView is a masked view of a request body for the approval screen:
+// the first 4000 bytes, and whether the body was longer. Values of fields
+// named like secrets are masked, and so is any stored credential of the
+// service that shows up.
+func bodyView(body []byte, file bool, scrub func(string) string) (string, bool) {
 	if len(body) == 0 {
-		return ""
+		return "", false
 	}
 	if file {
-		return fmt.Sprintf("(file, %d bytes)", len(body))
+		return fmt.Sprintf("(file, %d bytes)", len(body)), false
 	}
-	s := string(body)
+	s, cut := string(body), false
 	if len(s) > 4000 {
-		s = s[:4000]
+		s, cut = s[:4000], true
 	}
 	s = strings.ToValidUTF8(s, "?")
 	if scrub != nil {
@@ -320,8 +388,17 @@ func bodyPreview(body []byte, file bool, scrub func(string) string) string {
 	if json.Valid([]byte(s)) || strings.HasPrefix(strings.TrimSpace(s), "{") {
 		s = secretField.ReplaceAllString(s, `$1"***"`)
 	}
-	if r := []rune(s); len(r) > 600 {
-		s = string(r[:600]) + "…"
+	return s, cut
+}
+
+// previewLen is how much of a body the approval card shows at first.
+const previewLen = 600
+
+// bodyPreview is the short view: the first 600 characters of bodyView.
+func bodyPreview(body []byte, file bool, scrub func(string) string) string {
+	s, _ := bodyView(body, file, scrub)
+	if r := []rune(s); len(r) > previewLen {
+		s = string(r[:previewLen]) + "…"
 	}
 	return s
 }

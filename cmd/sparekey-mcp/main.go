@@ -180,7 +180,7 @@ func main() {
 	if w := sameHost(cfg.publicURL, cfg.mcpURL); w != "" {
 		log.Printf("WARNING: %s", w)
 	}
-	mo.AdminURL = cfg.publicURL
+	mo.AdminURL, e.AdminURL = cfg.publicURL, cfg.publicURL
 	mo.UploadBase = uploadBase(cmp.Or(strings.TrimSpace(os.Getenv("SPAREKEY_UPLOAD_URL")), cfg.mcpURL), os.Getenv("SPAREKEY_UPLOAD_ALLOW_HTTP") == "true")
 	e.P.Mem = mcpsrv.FileMemory()
 	setupOn := os.Getenv("SPAREKEY_SETUP_PAGE") != "off"
@@ -195,6 +195,11 @@ func main() {
 		setup := clients.Setup(adm.MCPURL, mo.ResourceMetadataURL)
 		mcpMux.Handle("GET /setup", setup)
 		mcpMux.Handle("GET /setup.json", setup)
+		mcpMux.Handle("GET /{$}", http.RedirectHandler("/setup", http.StatusFound)) // someone opened the bare MCP address
+		// The admin listener can only point at a known MCP URL.
+		if adm.MCPURL != "" {
+			adm.Setup = setup
+		}
 	}
 	mcpMux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 

@@ -289,7 +289,7 @@ func waitForService(ctx context.Context, e *core.Engine, res *core.ServiceSugges
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				res.Message = fmt.Sprintf("Still waiting for the user's review after %ds. Show the user review_url (if given); call again with just the name and wait=25 to keep waiting.", min(wait, maxWait))
+				res.Message = fmt.Sprintf("Still waiting for the user's review after %ds. Show the user review_url (if given); call again with just the name and wait=25 to keep waiting. After a few tries, stop and tell the user it waits for them.", min(wait, maxWait))
 				return
 			case <-tick.C:
 				if settled() {
@@ -300,7 +300,7 @@ func waitForService(ctx context.Context, e *core.Engine, res *core.ServiceSugges
 	}
 	switch x, _ := e.S.SuggestedServiceByID(owner, res.ID); {
 	case x != nil && x.Declined > 0:
-		res.Status, res.Paths, res.Message = "declined", 0, "The user declined this service; ask them directly if you really need it."
+		res.Status, res.Paths, res.Message = "declined", 0, "The user declined this service. If you really need it, ask them: they can press Review again next to it on the Services page."
 	case x == nil:
 		if svc, _ := e.Service(ctx, res.Name); svc != nil {
 			res.Status, res.Message = "created", "The user created the service. Use it as usual: search shows what is allowed; proposed paths wait for their review (search with wait=25)."
