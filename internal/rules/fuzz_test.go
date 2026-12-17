@@ -83,3 +83,24 @@ func FuzzDecide(f *testing.F) {
 		}
 	})
 }
+
+// FuzzNearMiss checks the near-miss helpers on any pattern and path: no
+// panic, and Spans only ever names a one-segment placeholder.
+func FuzzNearMiss(f *testing.F) {
+	f.Add("/raw/{filename}", "/raw/files/x.stl")
+	f.Add("/a/*/b/{c}", "/a/x/y/b/z/w")
+	f.Add("/**", "/")
+	f.Fuzz(func(t *testing.T, pattern, p string) {
+		if ValidatePattern(pattern) != nil {
+			return
+		}
+		for _, fold := range []bool{false, true} {
+			if i := Spans(pattern, p, fold); i >= 0 && segKind(Segments(pattern)[i]) != kParam {
+				t.Fatalf("Spans(%q, %q) = %d, not a placeholder", pattern, p, i)
+			}
+			if n := LiteralPrefix(pattern, p, fold); n < 0 || n > len(Segments(p)) {
+				t.Fatalf("LiteralPrefix(%q, %q) = %d", pattern, p, n)
+			}
+		}
+	})
+}

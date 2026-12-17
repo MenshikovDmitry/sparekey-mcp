@@ -58,9 +58,10 @@ type Server struct {
 	// Setup, if set, serves the MCP listener's /setup and /setup.json here
 	// too, so an agent given only the address the user signs in at finds
 	// the MCP URL.
-	Setup   http.Handler
-	Push    *push.Notifier   // browser notifications; nil when off
-	Proxies clientip.Trusted // reverse proxies whose X-Forwarded-For is believed
+	Setup      http.Handler
+	Push       *push.Notifier   // browser notifications; nil when off
+	Proxies    clientip.Trusted // reverse proxies whose X-Forwarded-For is believed
+	SessionTTL time.Duration    // how long a sign-in lasts; 0 = DefaultSessionTTL
 
 	mu        sync.Mutex
 	sessions  map[string]session
@@ -81,7 +82,16 @@ func (s *Server) me(r *http.Request) *store.User {
 	return u
 }
 
-const sessionTTL = 12 * time.Hour
+// DefaultSessionTTL is how long a browser stays signed in (SPAREKEY_SESSION_DAYS).
+// Sessions live in memory, so a restart still signs everyone out.
+const DefaultSessionTTL = 30 * 24 * time.Hour
+
+func (s *Server) sessionTTL() time.Duration {
+	if s.SessionTTL > 0 {
+		return s.SessionTTL
+	}
+	return DefaultSessionTTL
+}
 
 // ---- passwords (argon2id, PHC string with its own random salt) ----
 
@@ -173,10 +183,10 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, id string)
 			delete(s.sessions, k)
 		}
 	}
-	s.sessions[tok] = session{user: id, exp: now.Add(sessionTTL)}
+	s.sessions[tok] = session{user: id, exp: now.Add(s.sessionTTL())}
 	s.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: "kh_session", Value: tok, Path: "/", HttpOnly: true, Secure: s.secure(r),
-		SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
+		SameSite: http.SameSiteStrictMode, MaxAge: int(s.sessionTTL().Seconds())})
 }
 
 func rnd() string {
@@ -258,6 +268,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("DELETE /api/keys/{id}", s.revokeKey)
 	api.HandleFunc("PUT /api/keys/{key}/services", s.putKeyServices)
 	api.HandleFunc("GET /api/services/{id}/keys", s.keyAccess)
+	api.HandleFunc("POST /api/services/{id}/access", s.addAccess)
 	api.HandleFunc("PUT /api/services/{id}/keys/{key}/rules", s.putKeyRules)
 	api.HandleFunc("GET /api/clients", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -644,6 +655,12 @@ func (s *Server) importSpec(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, err)
 		return
 	}
+	// A docs page or an empty spec parses (YAML takes almost anything), so
+	// "imported 0" would look like success while search stays empty.
+	if len(res.Ops) == 0 {
+		fail(w, 400, errors.New("no API operations found: is this the OpenAPI or Swagger document itself (JSON or YAML), not a docs page?"))
+		return
+	}
 	v.Ops = res.Ops
 	if err := s.E.S.SaveService(v); err != nil {
 		fail(w, 500, err)
@@ -799,6 +816,36 @@ func (s *Server) keyAccess(w http.ResponseWriter, r *http.Request) {
 		out = append(out, item{k.ID, k.Name, k.Revoked, sees, rs})
 	}
 	writeJSON(w, 200, out)
+}
+
+// addAccess lets the listed agent keys and connected apps use a service
+// (usually one just added). Keys and apps that see every service already
+// can; unknown or other users' ids are skipped.
+func (s *Server) addAccess(w http.ResponseWriter, r *http.Request) {
+	v := s.svc(w, r)
+	if v == nil {
+		return
+	}
+	var in struct {
+		Keys   []string `json:"keys"`
+		Grants []string `json:"grants"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	n := 0
+	for _, k := range in.Keys {
+		if s.E.S.GrantKeyService(s.owner(r), k, v.ID) == nil {
+			n++
+		}
+	}
+	for _, g := range in.Grants {
+		if s.E.S.GrantAddService(s.owner(r), g, v.ID) == nil {
+			n++
+		}
+	}
+	writeJSON(w, 200, map[string]int{"ok": n})
 }
 
 // putKeyRules sets one key's own rules on a service. They can only narrow

@@ -6,3 +6,5 @@ testenv/firefly/http.conf.template
 *.key
 .env
 .env.*
+__pycache__/
+*.pyc

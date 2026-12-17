@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 )
 
@@ -221,6 +222,31 @@ func (g *OAuthGrant) DisplayName() string { return cmp.Or(g.Name, g.ClientName) 
 // RenameGrant names one of user's connected apps (” = the client's own name).
 func (s *Store) RenameGrant(user, id, name string) error {
 	return one(s.DB.Exec(`UPDATE oauth_grants SET name=? WHERE id=? AND user_id=? AND revoked=0`, name, id, user))("no such connection")
+}
+
+// GrantAddService lets a connected app that is limited to some services use
+// svc too. An app that sees every service is left as it is.
+func (s *Store) GrantAddService(user, id, svc string) error {
+	var cur string
+	var ro bool
+	err := s.DB.QueryRow(`SELECT services, read_only FROM oauth_grants WHERE id=? AND user_id=? AND revoked=0`, id, user).Scan(&cur, &ro)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return errors.New("no such connected app")
+		}
+		return err
+	}
+	if cur == "" {
+		return nil
+	}
+	var list []string
+	if err := json.Unmarshal([]byte(cur), &list); err != nil {
+		return err
+	}
+	if slices.Contains(list, svc) {
+		return nil
+	}
+	return s.SetGrantAccess(user, id, append(list, svc), ro)
 }
 
 func (s *Store) SetGrantExpires(user, id string, at int64) error {

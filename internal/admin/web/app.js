@@ -553,21 +553,28 @@ async function viewService(id) {
     let warn = '';
     try { warn = shortNote(await saveSecrets(out.id, cred.ins)); if (warn) toast(warn.trim(), 10000); } catch (e) { toast('Service saved, but the credential was not: ' + e.message, 6000); }
     if (sug) {
-      try { const a = await api('POST', `/api/service-suggestions/${sug.id}/accept`, { service_id: out.id, grant_key: grant.checked }); if (a.paths) toast(`${a.paths} proposed paths are waiting for your review.${warn}`, warn ? 10000 : 4000); }
+      try { const a = await api('POST', `/api/service-suggestions/${sug.id}/accept`, { service_id: out.id, grant_key: false }); if (a.paths) toast(`${a.paths} proposed paths are waiting for your review.${warn}`, warn ? 10000 : 4000); }
       catch (e) { toast('Service saved, but the proposal was not closed: ' + e.message, 6000); }
       // The agent's spec, so search lists every endpoint. Only reads the spec; allows nothing.
       const spec = (sug.settings || {}).spec_url;
-      if (spec) { try { await api('POST', `/api/services/${out.id}/spec`, { url: spec }); } catch (e) { toast('Service saved, but its API spec was not imported: ' + e.message, 8000); } }
+      if (spec) {
+        try { await api('POST', `/api/services/${out.id}/spec`, { url: spec }); }
+        catch (e) { sessionStorage.setItem('kh_specerr_' + out.id, JSON.stringify({ url: spec, error: e.message })); }
+      }
+    }
+    const pick = who.picked();
+    if (pick.keys.length || pick.grants.length) {
+      try { await api('POST', `/api/services/${out.id}/access`, pick); } catch (e) { toast('Service saved, but access was not given: ' + e.message, 6000); }
     }
     sessionStorage.setItem('kh_autoprobe', out.id);
     location.hash = '#/service/' + out.id;
   };
 
-  const grant = h('input', { type: 'checkbox', checked: true });
+  const who = isNew ? accessPicker(sug?.key_id) : null;
   const sugBox = sug ? h('div', { class: 'panel inset' },
     h('div', { class: 'row', style: 'margin:0' }, h('b', {}, `Proposed by ${sug.agent}`),
       sug.paths.length ? h('span', { class: 'chip sug' }, `${sug.paths.length} ${sug.paths.length === 1 ? 'path' : 'paths'} to review after`) : null,
-      sug.key_id ? h('label', {}, grant, ' let this agent key use it') : null, h('span', { class: 'sp' }),
+      h('span', { class: 'sp' }),
       h('button', { class: 'sm ghost', title: 'Take it off the list as if it was never proposed. Nothing is remembered: the agent can propose it again any time.', onclick: async () => {
         try { await api('POST', `/api/service-suggestions/${sug.id}/ignore`, {}); toast(`Ignored ${sug.name}`); location.hash = '#/services'; } catch (e) { toast(e.message, 5000); }
       } }, 'Ignore')),
@@ -581,7 +588,7 @@ async function viewService(id) {
     $('#main').replaceChildren(
       h('div', { class: 'row' }, h('a', { href: '#/services' }, '← Services')),
       h('h2', {}, sug ? `Add ${sug.name}` : 'Add a service'),
-      h('div', { class: 'panel' }, sugBox, basics, Object.keys(cred.ins).length ? lockLine() : null, advanced,
+      h('div', { class: 'panel' }, sugBox, basics, Object.keys(cred.ins).length ? lockLine() : null, who.el, advanced,
         h('div', { class: 'row', style: 'margin-top:16px' }, h('button', { class: 'pri', onclick: create }, 'Save and check'), h('a', { class: 'btn', href: '#/services' }, 'Cancel'))));
     (sug && first ? first : f.base_url).focus({ preventScroll: true });
     return;
@@ -594,7 +601,7 @@ async function viewService(id) {
   $('#main').replaceChildren(...[
     h('div', { class: 'row' }, h('a', { href: '#/services' }, '← Services')),
     h('div', { class: 'head', style: 'margin-bottom:4px' }, h('h2', {}, s.name), h('span', { class: 'url mono mut' }, s.base_url)),
-    ok ? null : credential, nextStepPanel(tree), suggestPanel(tree), declinedPanel(tree), rulesPanel(tree), ok ? credential : null,
+    ok ? null : credential, specErrorPanel(s), nextStepPanel(tree), suggestPanel(tree), declinedPanel(tree), rulesPanel(tree), ok ? credential : null,
     h('div', { class: 'sects' }, settings, keyPanel(s), specPanel(s))].filter(Boolean));
 }
 
@@ -634,6 +641,38 @@ function credentialPanel(s) {
 // A key's own rules only narrow the service rules: a key deny blocks, and
 // once a key has an allow rule here, only its allows (that the service also
 // allows) get through.
+// accessPicker lists agent keys and connected apps for a new service. Ones
+// that see every service are shown ticked and greyed; the rest start
+// unticked, except the key of the agent that proposed it.
+function accessPicker(proposer) {
+  const keys = [], grants = [];
+  const list = h('div', { class: 'who-list' }, h('span', { class: 'mut' }, 'Loading…'));
+  const line = h('div', { class: 'hint' });
+  const sync = () => {
+    const off = [...keys, ...grants].filter((x) => !x.box.disabled && !x.box.checked).map((x) => x.name);
+    line.textContent = off.length ? `Won't see it: ${off.join(', ')}. You can change this later on Access.` : '';
+  };
+  const row = (x, all, kind, ticked) => {
+    x.box = h('input', { type: 'checkbox', checked: all || ticked, disabled: all || null, onchange: sync });
+    return h('label', { class: all ? 'who mut' : 'who', title: all ? 'Sees every service, new ones included' : '' }, x.box, ' ', x.name,
+      h('span', { class: 'mut' }, ` ${kind}${all ? ', already sees every service' : ''}${x.read_only ? ', read only' : ''}${x.id === proposer ? ', proposed it' : ''}`));
+  };
+  (async () => {
+    const [ks, gs] = await Promise.all([api('GET', '/api/keys'), me?.oauth ? api('GET', '/api/grants').catch(() => []) : []]);
+    for (const k of ks.filter((k) => !k.revoked)) keys.push({ id: k.id, name: k.name, read_only: k.read_only, all: k.all_services });
+    for (const g of gs) grants.push({ id: g.id, name: g.name || g.client_name, read_only: g.read_only, all: !g.services });
+    const rows = [...keys.map((k) => row(k, k.all, 'agent key', k.id === proposer)), ...grants.map((g) => row(g, g.all, 'connected app', false))];
+    list.replaceChildren(...(rows.length ? rows : [h('span', { class: 'mut' }, 'No agent keys or connected apps yet.')]));
+    sync();
+  })().catch((e) => list.replaceChildren(h('span', { class: 'bad' }, 'Could not load keys: ' + e.message)));
+  const el = h('div', { class: 'grid', style: 'margin-top:8px' }, h('label', {}, 'Who can use it'), h('div', {}, list, line));
+  const picked = () => ({
+    keys: keys.filter((x) => !x.all && x.box?.checked).map((x) => x.id),
+    grants: grants.filter((x) => !x.all && x.box?.checked).map((x) => x.id),
+  });
+  return { el, picked };
+}
+
 function keyPanel(s) {
   const box = h('div');
   const panel = keepOpen(h('details', { class: 'sect' }, h('summary', {}, 'Who can use this', h('span', { class: 'mut' }, 'agent keys and apps; narrow one key further')), box), 'who');
@@ -763,12 +802,38 @@ function probeRow(s) {
   return el;
 }
 
+// The agent's spec_url that failed to import when the service was saved.
+function specError(s) {
+  let e = null;
+  try { e = JSON.parse(sessionStorage.getItem('kh_specerr_' + s.id) || 'null'); } catch { e = null; }
+  return e;
+}
+function specErrorPanel(s) {
+  const e = specError(s);
+  if (!e) return null;
+  const drop = () => { sessionStorage.removeItem('kh_specerr_' + s.id); };
+  const retry = async () => {
+    try {
+      const r = await api('POST', `/api/services/${s.id}/spec`, { url: e.url });
+      drop(); toast(`Imported ${r.operations} operations from ${r.title || 'spec'}`, 5000); route();
+    } catch (x) { sessionStorage.setItem('kh_specerr_' + s.id, JSON.stringify({ url: e.url, error: x.message })); toast(x.message, 6000); route(); }
+  };
+  return h('div', { class: 'panel warnbox', role: 'alert' },
+    h('div', {}, h('b', {}, 'The API spec the agent gave was not imported. '), 'Search will only show allowed paths until a spec is in.'),
+    h('div', { class: 'mut mono', style: 'margin-top:4px;overflow-wrap:anywhere' }, e.url),
+    h('div', { class: 'bad', style: 'margin-top:4px' }, e.error),
+    h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'sm pri', onclick: retry }, 'Try again'),
+      h('button', { class: 'sm', onclick: () => { drop(); route(); } }, 'Dismiss'),
+      h('span', { class: 'mut' }, 'or import another under API spec below')));
+}
+
 function specPanel(s) {
-  const url = h('input', { placeholder: 'https://…/openapi.json (fetched without the credential)', style: 'width:100%;max-width:520px' });
+  const url = h('input', { value: specError(s)?.url || '', placeholder: 'https://…/openapi.json (fetched without the credential)', style: 'width:100%;max-width:520px' });
   const txt = h('textarea', { placeholder: 'or paste an OpenAPI 3 / Swagger 2 document (JSON or YAML)' });
   const go = async () => {
     try {
       const r = await api('POST', `/api/services/${s.id}/spec`, url.value ? { url: url.value } : { text: txt.value });
+      sessionStorage.removeItem('kh_specerr_' + s.id);
       toast(`Imported ${r.operations} operations from ${r.title || 'spec'}` + (r.server ? ` (spec server: ${r.server})` : ''), 6000); route();
     } catch (e) { toast(e.message, 5000); }
   };
@@ -966,6 +1031,22 @@ function rulesPanel(tree) {
       h('div', { class: 'mut' }, r.purpose_by ? `${r.purpose_by}'s words, unverified` : 'your words')));
     return h('span', { class: 'why-wrap' }, hoverTip(h('span', { class: 'why', tabindex: '0', role: 'note', 'aria-label': 'What this rule is for' }, 'ⓘ'), lines), edit);
   };
+  // Which spec endpoints the wildcard rules on a row decide, so "/repos/**"
+  // isn't a guess. Only endpoints where this exact rule is the one that wins.
+  const coverChip = (target) => {
+    const wild = rules.filter((r) => r.pattern === target && /[*{]/.test(r.pattern));
+    if (!wild.length || !tree.ops.length) return null;
+    const hits = [];
+    for (const op of tree.ops) {
+      const r = decide(rules, op.method, op.path, fold);
+      if (r && wild.includes(r) && op.path !== target) hits.push({ op, r });
+    }
+    if (!hits.length) return null;
+    const lines = () => [h('div', { class: 'mut' }, `Spec endpoints these rules decide (${hits.length}):`),
+      ...hits.slice(0, 40).map(({ op, r }) => h('div', { class: 'mono' }, h('span', { class: r.effect === 'allow' ? 'ok' : r.effect === 'ask' ? 'warn' : 'bad' }, r.effect.padEnd(5)), ' ', op.method.padEnd(6), ' ', op.path)),
+      hits.length > 40 ? h('div', { class: 'mut' }, `…and ${hits.length - 40} more`) : null].filter(Boolean);
+    return hoverTip(h('span', { class: 'badge cover', tabindex: '0', role: 'note', 'aria-label': `Covers ${hits.length} spec endpoints` }, `covers ${hits.length}`), lines);
+  };
   const body = h('tbody');
   const visible = (n) => !filter || n.path.toLowerCase().includes(filter) || [...n.kids].some((k) => visible(nodes.get(k)));
   const rowFor = (n, depth, mode) => {
@@ -982,7 +1063,7 @@ function rulesPanel(tree) {
         h('span', { class: 'mono', title: n.path || '/' }, name),
         n.disc && mode !== 'folder' ? h('span', { class: 'badge', title: 'an agent tried this and was denied' }, `tried ×${n.hits}`) : null,
         n.sug && mode !== 'folder' ? h('span', { class: 'badge sug', title: 'an agent says this endpoint exists; review it in Suggested endpoints' }, 'suggested') : null,
-        whyChip(target),
+        whyChip(target), coverChip(target),
         summ && mode !== 'folder' ? h('span', { class: 'sum' }, summ.length > 90 ? summ.slice(0, 90) + '…' : summ) : null),
       ...COLS.map(([, ms]) => cell(ms, target, probe, n, isFolder)));
   };

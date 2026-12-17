@@ -785,19 +785,70 @@ func pagingHint(h map[string]string, body any) string {
 				}
 			}
 		}
-	}
-	var out []string
-	hasNext := false
-	for _, p := range parts {
-		if strings.HasPrefix(p, "next page:") {
-			if hasNext {
+		// Cloudflare: result_info with page numbers, or cursors on some lists.
+		if ri := subObj(o, "result_info"); ri != nil {
+			g := func(k string) string { v, _ := ri.get(k); return cell(v) }
+			if cur, tot := g("page"), g("total_pages"); cur != "" && tot != "" {
+				parts = append(parts, fmt.Sprintf("page %s of %s, %s per page, %s items", cur, tot, g("per_page"), g("total_count")))
+				if c, e1 := strconv.Atoi(cur); e1 == nil {
+					if t, e2 := strconv.Atoi(tot); e2 == nil && c < t {
+						parts = append(parts, fmt.Sprintf("next page: query page=%d", c+1))
+					}
+				}
+			}
+			if cs := subObj(ri, "cursors"); cs != nil {
+				if a, ok := cs.get("after"); ok && !empty(a) {
+					parts = append(parts, "next: cursor="+cell(a))
+				}
+			}
+		}
+		// Hydra / JSON-LD (API Platform, Manyfold): view.next is a link.
+		for _, k := range []string{"totalItems", "hydra:totalItems"} {
+			if v, ok := o.get(k); ok && !empty(v) {
+				parts = append(parts, "total "+cell(v))
+				break
+			}
+		}
+		for _, k := range [][2]string{{"view", "next"}, {"hydra:view", "hydra:next"}} {
+			vo := subObj(o, k[0])
+			if vo == nil {
 				continue
 			}
-			hasNext = true
+			n, ok := vo.get(k[1])
+			if no, isObj := n.(obj); isObj {
+				n, ok = no.get("@id")
+			}
+			if s, isStr := n.(string); ok && isStr && s != "" {
+				if u, err := url.Parse(s); err == nil && u.RawQuery != "" {
+					parts = append(parts, "next page: query "+u.Query().Encode())
+				}
+			}
 		}
-		out = append(out, p)
+	}
+	// Headers and body can both say it: keep the first of each kind.
+	var out []string
+	seen := map[string]bool{}
+	for _, p := range parts {
+		for _, pre := range []string{"next page:", "total "} {
+			if strings.HasPrefix(p, pre) {
+				if seen[pre] {
+					p = ""
+				}
+				seen[pre] = true
+			}
+		}
+		if p != "" {
+			out = append(out, p)
+		}
 	}
 	return strings.Join(out, "; ")
+}
+
+// subObj is o[k] when that is an object, else nil.
+func subObj(o obj, k string) obj {
+	v, _ := o.get(k)
+	x, _ := v.(obj)
+	return x
 }
 
 // ---- tidy values ----

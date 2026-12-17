@@ -500,7 +500,7 @@ func (e *Engine) Call(ctx context.Context, agent string, in CallInput) (*proxy.R
 			if pend := e.pendingFor(svc, m, p); pend != "" {
 				return fail("deny", &Denied{fmt.Sprintf("sparekey: %s %s on %s is not allowed for this agent key yet: it is already waiting for the user's review (suggested as %s). Ask the user to approve it in the sparekey UI.", strings.ToUpper(in.Method), p, svc.Name, pend)})
 			}
-			return fail("deny", &Denied{fmt.Sprintf("sparekey: %s %s on %s is not allowed for this agent key: the user limited this key to a set of endpoints, and this is not one of them (search shows what the key may call). If you need it, propose it with suggest_paths (with a short note) and ask the user to approve it in the sparekey UI.", strings.ToUpper(in.Method), p, svc.Name)})
+			return fail("deny", &Denied{fmt.Sprintf("sparekey: %s %s on %s is not allowed for this agent key: the user limited this key to a set of endpoints, and this is not one of them (search shows what the key may call).%s If you need it, propose it with suggest_paths (with a short note) and ask the user to approve it in the sparekey UI.", strings.ToUpper(in.Method), p, svc.Name, near(e.nearMiss(ctx, svc, dc, m, p)))})
 		}
 		if ExplicitDeny(r) {
 			return fail("deny", &Denied{fmt.Sprintf("sparekey: %s %s on %s is blocked: the user explicitly denied %s %s. Do not propose it with suggest_paths; if the task really needs it, tell the user why and let them decide.", strings.ToUpper(in.Method), p, svc.Name, r.Method, r.Pattern)})
@@ -512,7 +512,7 @@ func (e *Engine) Call(ctx context.Context, agent string, in CallInput) (*proxy.R
 		if pend := e.pendingFor(svc, m, p); pend != "" {
 			return fail("deny", &Denied{fmt.Sprintf("sparekey: %s %s on %s is not allowed yet: it is already waiting for the user's review (suggested as %s). Do not propose it again; ask the user to approve it in the sparekey UI.", strings.ToUpper(in.Method), p, svc.Name, pend)})
 		}
-		return fail("deny", &Denied{fmt.Sprintf("sparekey: %s %s on %s is not allowed yet: %s. If you need it, propose it with suggest_paths (with a short note) and ask the user to approve it in the sparekey UI.", strings.ToUpper(in.Method), p, svc.Name, why)})
+		return fail("deny", &Denied{fmt.Sprintf("sparekey: %s %s on %s is not allowed yet: %s.%s If you need it, propose it with suggest_paths (with a short note) and ask the user to approve it in the sparekey UI.", strings.ToUpper(in.Method), p, svc.Name, why, near(e.nearMiss(ctx, svc, dc, m, p)))})
 	}
 	if !approved {
 		a.Rule = r.Method + " " + r.Pattern

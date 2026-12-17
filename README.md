@@ -33,16 +33,20 @@
 <p align="center"><img src="docs/screenshots/service.webp" alt="A service in sparekey: endpoints an agent suggested wait for approval above the rules tree" width="100%"></p>
 
 > [!WARNING]
-> Early and moving fast (0.x): settings, tools and the database schema change between releases, and the database only migrates forward. Pin a version (for example `0.6.0`), back up `/data` before upgrading, and don't track `latest`.
+> Early and moving fast (0.x): settings, tools and the database schema change between releases, and the database only migrates forward. Pin a version (for example `0.7.0`), back up `/data` before upgrading, and don't track `latest`.
 
 ## Why sparekey
 
-- 🔑 **Agents never hold a token.** Credentials are encrypted at rest, added server-side on each call, and redacted from every answer, even when an API echoes them back.
-- ✅ **Default deny, approved by you.** The agent proposes the endpoints it needs; you allow them with a click. Every call is checked and written to the audit log.
-- 🧩 **Any HTTP API, no MCP server per app.** Bearer, header, query, basic, OAuth2 client credentials or username/password session login. An OpenAPI spec is optional.
-- 🤖 **Agents set it up for you.** An agent can propose a whole service, already filled in from the API's docs; you just paste the secret.
-- ☁️ **Works with claude.ai and ChatGPT directly.** Built-in OAuth sign-in for cloud apps, agent keys for Claude Code, Codex, Cursor and others. No MCP gateway needed.
-- 🪶 **Ultra light.** One static Go binary on distroless: about 8 MB to download, about 20 MiB of memory when idle, one SQLite file for data.
+Your agent wants to call your APIs. Your tokens would rather never meet your agent. sparekey keeps them apart, and makes it feel smooth.
+
+- 🔑 **Agents never hold a token.** Encrypted at rest, added on the server per call, and redacted from every answer, even when an API echoes it back.
+- 🚦 **Allow, ask or deny, per call.** Default deny. The agent proposes the endpoints it needs and you click. **Ask** holds a call until you say yes.
+- 🔔 **Approve from your browser.** A notification with **Allow** and **Deny**, even with the tab closed. Every call lands in the audit log.
+- 📦 **Files both ways.** Upload and download binaries: images, PDFs, 3D models. Files hop between APIs by id, so the model never has to chew through the bytes. Most API bridges for MCP stop at JSON.
+- 🤖 **Your agent does the setup.** It proposes a whole service from the API's docs; you paste the secret and pick who can use it.
+- 🧩 **Any HTTP API, one MCP URL.** Bearer, header, query, basic, OAuth2 client credentials or a session login. An OpenAPI spec is optional.
+- ☁️ **claude.ai and ChatGPT directly.** Built-in OAuth sign-in for cloud apps, agent keys for Claude Code, Codex, Cursor and friends.
+- 🪶 **Ultra light.** One static Go binary: about 8 MB to download, about 20 MiB of memory when idle, one SQLite file.
 
 <p align="center"><img src="docs/how-it-works.svg" alt="Two ways in. Cloud apps such as claude.ai and ChatGPT sign in with OAuth through your identity provider; local and CLI agents such as Claude Code, Codex and Cursor send an agent key. sparekey checks the rules, adds the API token from its vault, redacts echoes and writes an audit log, then calls any HTTP API such as Gitea, Firefly III or GitHub. Credentials never leave sparekey and the APIs. You manage it in a browser." width="100%"></p>
 
@@ -59,13 +63,13 @@ Recipes for each app, with versions: [docs site](https://menshikovdmitry.github.
 
 ```sh
 mkdir -p sparekey/secrets && cd sparekey
-docker run --rm ghcr.io/menshikovdmitry/sparekey-mcp:0.6.0 genkey > secrets/master_key
+docker run --rm ghcr.io/menshikovdmitry/sparekey-mcp:0.7.0 genkey > secrets/master_key
 printf 'a-long-admin-password' > secrets/admin_password
 docker run -d --name sparekey \
   -v sparekey-data:/data -v $PWD/secrets:/run/secrets:ro \
   -e SPAREKEY_MASTER_KEY_FILE=/run/secrets/master_key \
   -e SPAREKEY_ADMIN_PASSWORD_FILE=/run/secrets/admin_password \
-  -p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081 ghcr.io/menshikovdmitry/sparekey-mcp:0.6.0
+  -p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081 ghcr.io/menshikovdmitry/sparekey-mcp:0.7.0
 ```
 
 1. Open **http://localhost:8081** and log in as `admin`.
@@ -102,7 +106,7 @@ All three use the same image. Pin a release tag; see Versioning below.
 - **Docker Compose:** [`deploy/compose/compose.yaml`](deploy/compose/compose.yaml) runs it non-root with a read-only root filesystem, no capabilities and both ports on localhost:
   ```sh
   curl -fsSLO https://raw.githubusercontent.com/MenshikovDmitry/sparekey-mcp/main/deploy/compose/compose.yaml
-  mkdir -p secrets && docker run --rm ghcr.io/menshikovdmitry/sparekey-mcp:0.6.0 genkey > secrets/master_key
+  mkdir -p secrets && docker run --rm ghcr.io/menshikovdmitry/sparekey-mcp:0.7.0 genkey > secrets/master_key
   printf 'a-long-admin-password' > secrets/admin_password && docker compose up -d
   ```
 - **docker run:** as in the quick start.
@@ -111,7 +115,7 @@ All three use the same image. Pin a release tag; see Versioning below.
 <details>
 <summary><b>Kubernetes details</b></summary>
 
-See `deploy/kubernetes/sparekey-mcp.yaml` (namespace, PVC, Deployment, Service, NetworkPolicy): one replica (SQLite), `Recreate` strategy, non-root, read-only root filesystem, no capabilities, readiness and liveness probes, and a NetworkPolicy that lets only the gateway namespace reach port 8080 and only the ingress namespace reach 8081. Apply it, then create the `sparekey` secret as the file's header shows. The manifest pins a release tag (`0.6.0`); see Versioning. Put the admin port behind https and an auth layer of your choice (forward-auth/SSO); sparekey's own login is a second gate, not the only one.
+See `deploy/kubernetes/sparekey-mcp.yaml` (namespace, PVC, Deployment, Service, NetworkPolicy): one replica (SQLite), `Recreate` strategy, non-root, read-only root filesystem, no capabilities, readiness and liveness probes, and a NetworkPolicy that lets only the gateway namespace reach port 8080 and only the ingress namespace reach 8081. Apply it, then create the `sparekey` secret as the file's header shows. The manifest pins a release tag (`0.7.0`); see Versioning. Put the admin port behind https and an auth layer of your choice (forward-auth/SSO); sparekey's own login is a second gate, not the only one.
 
 </details>
 
@@ -281,6 +285,7 @@ Give clients `<SPAREKEY_MCP_PUBLIC_URL>/mcp`. claude.ai and ChatGPT need https a
 | `SPAREKEY_TRUSTED_PROXIES` | – | IPs or CIDRs of your reverse proxies, comma-separated (e.g. `10.42.0.0/16`). `X-Forwarded-For` is read only from these, so login and OAuth registration limits count real clients. List only proxies: a whole subnet is fine only if nothing else on it can reach sparekey (NetworkPolicy, dedicated network). Unset: the connecting address is the client. See [Trusted proxies](https://github.com/MenshikovDmitry/sparekey-mcp/blob/main/site/src/content/docs/concepts/security.md#trusted-proxies). |
 | `SPAREKEY_TLS_CERT_FILE` / `SPAREKEY_TLS_KEY_FILE` | – | serve both listeners over HTTPS with this PEM pair, to encrypt the hop from the proxy too; renewed files are picked up without a restart. Point health checks at `https://`. |
 | `SPAREKEY_MAX_OUTPUT_CHARS` | `60000` | the most characters one tool answer may carry when the agent raises `max_chars` (default answer budget is 6000) |
+| `SPAREKEY_SESSION_DAYS` | `30` | how long a browser stays signed in to the admin UI (1 to 365; a restart signs everyone out) |
 | `SPAREKEY_AUDIT_DAYS` | `90` | audit log entries older than this are deleted daily |
 | `SPAREKEY_DEV_ALLOW_LOOPBACK` | off | `1` = allow upstreams on 127.0.0.0/8 (tests only) |
 | `SPAREKEY_MAX_FILE_MB` | `50` | largest file sparekey downloads, uploads or sends |

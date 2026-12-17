@@ -35,18 +35,26 @@ import diagram from '../../assets/how-it-works.svg';
 
 ## Why sparekey
 
+Your agent wants to call your APIs. Your tokens would rather never meet your agent. sparekey keeps them apart, and makes it feel smooth.
+
 <CardGrid>
 	<Card title="Agents never hold a token" icon="seti:lock">
 		Encrypted at rest, added on the server per call, redacted from every answer.
 	</Card>
-	<Card title="Default deny" icon="approve-check">
-		The agent proposes endpoints. You allow them with a click. Every call is audited.
+	<Card title="Allow, ask or deny" icon="approve-check">
+		Default deny. The agent proposes endpoints, you click. Ask holds a call until you say yes.
+	</Card>
+	<Card title="Approve from your browser" icon="comment-alt">
+		A notification with Allow and Deny, even with the tab closed. Every call is audited.
+	</Card>
+	<Card title="Files both ways" icon="download">
+		Upload and download binaries: images, PDFs, 3D models. Files hop between APIs by id, so the model never chews the bytes.
+	</Card>
+	<Card title="Your agent does the setup" icon="rocket">
+		It proposes a whole service from the API's docs. You paste the secret and pick who can use it.
 	</Card>
 	<Card title="One MCP URL, any HTTP API" icon="puzzle">
-		Bearer, header, query, basic, OAuth2 or session login. No MCP server per app.
-	</Card>
-	<Card title="Cloud apps and local agents" icon="laptop">
-		OAuth for claude.ai and phones. Agent keys for Claude Code and scripts.
+		Bearer, header, query, basic, OAuth2 or session login. OAuth for claude.ai, agent keys for Claude Code.
 	</Card>
 </CardGrid>
 

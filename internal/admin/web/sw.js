@@ -4,9 +4,10 @@
 //
 // A "needs approval" notification has buttons where the browser supports
 // them (Chrome, Edge, Firefox 152+; Safari shows a plain notification):
-// Allow approves on the spot with this browser's sign-in, Open opens that
-// request's page. Allow is offered only when the notification shows the
-// whole call (no query or body, path not cut off).
+// Allow and Deny answer on the spot with this browser's sign-in, Review
+// opens that request's page. Allow is offered only when the notification
+// shows the whole call (no query or body, path not cut off); otherwise it is
+// Review and Deny. Browsers show two buttons at most.
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 
@@ -28,8 +29,8 @@ self.addEventListener('push', (e) => {
     // Stay on screen until answered (Chrome and Edge; Firefox on Windows).
     opts.requireInteraction = true;
     opts.actions = n.whole === true
-      ? [{ action: 'allow', title: 'Allow' }, { action: 'open', title: 'Open' }]
-      : [{ action: 'open', title: 'Open' }];
+      ? [{ action: 'allow', title: 'Allow' }, { action: 'deny', title: 'Deny' }]
+      : [{ action: 'open', title: 'Review' }, { action: 'deny', title: 'Deny' }];
   }
   e.waitUntil(self.registration.showNotification(String(n.title || 'sparekey').slice(0, 120), opts));
 });
@@ -47,17 +48,17 @@ async function openPage(url) {
   await self.clients.openWindow(href);
 }
 
-// allow approves the call with this browser's sign-in. If that fails
-// (signed out, session expired, already decided, offline), it opens the
-// request's page instead, where the user sees why.
-async function allow(note) {
+// decide allows or denies the call with this browser's sign-in. If that
+// fails (signed out, session expired, already decided, offline), it opens
+// the request's page instead, where the user sees why.
+async function decide(note, approve) {
   const { approval, url } = note.data || {};
   try {
-    const r = await fetch(new URL(`/api/approvals/${approval}/approve`, self.registration.scope), {
+    const r = await fetch(new URL(`/api/approvals/${approval}/${approve ? 'approve' : 'deny'}`, self.registration.scope), {
       method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}',
     });
     if (r.ok) {
-      await self.registration.showNotification('Approved', {
+      await self.registration.showNotification(approve ? 'Allowed' : 'Denied', {
         body: note.body, tag: note.tag, icon: 'favicon.svg', data: { url: '/#/approvals' },
       });
       return;
@@ -69,6 +70,6 @@ async function allow(note) {
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
   const d = e.notification.data || {};
-  if (e.action === 'allow' && d.approval) e.waitUntil(allow(e.notification));
+  if ((e.action === 'allow' || e.action === 'deny') && d.approval) e.waitUntil(decide(e.notification, e.action === 'allow'));
   else e.waitUntil(openPage(d.url));
 });

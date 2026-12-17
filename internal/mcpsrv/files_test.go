@@ -59,6 +59,9 @@ func fileRig(t *testing.T) (*core.Engine, *store.Service, *got) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(500)
 			w.Write([]byte("<html><head><title>Something broke (500)</title><style>" + strings.Repeat("body{margin:0}", 100) + "</style></head></html>"))
+		case "/page.html":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Write([]byte("<!doctype html><html><head><title>Manyfold</title></head><body>app</body></html>"))
 		case "/created":
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Location", "/things/1")
@@ -237,5 +240,39 @@ func TestHTMLErrorAndCreated(t *testing.T) {
 	r = httpRequest(ctx, e, reqFor("k1"), httpIn{Service: "api", Method: "POST", Path: "/created", Body: "{}"})
 	if txt := resultText(r); r.IsError || strings.Contains(txt, "empty_body") || !strings.Contains(txt, "/things/1") {
 		t.Fatalf("201 with Location: %s", txt)
+	}
+}
+
+// A 200 web page where data was expected gets a warning; asking for HTML
+// (by the agent or the service default) does not.
+func TestHTMLOKWarns(t *testing.T) {
+	e, svc, _ := fileRig(t)
+	ctx := context.Background()
+	call := func(h map[string]string) string {
+		t.Helper()
+		r := httpRequest(ctx, e, reqFor("k1"), httpIn{Service: "api", Method: "GET", Path: "/page.html", Headers: h})
+		if r.IsError {
+			t.Fatalf("error: %s", resultText(r))
+		}
+		return resultText(r)
+	}
+	if txt := call(nil); !strings.Contains(txt, "warning: The API sent a web page (HTML), not data") {
+		t.Fatalf("no warning: %s", txt)
+	}
+	if txt := call(map[string]string{"Accept": "application/json"}); !strings.Contains(txt, "warning:") {
+		t.Fatalf("no warning with Accept json: %s", txt)
+	}
+	if txt := call(map[string]string{"accept": "text/html"}); strings.Contains(txt, "warning:") {
+		t.Fatalf("warning though the agent asked for HTML: %s", txt)
+	}
+	svc.DefaultHeaders = []string{"Accept: text/html"}
+	if err := e.S.SaveService(svc); err != nil {
+		t.Fatal(err)
+	}
+	if txt := call(nil); strings.Contains(txt, "warning:") {
+		t.Fatalf("warning though the service asks for HTML: %s", txt)
+	}
+	if txt := resultText(httpRequest(ctx, e, reqFor("k1"), httpIn{Service: "api", Method: "GET", Path: "/created"})); strings.Contains(txt, "warning:") {
+		t.Fatalf("warning on JSON: %s", txt)
 	}
 }

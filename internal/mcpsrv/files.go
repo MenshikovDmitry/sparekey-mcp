@@ -470,7 +470,7 @@ func binaryResult(e *core.Engine, kid string, in httpIn, resp *proxy.Response, r
 	var img []byte
 	switch {
 	case resp.Status >= 400:
-		blk = kv{"error", statusError(resp.Status, resp.Headers, nil, "")}
+		blk = kv{"error", statusError(in.Method, resp.Status, resp.Headers, nil, "")}
 		res = append(res, kv{"body", fmt.Sprintf("binary, %s, %s", ct, humanSize(len(resp.Raw)))})
 	case resp.Truncated:
 		blk = kv{"problem", errBlock("file_too_large", fmt.Sprintf("The file is over sparekey's %d MB file limit, so it was not kept. Ask the user to raise SPAREKEY_MAX_FILE_MB, or fetch a smaller file.", e.P.MaxFileBytes>>20), false)}
@@ -512,5 +512,5 @@ func uploadURL(e *core.Engine, req *mcp.CallToolRequest, o Options) *mcp.CallToo
 	}
 	u := strings.TrimRight(o.UploadBase, "/") + "/upload/" + tok + "/"
 	return text(obj{kv{"url", u}, kv{"expires", "15 minutes, one use"}, kv{"max_size", fmt.Sprintf("%d MB", e.P.MaxFileBytes>>20)},
-		kv{"example", "curl -sS -T ./model.stl " + u}, kv{"answer", "JSON with the file id"}})
+		kv{"example", "curl -sS -T ./file.pdf " + u}, kv{"answer", "JSON with the file id"}})
 }

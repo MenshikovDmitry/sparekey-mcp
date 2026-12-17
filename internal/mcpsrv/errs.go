@@ -52,6 +52,20 @@ func callErr(err error) *mcp.CallToolResult {
 	return errorResult("sparekey_error", "sparekey could not make the call: "+firstLine(err.Error()), false)
 }
 
+// callErrFor is callErr for a call that may have reached the API. A POST or
+// PATCH that timed out or lost its connection may have been applied, so
+// retrying could make the change twice.
+func callErrFor(err error, method string) *mcp.CallToolResult {
+	var ue *proxy.UpstreamError
+	if errors.As(err, &ue) && ue.Retryable && !idempotent(method) {
+		switch ue.Kind {
+		case "timeout", "connection_reset", "network", "cancelled":
+			return errorResult(ue.Kind, ue.Hint+" This was a "+strings.ToUpper(method)+", which may or may not have been applied: read the object back before retrying.", false)
+		}
+	}
+	return callErr(err)
+}
+
 func firstLine(s string) string {
 	s, _, _ = strings.Cut(s, "\n")
 	if len(s) > 200 {
@@ -81,8 +95,9 @@ func safe[In any](h func(ctx context.Context, req *mcp.CallToolRequest, in In) (
 	}
 }
 
-// statusError describes an HTTP error status from the API.
-func statusError(status int, headers map[string]string, parsed any, bodyText string) obj {
+// statusError describes an HTTP error status from the API for a call made
+// with method.
+func statusError(method string, status int, headers map[string]string, parsed any, bodyText string) obj {
 	retry := headers["Retry-After"]
 	var kind, hint string
 	retryable := false
@@ -118,8 +133,14 @@ func statusError(status int, headers map[string]string, parsed any, bodyText str
 	default:
 		kind, hint = "client_error", fmt.Sprintf("The API refused the request with HTTP %d.", status)
 	}
+	// A server error or timeout on POST or PATCH may come after the change
+	// was made; a blind retry can write it twice. 429 means not processed.
+	if retryable && status != 429 && !idempotent(method) {
+		retryable = false
+		hint += " This was a " + strings.ToUpper(method) + ", which may or may not have been applied: read the object back before retrying."
+	}
 	var extra []kv
-	if retry != "" && (retryable || status == 429) {
+	if retry != "" && (retryable || status == 429 || status == 408 || status >= 500) {
 		extra = append(extra, kv{"retry_after", retry})
 	}
 	if a := headers["Allow"]; a != "" && status == 405 {
@@ -136,6 +157,16 @@ func statusError(status int, headers map[string]string, parsed any, bodyText str
 		extra = append(extra, kv{"fields", strings.Join(fields, "; ")})
 	}
 	return errBlock(kind, hint, retryable, extra...)
+}
+
+// idempotent reports whether sending method twice has the same effect as
+// once (RFC 9110 9.2.2), so a failed call is safe to retry.
+func idempotent(method string) bool {
+	switch strings.ToUpper(method) {
+	case "GET", "HEAD", "PUT", "DELETE", "OPTIONS":
+		return true
+	}
+	return false
 }
 
 var titleRe = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)

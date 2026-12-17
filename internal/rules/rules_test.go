@@ -108,3 +108,47 @@ func TestDecideAsk(t *testing.T) {
 		t.Error("Valid")
 	}
 }
+
+func TestSpans(t *testing.T) {
+	cases := []struct {
+		pattern, path string
+		want          int
+	}{
+		{"/raw/{filename}", "/raw/files/x.stl", 1},
+		{"/raw/*", "/raw/a/b/c", 1},
+		{"/raw/{filename}", "/raw/x.stl", -1}, // matches already
+		{"/users/{id}/files/{name}", "/users/1/files/a/b", 3},
+		{"/repos/{repo}/issues", "/repos/a/b/issues", 1},
+		{"/repos/{repo}/issues", "/repos/a/b/pulls", -1},
+		{"/raw/files", "/raw/files/x", -1},
+		{"/raw/**", "/raw/a/b", -1},
+		{"/RAW/{f}", "/raw/a/b", -1},
+	}
+	for _, c := range cases {
+		if got := Spans(c.pattern, c.path, false); got != c.want {
+			t.Errorf("Spans(%s, %s) = %d, want %d", c.pattern, c.path, got, c.want)
+		}
+	}
+	if Spans("/RAW/{f}", "/raw/a/b", true) != 1 {
+		t.Error("fold")
+	}
+}
+
+func TestLiteralPrefix(t *testing.T) {
+	cases := []struct {
+		pattern, path string
+		want          int
+	}{
+		{"/models/{id}/files", "/models/7/images", 2},
+		{"/models/{id}", "/models", 0}, // path not longer than the literal start
+		{"/models", "/models/7", 1},
+		{"/api/v1/models", "/api/v1/users", 0},
+		{"/{x}/a", "/b/a", 0},
+		{"/a/b/c", "/a/b/c/d", 3},
+	}
+	for _, c := range cases {
+		if got := LiteralPrefix(c.pattern, c.path, false); got != c.want {
+			t.Errorf("LiteralPrefix(%s, %s) = %d, want %d", c.pattern, c.path, got, c.want)
+		}
+	}
+}

@@ -81,10 +81,12 @@ func search(ctx context.Context, e *core.Engine, in searchIn) (any, error) {
 		}
 		words = append(words, re)
 	}
+	method := searchMethod(in.Method)
 	type hit struct {
-		svc *store.Service
-		all []core.AllowedOp
-		ops []core.AllowedOp
+		svc      *store.Service
+		all      []core.AllowedOp // every method: what the service allows at all
+		byMethod int              // of those, how many the method filter keeps
+		ops      []core.AllowedOp
 	}
 	var hits []hit
 	total := 0
@@ -92,13 +94,18 @@ func search(ctx context.Context, e *core.Engine, in searchIn) (any, error) {
 		if svcRe != nil && !svcRe.MatchString(strings.ToLower(svc.Name)) {
 			continue
 		}
-		all, err := e.AllowedOps(ctx, svc, "", in.Method)
+		all, err := e.AllowedOps(ctx, svc, "", "")
 		if err != nil {
 			return nil, err
 		}
 		var ops []core.AllowedOp
+		byMethod := 0
 	next:
 		for _, op := range all {
+			if !methodCovers(op.Method, method) {
+				continue
+			}
+			byMethod++
 			if !under(op.Path) || (pathRe != nil && !pathRe.MatchString(strings.ToLower(op.Path))) {
 				continue
 			}
@@ -110,7 +117,7 @@ func search(ctx context.Context, e *core.Engine, in searchIn) (any, error) {
 			}
 			ops = append(ops, op)
 		}
-		hits = append(hits, hit{svc, all, ops})
+		hits = append(hits, hit{svc, all, byMethod, ops})
 		total += len(ops)
 	}
 	if svcRe != nil && len(hits) == 0 {
@@ -124,7 +131,7 @@ func search(ctx context.Context, e *core.Engine, in searchIn) (any, error) {
 		if fs := fileSettings(h.svc); fs != "" {
 			res = append(res, kv{"files", fs})
 		}
-		if in.Path == "" && in.Keyword == "" && in.Method == "" {
+		if in.Path == "" && in.Keyword == "" && method == "" {
 			if len(h.svc.Ops) > 0 {
 				if d := len(h.svc.Ops) - e.CountAllowedSpecOps(ctx, h.svc); d > 0 {
 					res = append(res, kv{"not_allowed_in_spec", d})
@@ -193,7 +200,10 @@ func search(ctx context.Context, e *core.Engine, in searchIn) (any, error) {
 	}
 	res = append(res, kv{"matches", len(rows)})
 	if len(rows) == 0 {
-		if len(hits) != 1 || len(hits[0].all) > 0 {
+		switch {
+		case len(hits) == 1 && len(hits[0].all) > 0 && method != "" && hits[0].byMethod == 0:
+			res = append(res, kv{"hint", fmt.Sprintf("No allowed %s operation on this service; %d other operations are allowed. If the API has the endpoint you need, propose it with suggest_paths.", method, len(hits[0].all))})
+		case len(hits) != 1 || len(hits[0].all) > 0:
 			res = append(res, kv{"hint", "No allowed operation matches. If the API has the endpoint you need, propose it with suggest_paths."})
 		}
 		return res, nil
@@ -217,6 +227,25 @@ func search(ctx context.Context, e *core.Engine, in searchIn) (any, error) {
 		}
 	}
 	return append(res, kv{"operations", ops}), nil
+}
+
+// searchMethod is search's method filter: upper case, HEAD read as GET
+// (rules do), and "" for none or "*" (any method).
+func searchMethod(m string) string {
+	m = strings.ToUpper(strings.TrimSpace(m))
+	switch m {
+	case "*":
+		return ""
+	case "HEAD":
+		return "GET"
+	}
+	return m
+}
+
+// methodCovers reports whether an operation listed with opMethod is one
+// the filter keeps; a "*" rule allows every method.
+func methodCovers(opMethod, filter string) bool {
+	return filter == "" || opMethod == "*" || strings.EqualFold(opMethod, filter)
 }
 
 // waitForReview blocks up to in.Wait seconds while the named service has
@@ -369,7 +398,7 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 		}
 		resp, err := e.Call(ctx, agentName(req), ci)
 		if err != nil {
-			return callErr(err)
+			return callErrFor(err, in.Method)
 		}
 		ct := strings.ToLower(resp.Headers["Content-Type"])
 		h = &held{keyID: kid, service: in.Service, method: in.Method, path: in.Path, body: resp.Body, headers: resp.Headers,
@@ -408,6 +437,11 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 		}
 		if resp.Redacted {
 			res = append(res, kv{"redacted", true})
+		}
+		if resp.Status >= 200 && resp.Status < 300 && isHTML(ct) && !acceptsHTML(ctx, e, in) {
+			// Many APIs answer a missing Accept with their web UI: a 200 that
+			// is no data, easy to misread as an empty or odd result.
+			res = append(res, kv{"warning", "The API sent a web page (HTML), not data. It may need an Accept header such as application/json; the user can set a default Accept header on the service in sparekey, or send Accept yourself."})
 		}
 		if resp.Raw != nil {
 			return binaryResult(e, kid, in, resp, res, errAt)
@@ -501,7 +535,7 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 		var blk kv
 		switch {
 		case status >= 400:
-			blk = kv{"error", statusError(status, h.headers, parsed, h.body)}
+			blk = kv{"error", statusError(h.method, status, h.headers, parsed, h.body)}
 		case problem != nil:
 			blk = kv{"problem", problem}
 		}
@@ -521,6 +555,33 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 		return errResult(out)
 	}
 	return raw(out)
+}
+
+// isHTML reports whether a Content-Type is a web page.
+func isHTML(ct string) bool {
+	mt, _, _ := strings.Cut(strings.ToLower(ct), ";")
+	mt = strings.TrimSpace(mt)
+	return mt == "text/html" || mt == "application/xhtml+xml"
+}
+
+// acceptsHTML reports whether the call asked for HTML: the agent's Accept,
+// or else the service's default one.
+func acceptsHTML(ctx context.Context, e *core.Engine, in httpIn) bool {
+	for k, v := range in.Headers {
+		if strings.EqualFold(k, "Accept") {
+			return strings.Contains(strings.ToLower(v), "html")
+		}
+	}
+	svc, err := e.Service(ctx, in.Service)
+	if err != nil || svc == nil {
+		return false
+	}
+	for _, hl := range svc.DefaultHeaders {
+		if k, v, ok := strings.Cut(hl, ":"); ok && strings.EqualFold(strings.TrimSpace(k), "Accept") {
+			return strings.Contains(strings.ToLower(v), "html")
+		}
+	}
+	return false
 }
 
 // htmlErrorPage reports an error answer that is a whole HTML page.

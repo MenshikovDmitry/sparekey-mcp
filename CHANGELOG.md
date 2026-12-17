@@ -4,6 +4,32 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-17
+
+No database change: 0.6.0 and 0.7.0 open the same data, so rolling back needs no restore.
+
+### Added
+- **Add a service** has **Who can use it**: every agent key and connected app, with the proposing agent's key ticked, the others unticked, and ones that already see every service shown greyed. It says which ones won't see the new service. New admin API `POST /api/services/{id}/access`.
+- The "needs approval" notification has **Deny** beside **Allow**. When the notification can't show the whole call, it offers **Review** and **Deny** instead.
+- The rules tree shows which spec endpoints a wildcard rule covers (**covers N**, hover or focus for the list).
+- A call denied by default names the closest allowed endpoint when it nearly matches, e.g. a `{filename}` placeholder that matches one path segment while the path has several, with how the user can widen it.
+- Paging hints for Cloudflare's `result_info` and Hydra/JSON-LD `view` (Manyfold and other API Platform apps).
+- A successful answer that is a web page (HTML) carries a warning: the API may need an `Accept` header.
+- `SPAREKEY_SESSION_DAYS`: how long a browser stays signed in to the admin UI.
+- README and docs: a fresh **Why sparekey**, with files both ways and browser approvals.
+
+### Changed
+- Admin sign-in lasts 30 days (was 12 hours). Sessions are still kept in memory, so a restart signs everyone out.
+- A server error, timeout or dropped connection on POST or PATCH is no longer `retryable`: the change may have been applied, so the agent is told to read the object back first. 429 stays retryable.
+- `search` with a method filter counts everything the service allows, says so when only other methods are allowed, and `method=*` means any method.
+- Agent-facing examples are generic (no app-specific Accept type or file name).
+
+### Fixed
+- `search` with a method filter said "Nothing is allowed on this service yet" when other methods were allowed.
+- A spec with no operations (often a docs page, which parses as YAML) imported "0 operations" as if it worked. It is now an error.
+- A proposed service's `spec_url` that failed to import showed a toast that vanished as the page changed. The service page now shows the error with **Try again**.
+- A stray compiled Python file in `testenv/ui` is gone, and Python caches are ignored.
+
 ## [0.6.0] - 2026-12-17
 
 ### Added
