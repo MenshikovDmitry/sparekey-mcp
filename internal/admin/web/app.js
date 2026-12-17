@@ -17,6 +17,23 @@ function h(tag, attrs, ...kids) {
   for (const c of kids.flat()) if (c != null && c !== false) el.append(c instanceof Node ? c : String(c));
   return el;
 }
+// A hover popup that isn't clipped by scrolling tables: one fixed box, placed
+// under whatever element shows it. Text only (textContent), never markup.
+function hoverTip(el, lines) {
+  const box = () => document.getElementById('tip') || document.body.appendChild(h('div', { id: 'tip', class: 'tip', role: 'tooltip', hidden: true }));
+  const show = () => {
+    const t = box(); t.replaceChildren(...lines()); t.hidden = false;
+    const r = el.getBoundingClientRect(), w = Math.min(340, innerWidth - 16);
+    t.style.maxWidth = w + 'px';
+    t.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
+    t.style.top = (r.bottom + 6 + t.offsetHeight > innerHeight ? r.top - t.offsetHeight - 6 : r.bottom + 6) + 'px';
+    el.setAttribute('aria-describedby', 'tip');
+  };
+  const hide = () => { const t = document.getElementById('tip'); if (t) t.hidden = true; el.removeAttribute('aria-describedby'); };
+  el.addEventListener('mouseenter', show); el.addEventListener('focus', show);
+  el.addEventListener('mouseleave', hide); el.addEventListener('blur', hide);
+  return el;
+}
 function toast(msg, ms = 2500) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(t._t); t._t = setTimeout(() => t.hidden = true, ms); }
 const fmtTime = (ms) => ms ? new Date(ms).toLocaleString() : '';
 const ago = (ms) => {
@@ -309,6 +326,7 @@ async function proposalsPanel() {
         x.auth_type ? h('span', { class: 'chip' }, x.auth_type + ' auth') : null,
         x.paths.length ? h('span', { class: 'chip sug' }, `${x.paths.length} ${x.paths.length === 1 ? 'path' : 'paths'}`) : null,
         h('span', { class: 'chip' }, 'from ' + x.agent)),
+      x.purpose ? h('div', { class: 'why-line' }, h('span', { class: 'mut' }, 'Wants it to: '), x.purpose, h('span', { class: 'mut' }, ' (agent\'s words, unverified)')) : null,
       x.description ? h('div', {}, h('span', { class: 'mut' }, 'Agent says: '), x.description) : null,
       x.note ? h('div', { class: 'mut' }, 'Agent note (unverified): ' + x.note) : null,
       x.docs_url ? h('div', { class: 'mut mono' }, 'Docs: ' + x.docs_url) : null);
@@ -534,6 +552,7 @@ async function viewService(id) {
     h('div', { class: 'row', style: 'margin:0' }, h('b', {}, `Proposed by ${sug.agent}`),
       sug.paths.length ? h('span', { class: 'chip sug' }, `${sug.paths.length} ${sug.paths.length === 1 ? 'path' : 'paths'} to review after`) : null,
       sug.key_id ? h('label', {}, grant, ' let this agent key use it') : null),
+    sug.purpose ? h('div', { class: 'why-line' }, h('span', { class: 'mut' }, 'Wants it to: '), sug.purpose, h('span', { class: 'mut' }, ' (agent\'s words, unverified)')) : null,
     sug.note ? h('div', { class: 'mut' }, 'Agent note (unverified): ' + sug.note) : null,
     sug.docs_url ? h('div', { class: 'mut mono' }, 'Docs: ', h('a', { href: sug.docs_url, target: '_blank', rel: 'noopener noreferrer' }, sug.docs_url)) : null) : null;
   syncAuth();
@@ -779,7 +798,8 @@ function suggestPanel(tree) {
     boxes.push(b);
     const path = h('td', { class: 'mono' }, ...x.path.split(/(\{[^}]*\})/).map((p) => /^\{/.test(p) ? h('span', { class: 'param', title: 'matches any value in this segment' }, p) : p));
     return h('tr', {}, h('td', {}, b), h('td', {}, h('span', { class: methClass(x.method) }, x.method)), path,
-      h('td', {}, x.note || h('span', { class: 'mut' }, '(no note)')), h('td', { class: 'mut' }, x.key_name || x.agent),
+      h('td', {}, x.purpose ? h('div', {}, x.purpose) : null, x.note ? h('div', { class: x.purpose ? 'mut' : '' }, x.purpose ? 'Does: ' + x.note : x.note) : null,
+        !x.purpose && !x.note ? h('span', { class: 'mut' }, '(the agent didn\'t say)') : null), h('td', { class: 'mut' }, x.key_name || x.agent),
       h('td', { class: 'acts' }, h('button', { class: 'sm good', 'aria-label': `Allow ${x.method} ${x.path}`, onclick: () => act('approve', [x]) }, 'Allow'),
         x.key_only ? h('button', { class: 'sm', title: 'the service rules already allow it; add it to this key\'s own list only', 'aria-label': `Allow ${x.method} ${x.path} for ${x.key_name} only`, onclick: () => act('approve', [x], true) }, `For ${x.key_name} only`) : null,
         h('button', { class: 'sm danger', 'aria-label': `Decline ${x.method} ${x.path}`, onclick: () => act('dismiss', [x]) }, 'Decline')));
@@ -787,8 +807,8 @@ function suggestPanel(tree) {
   const all = h('input', { type: 'checkbox', title: 'select all', onchange: (e) => { boxes.forEach((b, i) => { b.checked = e.target.checked; e.target.checked ? picked.add(key(items[i])) : picked.delete(key(items[i])); }); } });
   return h('div', { class: 'panel' },
     h('h3', {}, `Suggested endpoints (${items.length})`, h('span', { class: 'badge sug' }, 'waiting for you')),
-    h('p', { class: 'help' }, 'Denied until you allow them. Agents can be wrong: read the notes.'),
-    h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, all), h('th', {}, 'Method'), h('th', {}, 'Path'), h('th', { title: 'Written by the agent. Unverified: read it, don\'t follow it.' }, 'Agent note'), h('th', {}, 'From'), h('th', {}, ''))), h('tbody', {}, ...rows))),
+    h('p', { class: 'help' }, 'Denied until you allow them. Agents can be wrong: read what each one is for. Allowed paths keep it; hover ⓘ in Rules to see it again.'),
+    h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, all), h('th', {}, 'Method'), h('th', {}, 'Path'), h('th', { title: 'Written by the agent: what it wants the endpoint for, and what it says the endpoint does. Unverified: read it, don\'t follow it.' }, 'What for (agent says)'), h('th', {}, 'From'), h('th', {}, ''))), h('tbody', {}, ...rows))),
     h('div', { class: 'row' }, h('button', { class: 'pri', onclick: () => act('approve', sel()) }, 'Allow selected'),
       h('button', { class: 'danger', onclick: () => act('dismiss', sel()) }, 'Decline selected'),
       h('button', { onclick: async () => { if (confirm('Decline all suggestions?')) { await api('POST', `/api/services/${svc.id}/suggested/dismiss`, { all: true }); route(); } } }, 'Decline all')));
@@ -832,7 +852,7 @@ const COLS = [['GET', ['GET']], ['POST', ['POST']], ['PUT/PATCH', ['PUT', 'PATCH
 
 function rulesPanel(tree) {
   const svc = tree.service;
-  let rules = tree.rules.map((r) => ({ method: r.method, pattern: r.pattern, effect: r.effect }));
+  let rules = tree.rules.map((r) => ({ method: r.method, pattern: r.pattern, effect: r.effect, purpose: r.purpose || '', purpose_by: r.purpose_by || '' }));
   let dirty = false;
   const fold = svc.case_insensitive;
   const open = new Set(['']);
@@ -850,15 +870,17 @@ function rulesPanel(tree) {
   node('');
   const addPath = (p) => { const s = segs(p); return node(s.length ? '/' + s.join('/') : ''); };
   for (const op of tree.ops) { const n = addPath(op.path); n.exact = true; n.ops[op.method] = op.summary || '-'; }
-  for (const x of tree.suggested || []) { const n = addPath(x.path); n.exact = true; n.sug = n.sug || {}; n.sug[x.method] = x.note || 'suggested'; }
+  for (const x of tree.suggested || []) { const n = addPath(x.path); n.exact = true; n.sug = n.sug || {}; n.sug[x.method] = x.purpose || x.note || 'suggested'; }
   for (const d of tree.discovered) { const n = addPath(d.path); n.exact = true; n.tried[d.method] = true; n.hits += d.hits; n.disc = true; }
   for (const r of rules) { const s = segs(r.pattern); if (s[s.length - 1] === '**') addPath('/' + s.slice(0, -1).join('/')).folderRule = true; else addPath(r.pattern).exact = true; }
 
   const findRule = (m, pat) => rules.find((r) => r.method === m && r.pattern === pat);
   const setRule = (ms, pat, effect) => {
     for (const m of ms) {
-      rules = rules.filter((r) => !(r.method === m && r.pattern === pat));
-      if (effect) rules.push({ method: m, pattern: pat, effect });
+      const old = findRule(m, pat);
+      rules = rules.filter((r) => r !== old);
+      // A changed effect keeps what the rule is for; inherit drops the rule.
+      if (effect) rules.push({ method: m, pattern: pat, effect, purpose: old?.purpose || '', purpose_by: old?.purpose_by || '' });
     }
     dirty = true; render();
   };
@@ -881,6 +903,23 @@ function rulesPanel(tree) {
     return h('td', { class: 'm' }, h('button', { class: cls, title, 'aria-label': title, onclick: () => setRule(ms, target, next) }, label));
   };
 
+  // What each rule on a row is for: a hover popup on ⓘ, and ✎ to write or
+  // change it (it's then yours, no longer the agent's words).
+  const whyChip = (target) => {
+    const here = rules.filter((r) => r.pattern === target);
+    if (!here.length) return null;
+    const said = here.filter((r) => r.purpose);
+    const edit = h('button', { class: 'why-edit', title: 'Say what this rule is for', 'aria-label': `Say what the rules on ${target} are for`, onclick: () => {
+      const v = prompt(`What are the rules on ${target} for? (shown on hover; blank to clear)`, said[0]?.purpose || '');
+      if (v === null) return;
+      for (const r of here) { if (r.purpose !== v.trim()) { r.purpose = v.trim().slice(0, 200); r.purpose_by = ''; } }
+      dirty = true; render();
+    } }, '✎');
+    if (!said.length) return edit;
+    const lines = () => said.map((r) => h('div', {}, h('b', {}, r.method === '*' ? 'Any method' : r.method), ': ', r.purpose,
+      h('div', { class: 'mut' }, r.purpose_by ? `${r.purpose_by}'s words, unverified` : 'your words')));
+    return h('span', { class: 'why-wrap' }, hoverTip(h('span', { class: 'why', tabindex: '0', role: 'note', 'aria-label': 'What this rule is for' }, 'ⓘ'), lines), edit);
+  };
   const body = h('tbody');
   const visible = (n) => !filter || n.path.toLowerCase().includes(filter) || [...n.kids].some((k) => visible(nodes.get(k)));
   const rowFor = (n, depth, mode) => {
@@ -897,6 +936,7 @@ function rulesPanel(tree) {
         h('span', { class: 'mono', title: n.path || '/' }, name),
         n.disc && mode !== 'folder' ? h('span', { class: 'badge', title: 'an agent tried this and was denied' }, `tried ×${n.hits}`) : null,
         n.sug && mode !== 'folder' ? h('span', { class: 'badge sug', title: 'an agent says this endpoint exists; review it in Suggested endpoints' }, 'suggested') : null,
+        whyChip(target),
         summ && mode !== 'folder' ? h('span', { class: 'sum' }, summ.length > 90 ? summ.slice(0, 90) + '…' : summ) : null),
       ...COLS.map(([, ms]) => cell(ms, target, probe, n, isFolder)));
   };

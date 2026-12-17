@@ -19,9 +19,10 @@ const MaxSuggestPerCall = 50
 // SuggestItem is one path an agent proposes. It is only a proposal: it never
 // becomes a rule unless the user approves it in the admin UI.
 type SuggestItem struct {
-	Method string `json:"method" jsonschema:"GET, POST, PUT, PATCH or DELETE"`
-	Path   string `json:"path" jsonschema:"path below the service base URL, e.g. /repos/{owner}/{repo}/issues; use {name} for variable segments"`
-	Note   string `json:"note,omitempty" jsonschema:"what the endpoint does, in a few words (max 200 characters)"`
+	Method  string `json:"method" jsonschema:"GET, POST, PUT, PATCH or DELETE"`
+	Path    string `json:"path" jsonschema:"path below the service base URL, e.g. /repos/{owner}/{repo}/issues; use {name} for variable segments"`
+	Note    string `json:"note,omitempty" jsonschema:"what the endpoint does, in a few words (max 200 characters)"`
+	Purpose string `json:"purpose,omitempty" jsonschema:"what you need it for, in plain words for the person reviewing it, e.g. 'read open issues to write the weekly summary' (max 200 characters)"`
 }
 
 type SuggestInput struct {
@@ -43,6 +44,10 @@ type SuggestResult struct {
 	Skipped   []SuggestSkip `json:"skipped,omitempty"`
 	Message   string        `json:"message"`
 }
+
+// CleanNote tidies agent-written text for display: no control characters,
+// single spaces, at most 200 characters.
+func CleanNote(s string) string { return cleanNote(s) }
 
 func cleanNote(s string) string {
 	s = strings.Map(func(r rune) rune {
@@ -164,7 +169,7 @@ func (e *Engine) Suggest(ctx context.Context, agent string, in SuggestInput) (*S
 			res.Skipped = append(res.Skipped, SuggestSkip{m, p, "the user declined this recently; ask them directly if you really need it"})
 			continue
 		}
-		ok = append(ok, store.Suggested{Method: m, Path: p, Note: cleanNote(x.Note)})
+		ok = append(ok, store.Suggested{Method: m, Path: p, Note: cleanNote(x.Note), Purpose: cleanNote(x.Purpose)})
 	}
 	added, full, err := e.S.AddSuggested(svc.ID, agent, KeyID(ctx), ok)
 	if err != nil {
@@ -212,6 +217,7 @@ type ServiceSuggestInput struct {
 	Description    string        `json:"description,omitempty" jsonschema:"what the service is, in a few words"`
 	DocsURL        string        `json:"docs_url,omitempty" jsonschema:"link to the API docs or OpenAPI spec, if you know one"`
 	Note           string        `json:"note,omitempty" jsonschema:"anything that helps the user set it up, e.g. where to create a token or how its login works (max 200 characters)"`
+	Purpose        string        `json:"purpose,omitempty" jsonschema:"what you need this API for, in plain words for the person reviewing it, e.g. 'track my 3D print models and tag new uploads' (max 200 characters)"`
 	Paths          []SuggestItem `json:"paths,omitempty" jsonschema:"endpoints you need (max 50), as in suggest_paths"`
 	Wait           int           `json:"wait,omitempty" jsonschema:"seconds (max 25) to wait for the user to review it before answering"`
 }
@@ -290,7 +296,7 @@ func (e *Engine) SuggestService(ctx context.Context, agent string, in ServiceSug
 	}
 	res := &ServiceSuggestResult{Name: name}
 	x := &store.SuggestedService{OwnerID: owner, Name: name, Description: cleanNote(in.Description), BaseURL: base, AuthType: at, DocsURL: docs,
-		Note: cleanNote(in.Note), Agent: agent, KeyID: KeyID(ctx), Paths: []store.Suggested{}, Settings: settings}
+		Note: cleanNote(in.Note), Purpose: cleanNote(in.Purpose), Agent: agent, KeyID: KeyID(ctx), Paths: []store.Suggested{}, Settings: settings}
 	seen := map[string]bool{}
 	for _, p := range in.Paths {
 		m, err := rules.NormMethod(p.Method)
@@ -305,7 +311,7 @@ func (e *Engine) SuggestService(ctx context.Context, agent string, in ServiceSug
 		}
 		if !seen[m+" "+path] {
 			seen[m+" "+path] = true
-			x.Paths = append(x.Paths, store.Suggested{Method: m, Path: path, Note: cleanNote(p.Note), Agent: agent, KeyID: KeyID(ctx)})
+			x.Paths = append(x.Paths, store.Suggested{Method: m, Path: path, Note: cleanNote(p.Note), Purpose: cleanNote(p.Purpose), Agent: agent, KeyID: KeyID(ctx)})
 		}
 	}
 	res.Status, err = e.S.AddSuggestedService(x)

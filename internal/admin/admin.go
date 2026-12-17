@@ -696,9 +696,27 @@ func cleanRules(in []rules.Rule) ([]rules.Rule, error) {
 			continue
 		}
 		seen[k] = true
-		out = append(out, rules.Rule{Method: x.Method, Pattern: x.Pattern, Effect: x.Effect})
+		out = append(out, rules.Rule{Method: x.Method, Pattern: x.Pattern, Effect: x.Effect, Purpose: core.CleanNote(x.Purpose), PurposeBy: x.PurposeBy})
 	}
 	return out, nil
+}
+
+// keepPurposeBy credits a rule's purpose to the agent that wrote it only
+// while the text is unchanged; once the user edits it, it is theirs. The UI
+// can't claim an agent wrote something it didn't.
+func keepPurposeBy(old, next []rules.Rule) {
+	by := map[string]rules.Rule{}
+	for _, r := range old {
+		by[r.Method+" "+r.Pattern] = r
+	}
+	for i := range next {
+		o, ok := by[next[i].Method+" "+next[i].Pattern]
+		if ok && o.PurposeBy != "" && o.Purpose == next[i].Purpose {
+			next[i].PurposeBy = o.PurposeBy
+		} else {
+			next[i].PurposeBy = ""
+		}
+	}
 }
 
 func (s *Server) putRules(w http.ResponseWriter, r *http.Request) {
@@ -716,6 +734,12 @@ func (s *Server) putRules(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, err)
 		return
 	}
+	old, err := s.E.S.Rules(v.ID)
+	if err != nil {
+		fail(w, 500, err)
+		return
+	}
+	keepPurposeBy(old, out)
 	if err := s.E.S.ReplaceRules(r.Context(), v.ID, out); err != nil {
 		fail(w, 500, err)
 		return
@@ -1085,14 +1109,30 @@ func (s *Server) approveSuggested(w http.ResponseWriter, r *http.Request) {
 			keyAdds[p.KeyID] = append(keyAdds[p.KeyID], p)
 			continue
 		}
+		// The rule keeps what the agent said it needs the path for (or,
+		// without that, what it said the path does), credited to the agent.
+		why := p.Purpose
+		if why == "" {
+			why = p.Note
+		}
+		by := ""
+		if why != "" {
+			by = p.Agent
+			if by == "" {
+				by = "an agent"
+			}
+		}
 		replaced := false
 		for i := range rs {
 			if rs[i].Method == x.Method && rs[i].Pattern == x.Path {
 				rs[i].Effect, replaced = rules.Allow, true
+				if rs[i].Purpose == "" && why != "" {
+					rs[i].Purpose, rs[i].PurposeBy = why, by
+				}
 			}
 		}
 		if !replaced {
-			rs = append(rs, rules.Rule{Method: x.Method, Pattern: x.Path, Effect: rules.Allow})
+			rs = append(rs, rules.Rule{Method: x.Method, Pattern: x.Path, Effect: rules.Allow, Purpose: why, PurposeBy: by})
 		}
 		// A key with its own allow list on this service would still be
 		// blocked, so the path goes on its list too.

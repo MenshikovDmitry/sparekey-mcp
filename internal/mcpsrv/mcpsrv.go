@@ -352,7 +352,7 @@ func newServer(e *core.Engine, o Options, readOnly bool) *mcp.Server {
 		safe(func(ctx context.Context, req *mcp.CallToolRequest, in checkIn) (*mcp.CallToolResult, any, error) {
 			return checkApproval(ctx, e, in), nil, nil
 		}))
-	mcp.AddTool(s, &mcp.Tool{Name: "suggest_paths", Title: "Propose endpoints", Description: "Propose endpoints the API has (from its docs, source or what you know) that are not allowed yet. This only adds them to the user's review list; each stays blocked until the user approves it (paths are reviewed one by one; check search for pending_user_review and declined_by_user).",
+	mcp.AddTool(s, &mcp.Tool{Name: "suggest_paths", Title: "Propose endpoints", Description: "Propose endpoints the API has (from its docs, source or what you know) that are not allowed yet. This only adds them to the user's review list; each stays blocked until the user approves it (paths are reviewed one by one; check search for pending_user_review and declined_by_user). Give each a purpose: what you need it for, in plain words, so the user can decide quickly.",
 		Annotations: &mcp.ToolAnnotations{IdempotentHint: true}},
 		safe(func(ctx context.Context, req *mcp.CallToolRequest, in core.SuggestInput) (*mcp.CallToolResult, any, error) {
 			res, err := e.Suggest(ctx, agentName(req), in)
@@ -364,7 +364,7 @@ func newServer(e *core.Engine, o Options, readOnly bool) *mcp.Server {
 			}
 			return text(res), nil, nil
 		}))
-	mcp.AddTool(s, &mcp.Tool{Name: "suggest_service", Title: "Propose a service", Description: "Propose an API the user hasn't set up yet, filled in as completely as you can so the user only has to paste the secret. Look the API up first (its docs online if you can, otherwise what you know) and give: base URL, auth_type and its settings (auth_name/auth_prefix for header or query keys; token_url, token_scope and token_auth for oauth2 client credentials; login for session logins), default_headers the API needs on every call (such as a vendor Accept type), spec_url if it publishes OpenAPI, and the endpoints you need. Never include a token, password or secret: the user types those in the sparekey UI (show them review_url).",
+	mcp.AddTool(s, &mcp.Tool{Name: "suggest_service", Title: "Propose a service", Description: "Propose an API the user hasn't set up yet, filled in as completely as you can so the user only has to paste the secret. Look the API up first (its docs online if you can, otherwise what you know) and give: base URL, auth_type and its settings (auth_name/auth_prefix for header or query keys; token_url, token_scope and token_auth for oauth2 client credentials; login for session logins), default_headers the API needs on every call (such as a vendor Accept type), spec_url if it publishes OpenAPI, the endpoints you need, and a purpose (what you need the API for, in plain words) on the service and on each endpoint. Never include a token, password or secret: the user types those in the sparekey UI (show them review_url).",
 		Annotations: &mcp.ToolAnnotations{IdempotentHint: true}},
 		safe(func(ctx context.Context, req *mcp.CallToolRequest, in core.ServiceSuggestInput) (*mcp.CallToolResult, any, error) {
 			res, err := e.SuggestService(ctx, agentName(req), in)

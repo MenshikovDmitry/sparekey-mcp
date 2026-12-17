@@ -4,6 +4,13 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-17
+
+**Upgrading:** back up `/data` first. This release moves the database to schema 10 (rules and suggestions gain a purpose), and 0.5.0 can't open it, so a rollback means restoring that backup.
+
+### Added
+- `purpose` on `suggest_paths` and `suggest_service` (the service and each path): what the agent needs it for, in plain words. Shown first when you review, marked as the agent's words. An allowed path keeps it on its rule: hover **ⓘ** in the rules tree to read it, **✎** to write or change it (then it's yours).
+
 ## [0.5.0] - 2026-12-17
 
 **Upgrading:** back up `/data` first. This release moves the database to schema 9, and older releases can't open it, so a rollback means restoring that backup. Behind a reverse proxy, set `SPAREKEY_TRUSTED_PROXIES` (see Security).
@@ -147,7 +154,8 @@ First release, licensed under AGPL-3.0-only. Single admin user, bearer agent key
 - Docker image (amd64, arm64) and an example Kubernetes manifest.
 - Numbered, forward-only database migrations; a release refuses a database written by a newer one.
 
-[Unreleased]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.3.1...v0.4.0

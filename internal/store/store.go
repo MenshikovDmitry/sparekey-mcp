@@ -134,6 +134,12 @@ CREATE TABLE IF NOT EXISTS push_subs (
   label TEXT NOT NULL DEFAULT '', approvals INTEGER NOT NULL DEFAULT 1, suggestions INTEGER NOT NULL DEFAULT 0,
   created INTEGER NOT NULL, last_ok INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS push_subs_owner ON push_subs(owner_id);`,
+	// 10: what an agent says it needs a proposed path or service for, and the
+	// same text kept on the rule once approved (purpose_by: the agent, '' = the user)
+	`ALTER TABLE suggested ADD COLUMN purpose TEXT NOT NULL DEFAULT '';
+ALTER TABLE suggested_services ADD COLUMN purpose TEXT NOT NULL DEFAULT '';
+ALTER TABLE rules ADD COLUMN purpose TEXT NOT NULL DEFAULT '';
+ALTER TABLE rules ADD COLUMN purpose_by TEXT NOT NULL DEFAULT '';`,
 }
 
 // SchemaVersion is the schema this build writes.
@@ -412,7 +418,7 @@ func (s *Store) Credentials(svc string) ([]Cred, error) {
 // ---- rules ----
 
 func (s *Store) Rules(svc string) ([]rules.Rule, error) {
-	rows, err := s.DB.Query(`SELECT id,method,pattern,effect FROM rules WHERE service_id=? AND agent_key_id IS NULL ORDER BY pattern,method`, svc)
+	rows, err := s.DB.Query(`SELECT id,method,pattern,effect,purpose,purpose_by FROM rules WHERE service_id=? AND agent_key_id IS NULL ORDER BY pattern,method`, svc)
 	if err != nil {
 		return nil, err
 	}
@@ -420,7 +426,7 @@ func (s *Store) Rules(svc string) ([]rules.Rule, error) {
 	out := []rules.Rule{}
 	for rows.Next() {
 		var r rules.Rule
-		rows.Scan(&r.ID, &r.Method, &r.Pattern, &r.Effect)
+		rows.Scan(&r.ID, &r.Method, &r.Pattern, &r.Effect, &r.Purpose, &r.PurposeBy)
 		out = append(out, r)
 	}
 	return out, nil
@@ -437,7 +443,7 @@ func (s *Store) ReplaceRules(ctx context.Context, svc string, rs []rules.Rule) e
 		return err
 	}
 	for _, r := range rs {
-		if _, err := tx.Exec(`INSERT INTO rules(id,service_id,method,pattern,effect) VALUES(?,?,?,?,?)`, NewID(), svc, r.Method, r.Pattern, r.Effect); err != nil {
+		if _, err := tx.Exec(`INSERT INTO rules(id,service_id,method,pattern,effect,purpose,purpose_by) VALUES(?,?,?,?,?,?,?)`, NewID(), svc, r.Method, r.Pattern, r.Effect, r.Purpose, r.PurposeBy); err != nil {
 			return err
 		}
 	}
@@ -692,6 +698,7 @@ type Suggested struct {
 	Method  string `json:"method"`
 	Path    string `json:"path"`
 	Note    string `json:"note"`
+	Purpose string `json:"purpose,omitempty"` // what the agent says it needs it for
 	Agent   string `json:"agent"`
 	KeyID   string `json:"key_id,omitempty"` // the agent key that proposed it
 	Created int64  `json:"created"`
@@ -715,8 +722,8 @@ func (s *Store) AddSuggested(svc, agent, keyID string, in []Suggested) (added in
 			full = true
 			break
 		}
-		r, err := tx.Exec(`INSERT INTO suggested(service_id,method,path,note,agent,key_id,created) VALUES(?,?,?,?,?,?,?)
-			ON CONFLICT(service_id,method,path) DO NOTHING`, svc, x.Method, x.Path, x.Note, agent, keyID, now())
+		r, err := tx.Exec(`INSERT INTO suggested(service_id,method,path,note,purpose,agent,key_id,created) VALUES(?,?,?,?,?,?,?,?)
+			ON CONFLICT(service_id,method,path) DO NOTHING`, svc, x.Method, x.Path, x.Note, x.Purpose, agent, keyID, now())
 		if err != nil {
 			return 0, false, err
 		}
@@ -729,7 +736,7 @@ func (s *Store) AddSuggested(svc, agent, keyID string, in []Suggested) (added in
 }
 
 func (s *Store) SuggestedList(svc string) ([]Suggested, error) {
-	rows, err := s.DB.Query(`SELECT method,path,note,agent,key_id,created FROM suggested WHERE service_id=? ORDER BY path, method`, svc)
+	rows, err := s.DB.Query(`SELECT method,path,note,purpose,agent,key_id,created FROM suggested WHERE service_id=? ORDER BY path, method`, svc)
 	if err != nil {
 		return nil, err
 	}
@@ -737,7 +744,7 @@ func (s *Store) SuggestedList(svc string) ([]Suggested, error) {
 	out := []Suggested{}
 	for rows.Next() {
 		var x Suggested
-		rows.Scan(&x.Method, &x.Path, &x.Note, &x.Agent, &x.KeyID, &x.Created)
+		rows.Scan(&x.Method, &x.Path, &x.Note, &x.Purpose, &x.Agent, &x.KeyID, &x.Created)
 		out = append(out, x)
 	}
 	return out, nil
@@ -758,6 +765,7 @@ type SuggestedService struct {
 	AuthType    string             `json:"auth_type,omitempty"`
 	DocsURL     string             `json:"docs_url,omitempty"`
 	Note        string             `json:"note,omitempty"`
+	Purpose     string             `json:"purpose,omitempty"` // what the agent says it needs the API for
 	Paths       []Suggested        `json:"paths"`
 	Agent       string             `json:"agent"`
 	KeyID       string             `json:"key_id,omitempty"`
@@ -819,19 +827,19 @@ func (s *Store) AddSuggestedService(x *SuggestedService) (string, error) {
 		b, _ := json.Marshal(x.Settings)
 		settings = string(b)
 	}
-	if _, err := tx.Exec(`INSERT INTO suggested_services(id,owner_id,name,description,base_url,auth_type,docs_url,note,paths,agent,key_id,created,settings)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, x.ID, x.OwnerID, x.Name, x.Description, x.BaseURL, x.AuthType, x.DocsURL, x.Note, string(paths), x.Agent, x.KeyID, t, settings); err != nil {
+	if _, err := tx.Exec(`INSERT INTO suggested_services(id,owner_id,name,description,base_url,auth_type,docs_url,note,purpose,paths,agent,key_id,created,settings)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, x.ID, x.OwnerID, x.Name, x.Description, x.BaseURL, x.AuthType, x.DocsURL, x.Note, x.Purpose, string(paths), x.Agent, x.KeyID, t, settings); err != nil {
 		return "", err
 	}
 	return "added", tx.Commit()
 }
 
-const ssCols = `id,owner_id,name,description,base_url,auth_type,docs_url,note,paths,agent,key_id,created,declined,settings`
+const ssCols = `id,owner_id,name,description,base_url,auth_type,docs_url,note,purpose,paths,agent,key_id,created,declined,settings`
 
 func scanSS(sc interface{ Scan(...any) error }) (*SuggestedService, error) {
 	var x SuggestedService
 	var paths, settings string
-	if err := sc.Scan(&x.ID, &x.OwnerID, &x.Name, &x.Description, &x.BaseURL, &x.AuthType, &x.DocsURL, &x.Note, &paths, &x.Agent, &x.KeyID, &x.Created, &x.Declined, &settings); err != nil {
+	if err := sc.Scan(&x.ID, &x.OwnerID, &x.Name, &x.Description, &x.BaseURL, &x.AuthType, &x.DocsURL, &x.Note, &x.Purpose, &paths, &x.Agent, &x.KeyID, &x.Created, &x.Declined, &settings); err != nil {
 		return nil, err
 	}
 	if settings != "" {

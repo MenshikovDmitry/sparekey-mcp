@@ -180,12 +180,13 @@ with sync_playwright() as p:
     shot("2-new-service")
     sid = pg.url.split("/service/")[1]
     # the agent suggests; the page picks it up on its own
-    suggest("notes-ui", [{"method": "GET", "path": "/notes", "note": "list notes"},
+    suggest("notes-ui", [{"method": "GET", "path": "/notes", "note": "list notes", "purpose": "read my notes for the weekly summary"},
                          {"method": "POST", "path": "/notes", "note": "create a note"},
                          {"method": "DELETE", "path": "/notes/{id}", "note": "delete a note"}])
     pg.wait_for_selector("text=Suggested endpoints (3)", timeout=15000)
     ok("suggestions appear without reload", True)
     ok("{id} highlighted", pg.locator("span.param").count() == 1)
+    ok("review shows what the agent wants it for", "read my notes for the weekly summary" in pg.inner_text("#main") and "what for (agent says)" in pg.inner_text("#main").lower())
     shot("3-suggested")
     rows = pg.locator("tbody tr")
     for i in range(rows.count()):
@@ -208,6 +209,10 @@ with sync_playwright() as p:
     t = pg.request.get(B + f"/api/services/{sid}/tree").json()
     ok("tree has spec ops", len(t.get("ops") or []) >= 8)
     pg.click("button:has-text('Expand all')"); pg.wait_for_timeout(300); shot("4-rules-tree")
+    why = pg.locator(".why").first; why.hover(); pg.wait_for_selector("#tip:not([hidden])", timeout=3000); shot("4a-rule-purpose", False)
+    tip = pg.inner_text("#tip")
+    ok("rules: hover shows the purpose, credited to the agent", "read my notes for the weekly summary" in tip and "unverified" in tip, tip)
+    pg.mouse.move(0, 0)
     pg.select_option("select[aria-label=Presets]", "read"); pg.wait_for_timeout(300)
     ok("preset asks first, then leaves unsaved changes", pg.locator(".savebar").count() == 1 and pg.is_enabled("button:has-text('Save rules')"))
     shot("4b-rules-dirty", False)
