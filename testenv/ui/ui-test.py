@@ -213,7 +213,7 @@ with sync_playwright() as p:
     t = pg.request.get(B + f"/api/services/{sid}/tree").json()
     ok("Ignore empties the queue, adds no rule", not t["suggested"] and len(t["rules"]) == 2, t)
     out = suggest("notes-ui", [{"method": "PATCH", "path": "/notes/{id}"}])
-    ok("ignored path can be suggested again", "declined" not in out, out[:300])
+    ok("ignored path can be suggested again", "added: 1" in out and "declined this recently" not in out, out[:300])
     # spec import + read-only preset
     pg.goto(B + "/#/service/" + sid); pg.wait_for_timeout(800)
     pg.click("summary:has-text('API spec')")
