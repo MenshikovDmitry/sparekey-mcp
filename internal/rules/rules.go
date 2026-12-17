@@ -261,3 +261,70 @@ func Decide(rs []Rule, method, canonPath string, caseInsensitive bool) *Rule {
 	}
 	return best
 }
+
+// segEq reports whether one pattern segment matches one path segment.
+func segEq(ps, s string, fold bool) bool {
+	switch segKind(ps) {
+	case kParam:
+		return true
+	case kGlob:
+		return false
+	}
+	if fold {
+		return strings.EqualFold(ps, s)
+	}
+	return ps == s
+}
+
+func segsEq(pattern, path []string, fold bool) bool {
+	if len(pattern) != len(path) {
+		return false
+	}
+	for i := range pattern {
+		if !segEq(pattern[i], path[i], fold) {
+			return false
+		}
+	}
+	return true
+}
+
+// Spans finds the one-segment placeholder ({name} or *) that would make
+// pattern match path if it could match several segments, as agents often
+// expect (/raw/{filename} for /raw/dir/a.stl). It returns that segment's
+// index, preferring the last, or -1. It explains a miss; it never matches.
+func Spans(pattern, path string, fold bool) int {
+	ps, ss := Segments(pattern), Segments(path)
+	extra := len(ss) - len(ps)
+	if extra <= 0 {
+		return -1
+	}
+	for i := len(ps) - 1; i >= 0; i-- {
+		if segKind(ps[i]) != kParam {
+			continue
+		}
+		if segsEq(ps[:i], ss[:i], fold) && segsEq(ps[i+1:], ss[i+extra+1:], fold) {
+			return i
+		}
+	}
+	return -1
+}
+
+// LiteralPrefix returns how many leading segments pattern and path share
+// (placeholders count as shared), provided the pattern's literal start
+// (up to its first placeholder; at least one segment) is a prefix of a
+// longer path; otherwise 0. It ranks near misses for hints.
+func LiteralPrefix(pattern, path string, fold bool) int {
+	ps, ss := Segments(pattern), Segments(path)
+	lit := 0
+	for lit < len(ps) && segKind(ps[lit]) == kLit {
+		lit++
+	}
+	if lit == 0 || lit >= len(ss) || !segsEq(ps[:lit], ss[:lit], fold) {
+		return 0
+	}
+	n := lit
+	for n < len(ps) && n < len(ss) && segEq(ps[n], ss[n], fold) {
+		n++
+	}
+	return n
+}
