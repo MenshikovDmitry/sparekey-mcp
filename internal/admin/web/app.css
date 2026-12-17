@@ -266,3 +266,6 @@ tr:hover .why-edit,.why-edit:focus-visible{opacity:1}
 .tip{position:fixed;z-index:50;padding:8px 10px;border-radius:10px;background:var(--card);border:1px solid var(--line);box-shadow:var(--raise-sm);font-size:var(--fs-sm);white-space:normal;pointer-events:none}
 .tip > div + div{margin-top:6px}
 .tip .mut{font-size:var(--fs-xs)}
+.who-list{display:flex;flex-direction:column;gap:4px}
+label.who{display:flex;gap:6px;align-items:baseline;margin:0}
+.panel.warnbox{border-left:3px solid var(--orange)}
