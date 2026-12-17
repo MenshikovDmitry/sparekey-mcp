@@ -18,10 +18,19 @@
     <a href="#/approvals">Approvals<span id="appr-n" class="navbadge" hidden></span></a>
     <a href="#/access">Access</a>
     <a href="#/usage">Usage</a>
-    <a href="#/audit">Audit log</a>
-    <a href="#/users" id="nav-users" hidden>Users</a>
-    <span id="who" class="mut"></span>
-    <button id="logout" class="link">Log out</button>
+    <a href="#/audit" class="wide">Audit log</a>
+    <a href="#/users" id="nav-users" class="wide nav-users" hidden>Users</a>
+    <span id="who" class="wide who mut"></span>
+    <button id="logout" class="wide logout link">Log out</button>
+    <details id="more" class="narrow more">
+      <summary>More</summary>
+      <div class="menu">
+        <a href="#/audit">Audit log</a>
+        <a href="#/users" class="nav-users" hidden>Users</a>
+        <span class="who mut"></span>
+        <button class="logout link">Log out</button>
+      </div>
+    </details>
   </nav>
 </header>
 <main id="main"></main>

@@ -34,6 +34,23 @@ function hoverTip(el, lines) {
   el.addEventListener('mouseleave', hide); el.addEventListener('blur', hide);
   return el;
 }
+// On a phone, a table marked with stack() shows each row as a card: CSS
+// hides the header and labels each cell with its column (data-label).
+// Rows filled in later (load, render) are labelled too.
+function stack(table, cls) {
+  table.classList.add('stack');
+  if (cls) table.classList.add(cls);
+  const label = () => {
+    const heads = [...table.querySelectorAll('thead th')].map((t) => t.textContent.trim());
+    for (const tr of table.querySelectorAll('tbody tr')) {
+      if (tr.children.length !== heads.length) continue;
+      [...tr.children].forEach((td, i) => { if (heads[i] && !td.dataset.label) td.dataset.label = heads[i]; });
+    }
+  };
+  label();
+  new MutationObserver(label).observe(table, { childList: true, subtree: true });
+  return table;
+}
 function toast(msg, ms = 2500) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(t._t); t._t = setTimeout(() => t.hidden = true, ms); }
 const fmtTime = (ms) => ms ? new Date(ms).toLocaleString() : '';
 const ago = (ms) => {
@@ -120,8 +137,9 @@ function setMe(m) {
   me = m;
   document.body.classList.remove('signin');
   $('#nav').hidden = false;
-  $('#nav-users').hidden = me?.user?.role !== 'admin';
-  $('#who').textContent = me?.user ? me.user.name + (me.user.role === 'admin' ? ' (admin)' : '') : '';
+  const who = me?.user ? me.user.name + (me.user.role === 'admin' ? ' (admin)' : '') : '';
+  document.querySelectorAll('.nav-users').forEach((e) => { e.hidden = me?.user?.role !== 'admin'; });
+  document.querySelectorAll('.who').forEach((e) => { e.textContent = who; });
   showPending(me?.pending_approvals || 0);
 }
 
@@ -263,6 +281,9 @@ async function route() {
   if (!same) openSects.clear();
   lastHash = hash;
   document.querySelectorAll('nav a').forEach((a) => a.classList.toggle('on', hash.startsWith(a.getAttribute('href'))));
+  // On a phone, Audit log and Users sit under More: mark More when one is open.
+  const more = $('#more');
+  if (more) { more.open = false; more.querySelector('summary').classList.toggle('on', !!more.querySelector('a.on')); }
   const [, page, id] = hash.split('/');
   try {
     if (page === 'service') await viewService(id);
@@ -278,7 +299,9 @@ async function route() {
 }
 window.addEventListener('hashchange', route);
 document.addEventListener('DOMContentLoaded', () => {
-  $('#logout').addEventListener('click', async () => { await api('POST', '/api/logout', {}); me = null; showLogin(); });
+  document.querySelectorAll('.logout').forEach((b) => b.addEventListener('click', async () => { await api('POST', '/api/logout', {}); me = null; showLogin(); }));
+  // Close the More menu on a tap anywhere else.
+  document.addEventListener('click', (e) => { const m = $('#more'); if (m?.open && !m.contains(e.target)) m.open = false; });
   api('GET', '/api/me').then((m) => {
     setMe(m);
     pollApprovals();
@@ -915,7 +938,7 @@ function suggestPanel(tree) {
   return h('div', { class: 'panel' },
     h('h3', {}, `Suggested endpoints (${items.length})`, h('span', { class: 'badge sug' }, 'waiting for you')),
     h('p', { class: 'help' }, 'Denied until you choose. Allow lets calls through; Ask makes each call wait for your OK. Agents can be wrong: read what each one is for. Added paths keep it; hover ⓘ in Rules to see it again.'),
-    h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, all), h('th', {}, 'Method'), h('th', {}, 'Path'), h('th', { title: 'Written by the agent: what it wants the endpoint for, and what it says the endpoint does. Unverified: read it, don\'t follow it.' }, 'What for (agent says)'), h('th', {}, 'From'), h('th', {}, ''))), h('tbody', {}, ...rows))),
+    h('div', { class: 'scroll' }, stack(h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, all), h('th', {}, 'Method'), h('th', {}, 'Path'), h('th', { title: 'Written by the agent: what it wants the endpoint for, and what it says the endpoint does. Unverified: read it, don\'t follow it.' }, 'What for (agent says)'), h('th', {}, 'From'), h('th', {}, ''))), h('tbody', {}, ...rows)), 'sugtab')),
     h('div', { class: 'row' },
       h('button', { class: anyWrite ? '' : 'pri', onclick: () => act('approve', sel(), 'allow') }, 'Allow selected'),
       h('button', { class: anyWrite ? 'pri' : '', onclick: () => act('approve', sel(), 'ask') }, 'Ask selected'),
@@ -1135,7 +1158,7 @@ function rulesPanel(tree) {
         }) : null),
       bar),
     templates,
-    h('div', { class: 'scroll' }, h('table', { class: 'tree' }, h('thead', {}, h('tr', {}, h('th', {}, 'Path'), ...COLS.map(([l]) => h('th', { class: 'm' }, l)))), body)),
+    h('div', { class: 'scroll' }, stack(h('table', { class: 'tree' }, h('thead', {}, h('tr', {}, h('th', {}, 'Path'), ...COLS.map(([l]) => h('th', { class: 'm' }, l)))), body))),
     h('div', { class: 'keyline' },
       h('span', {}, h('i', { class: 'cell x allow' }), 'allowed'), h('span', {}, h('i', { class: 'cell x ask' }), 'asks you each time'), h('span', {}, h('i', { class: 'cell x deny' }), 'denied'),
       h('span', {}, h('i', { class: 'cell allow' }), h('i', { class: 'cell deny' }), 'inherited'),
@@ -1251,7 +1274,7 @@ async function viewAccess() {
           h('button', { class: 'sm', onclick: () => { navigator.clipboard?.writeText(appUrl); toast('Copied'); } }, 'Copy')),
         h('p', { class: 'help' }, 'Give the app this URL. It opens a sign-in page here where you pick its services.')) : null),
     shown,
-    h('div', { class: 'panel scroll' }, h('table', { class: 'access' }, h('thead', {}, h('tr', {}, ...['Name', 'Kind', 'Can use', 'Last used', 'Expires', ''].map((x) => h('th', {}, x)))), body)),
+    h('div', { class: 'panel scroll' }, stack(h('table', { class: 'access' }, h('thead', {}, h('tr', {}, ...['Name', 'Kind', 'Can use', 'Last used', 'Expires', ''].map((x) => h('th', {}, x)))), body))),
     signin);
   await load();
   if (me?.user?.role === 'admin') signin.replaceChildren(await appSignInPanel());
@@ -1533,12 +1556,12 @@ async function viewApprovals(focus) {
     ...(open.length ? open.map(card) : [h('div', { class: 'panel' }, h('p', { class: 'mut', style: 'margin:0' }, 'Nothing is waiting for you.'))]),
     await pushPanel(),
     done.length ? h('div', { class: 'panel scroll' }, h('h3', {}, 'Recent'),
-      h('table', {}, h('thead', {}, h('tr', {}, ...['When', 'Call', 'Service', 'Agent', 'Outcome'].map((x) => h('th', {}, x)))),
+      stack(h('table', {}, h('thead', {}, h('tr', {}, ...['When', 'Call', 'Service', 'Agent', 'Outcome'].map((x) => h('th', {}, x)))),
         h('tbody', {}, ...done.map((x) => h('tr', {},
           h('td', { class: 'mut nw', title: fmtTime(x.created) }, ago(x.created)),
           h('td', { class: 'mono' }, x.method + ' ' + x.path),
           h('td', {}, x.service), h('td', {}, x.agent),
-          h('td', { class: stateCls[x.state] || '' }, x.state === 'used' ? 'approved, sent' : x.state)))))) : null].filter(Boolean));
+          h('td', { class: stateCls[x.state] || '' }, x.state === 'used' ? 'approved, sent' : x.state))))))) : null].filter(Boolean));
   if (focus) document.getElementById('appr-' + focus)?.scrollIntoView({ block: 'center' });
 }
 
