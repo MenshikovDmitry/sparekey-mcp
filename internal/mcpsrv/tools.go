@@ -501,7 +501,7 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 		var blk kv
 		switch {
 		case status >= 400:
-			blk = kv{"error", statusError(status, h.headers, parsed, h.body)}
+			blk = kv{"error", statusError(h.method, status, h.headers, parsed, h.body)}
 		case problem != nil:
 			blk = kv{"problem", problem}
 		}

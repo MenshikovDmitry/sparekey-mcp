@@ -19,7 +19,7 @@ func TestStatusKinds(t *testing.T) {
 		409: "conflict", 415: "unsupported_format", 422: "validation", 429: "rate_limited", 500: "api_error",
 		502: "api_unavailable", 503: "api_unavailable", 504: "api_unavailable", 418: "client_error"}
 	for st, k := range want {
-		b := statusError(st, map[string]string{"Retry-After": "30", "Allow": "GET, POST"}, nil, "")
+		b := statusError("GET", st, map[string]string{"Retry-After": "30", "Allow": "GET, POST"}, nil, "")
 		got, _ := b.get("kind")
 		if got != k {
 			t.Errorf("%d: kind %v, want %s", st, got, k)
@@ -33,8 +33,33 @@ func TestStatusKinds(t *testing.T) {
 			t.Errorf("%d: retryable %v", st, retry)
 		}
 	}
-	if b := statusError(405, map[string]string{"Allow": "GET"}, nil, ""); renderCompact(b) == "" || !strings.Contains(renderCompact(b), "allowed_methods: GET") {
+	if b := statusError("GET", 405, map[string]string{"Allow": "GET"}, nil, ""); renderCompact(b) == "" || !strings.Contains(renderCompact(b), "allowed_methods: GET") {
 		t.Errorf("405 lacks Allow: %s", renderCompact(b))
+	}
+}
+
+// A server error on POST or PATCH may follow a write that happened; a
+// retry hint there invites a duplicate.
+func TestStatusRetryByMethod(t *testing.T) {
+	for _, st := range []int{408, 500, 502, 503, 504} {
+		for _, m := range []string{"GET", "HEAD", "PUT", "DELETE", "OPTIONS", "post", "PATCH"} {
+			b := statusError(m, st, map[string]string{"Retry-After": "5"}, nil, "")
+			retry, _ := b.get("retryable")
+			hint, _ := b.get("hint")
+			want := idempotent(m)
+			if retry != want {
+				t.Errorf("%s %d: retryable %v, want %v", m, st, retry, want)
+			}
+			if mayApplied := strings.Contains(hint.(string), "may or may not have been applied"); mayApplied == want {
+				t.Errorf("%s %d: hint %q", m, st, hint)
+			}
+		}
+	}
+	for _, m := range []string{"POST", "PATCH"} {
+		b := statusError(m, 429, nil, nil, "")
+		if retry, _ := b.get("retryable"); retry != true {
+			t.Errorf("%s 429: retryable %v", m, retry)
+		}
 	}
 }
 
@@ -51,14 +76,14 @@ func TestErrorFields(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		out := renderCompact(statusError(422, nil, v, body))
+		out := renderCompact(statusError("POST", 422, nil, v, body))
 		for _, w := range want {
 			if !strings.Contains(out, w) {
 				t.Errorf("%s\nmissing %q in:\n%s", body, w, out)
 			}
 		}
 	}
-	if out := renderCompact(statusError(502, nil, nil, "<html><head><title>502 Bad Gateway</title></head><body>nginx</body></html>")); !strings.Contains(out, "message: 502 Bad Gateway") {
+	if out := renderCompact(statusError("GET", 502, nil, nil, "<html><head><title>502 Bad Gateway</title></head><body>nginx</body></html>")); !strings.Contains(out, "message: 502 Bad Gateway") {
 		t.Errorf("html title: %s", out)
 	}
 }
