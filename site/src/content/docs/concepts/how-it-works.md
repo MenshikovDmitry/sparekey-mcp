@@ -41,7 +41,7 @@ Nobody reads a stored token back, you included. You can only replace it.
 - **Ask** holds each matching call until you approve it. See [Approvals](../approvals/).
 - Patterns: `*` or `{name}` = one path segment. A trailing `/**` = everything below.
 - Several match? The most specific wins, whatever the order: a literal segment beats `{name}` beats `*`, then the longer pattern, then an exact method beats `*`. A tie goes to the stricter: deny, then ask, then allow.
-- Method and path only, not query or body. See [Security](../security/).
+- Method and path only, not query or body. One endpoint that does many things (GraphQL, JSON-RPC, Synology `/webapi/entry.cgi`) is allowed or denied as a whole. See [Security](../security/).
 - Path tricks (`..`, `//`, encoded slashes) are refused, not "fixed". sparekey sends exactly the path it checked.
 
 ## Agents propose, you approve

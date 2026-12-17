@@ -21,18 +21,54 @@ Plan your rules and tokens around these.
 :::
 
 - **What you allowed.** Allow `DELETE` and an agent can delete, including after a prompt injection.
-- **One-path APIs.** Rules see method + path only. Synology DSM's `/webapi/entry.cgi` or GraphQL: a read and a delete look the same. Use a limited account in the app.
+- **One-path APIs.** Rules see method + path only. GraphQL, JSON-RPC, Synology DSM's `/webapi/entry.cgi`: one endpoint, many operations. Allow it and you allow all of them, a read and a delete alike. Use a limited account in the app.
 - **Your data.** sparekey hides the token, not what the agent reads.
 - **A compromised host.** Server control, or database + master key, reveals tokens.
 - **A compromised browser.** XSS or a bad extension in the admin UI.
-- **Transformed tokens.** Hashed, split or double-encoded tokens and secrets under 6 characters aren't redacted.
+- **Transformed tokens.** Hashed, split or double-encoded tokens aren't redacted.
+- **Very short secrets.** Under 6 characters, a secret is redacted only next to its label (`Bearer ab12`, `api_key=ab12`), not on its own. The admin UI warns when you save one.
 - **Loops.** No per-key rate limit yet.
+- **Agent notes.** `suggest_paths` and `suggest_service` notes are written by the agent. The UI marks them unverified. Don't feed them to another AI as instructions.
+
+## Network trust
+
+sparekey speaks plain HTTP unless you give it a certificate. That is fine **only on a private hop**.
+
+| hop | use |
+|---|---|
+| internet ⇄ reverse proxy | **always HTTPS** |
+| reverse proxy ⇄ sparekey | plain HTTP OK inside one Docker network or cluster; HTTPS if you want it encrypted too |
+| sparekey ⇄ your apps | HTTPS wherever the app supports it |
+
+**What travels in clear on a plain HTTP hop**
+
+- proxy ⇄ sparekey: agent keys (`kh_...`), OAuth tokens, the admin password at sign-in, admin session cookies.
+- sparekey ⇄ an app on `http://`: **the app's real API token**, on every call.
+
+**Who could read it**
+
+- Docker (default bridge): other containers normally can't see the traffic. A container with `network_mode: host`, `privileged`, or `NET_RAW`/`NET_ADMIN` can.
+- Kubernetes: a compromised node, or a pod with host networking or those capabilities.
+- Anyone who controls the host. So a compromised app with those powers can capture keys and tokens.
+
+**Lock it down**
+
+- Put only the proxy and sparekey on a dedicated Docker network or namespace. In Kubernetes, add a NetworkPolicy that lets only the proxy reach 8080/8081.
+- No privileged or host-network containers next to it.
+- `https://` base URLs for apps. Turn on a service's plain-http switch only for apps that can't do TLS.
+- Encrypt the proxy hop too: `SPAREKEY_TLS_CERT_FILE` and `SPAREKEY_TLS_KEY_FILE` (both listeners; a renewed file is picked up without a restart). Point the proxy and health checks at `https://`.
+- Set `SPAREKEY_TRUSTED_PROXIES` to the proxy's address or CIDR. sparekey then reads `X-Forwarded-For` from it, so the login limit counts real clients instead of locking everyone out together. It's never read from anyone else.
+- Give agent keys, connected apps and stored credentials an expiry, so a captured key stops working on its own.
+- Host compromised? Revoke agent keys, disconnect apps and rotate every app token stored in sparekey.
+
+At startup sparekey logs a warning for each listener on plain HTTP that isn't on localhost.
 
 ## Good habits
 
 - Least-privileged token per service. Rules are the second lock.
 - One agent key per client. Read-only unless it must write.
 - Keep the admin port (8081) private or behind SSO.
+- Set your own admin password (`secrets/admin_password`). If none is set, sparekey generates one into `admin_password` in the data volume, never the log.
 - Back up the master key and data volume separately.
 
 ## Report a vulnerability

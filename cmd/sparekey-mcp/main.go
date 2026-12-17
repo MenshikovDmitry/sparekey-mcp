@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"sparekey-mcp/internal/admin"
+	"sparekey-mcp/internal/clientip"
 	"sparekey-mcp/internal/clients"
 	"sparekey-mcp/internal/core"
 	"sparekey-mcp/internal/mcpsrv"
@@ -108,12 +109,25 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	proxies, err := clientip.Parse(os.Getenv("SPAREKEY_TRUSTED_PROXIES"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	tlsCfg, err := tlsConfig(os.Getenv("SPAREKEY_TLS_CERT_FILE"), os.Getenv("SPAREKEY_TLS_KEY_FILE"))
+	if err != nil {
+		log.Fatal(err)
+	}
 	adminUser := env("SPAREKEY_ADMIN_USER", "admin")
-	if _, err := admin.Bootstrap(e, adminUser, pw, cfg.local); err != nil {
+	pwFile := ""
+	if cfg.local {
+		pwFile = filepath.Join(dataDir, "admin_password")
+	}
+	if _, err := admin.BootstrapFile(e, adminUser, pw, pwFile); err != nil {
 		log.Fatal(err)
 	}
 	adm := &admin.Server{E: e, RequireEncrypted: os.Getenv("SPAREKEY_REQUIRE_ENCRYPTED_SECRETS") == "1",
-		CookieSecure: env("SPAREKEY_COOKIE_SECURE", "auto"), LocalLogin: cfg.local, SSOName: cfg.ssoName, SSOIcon: cfg.ssoIcon, BootstrapUser: adminUser, PublicURL: cfg.publicURL}
+		CookieSecure: env("SPAREKEY_COOKIE_SECURE", "auto"), LocalLogin: cfg.local, SSOName: cfg.ssoName, SSOIcon: cfg.ssoIcon, BootstrapUser: adminUser, PublicURL: cfg.publicURL,
+		Proxies: proxies}
 	if os.Getenv("SPAREKEY_PUSH") != "off" {
 		// Browser notifications (Web Push) for calls waiting for approval.
 		pn, err := push.Load(st, e.Box, env("SPAREKEY_PUSH_SUBJECT", "https://github.com/MenshikovDmitry/sparekey-mcp"), e.P.PublicClient(15*time.Second))
@@ -144,7 +158,7 @@ func main() {
 			adm.OAuthReason = "turned off with SPAREKEY_OAUTH=off"
 		}
 		if cfg.mcpURL != "" && os.Getenv("SPAREKEY_OAUTH") != "off" {
-			as := &oauth.Server{S: st, SSO: cfg.sso, Issuer: cfg.mcpURL, AccessTTL: cfg.accessTTL, RefreshTTL: cfg.refreshTTL, BootstrapUser: adminUser}
+			as := &oauth.Server{S: st, SSO: cfg.sso, Issuer: cfg.mcpURL, AccessTTL: cfg.accessTTL, RefreshTTL: cfg.refreshTTL, BootstrapUser: adminUser, Proxies: proxies}
 			if os.Getenv("SPAREKEY_OAUTH_CLIENT_METADATA") != "off" {
 				as.Fetch = e.P.PublicClient(10 * time.Second) // CIMD: claude.ai, ChatGPT
 			}
@@ -195,13 +209,18 @@ func main() {
 	for i, s := range servers {
 		name := []string{"mcp", "admin"}[i]
 		go func() {
-			log.Printf("%s listening on %s", name, s.Addr)
-			if name == "admin" {
-				if h, _, _ := net.SplitHostPort(s.Addr); h == "" || h == "0.0.0.0" || h == "::" {
-					log.Printf("note: the admin UI speaks plain HTTP on every interface; reach it through HTTPS (a reverse proxy) or bind it to localhost with SPAREKEY_ADMIN_ADDR=127.0.0.1:8081")
-				}
+			log.Printf("%s listening on %s (%s)", name, s.Addr, map[bool]string{true: "https", false: "http"}[tlsCfg != nil])
+			if n := transportNote(name, s.Addr, tlsCfg != nil, proxies); n != "" {
+				log.Print(n)
 			}
-			if err := s.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			var err error
+			if tlsCfg != nil {
+				s.TLSConfig = tlsCfg
+				err = s.ListenAndServeTLS("", "")
+			} else {
+				err = s.ListenAndServe()
+			}
+			if err != nil && !errors.Is(err, http.ErrServerClosed) {
 				log.Fatal(err)
 			}
 		}()

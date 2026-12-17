@@ -4,6 +4,15 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Security
+- A generated admin password is written to `admin_password` in the data directory (mode 0600) instead of the log, where Loki and the like could pick it up.
+- `SPAREKEY_TRUSTED_PROXIES`: `X-Forwarded-For` is read only from these addresses. Login and OAuth registration limits count the real client, so one client's bad passwords no longer lock everyone behind the proxy out.
+- Plain HTTP warning at startup for each listener that isn't on localhost, saying what crosses unencrypted and how to fix it. New **Network trust** section in the docs.
+- Optional HTTPS on both listeners (`SPAREKEY_TLS_CERT_FILE`, `SPAREKEY_TLS_KEY_FILE`), reloaded when the files change.
+- The audit log masks the service's own credential query parameter by name, and runs the service's redactor over the logged query.
+- Secrets under 6 characters are redacted next to their label (`Bearer ab12`, `api_key=ab12`, `"X-Api-Key": "ab12"`), and the admin UI warns when you save one.
+- Agent notes on proposals are labelled as unverified in the UI.
+
 ### Added
 - **Ask** rules: a third effect beside allow and deny. A matching call waits for the user under **Approvals** (method, path, agent, query, body preview with secrets masked); one approval lets that exact call through once. New agent tool `check_approval`; the held call answers `approval_pending` with an id. Unanswered calls expire after 15 minutes. Approve and reject are in the audit log.
 - Browser notifications (Web Push, RFC 8291/8292, no third-party service) for calls waiting for approval, and optionally for new suggestions: **Approvals → Notify me in this browser**. Works with the tab closed. `SPAREKEY_PUSH=off` turns it off; `SPAREKEY_PUSH_SUBJECT` sets the contact sent to push services.

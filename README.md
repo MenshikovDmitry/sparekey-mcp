@@ -112,7 +112,7 @@ See `deploy/kubernetes/sparekey-mcp.yaml` (namespace, PVC, Deployment, Service, 
 
 </details>
 
-**Publishing it.** Put the admin port (8081) behind https. claude.ai and ChatGPT need the MCP port (8080) on a public https address (`SPAREKEY_MCP_PUBLIC_URL`). One hostname for both works if the reverse proxy sends `/mcp`, `/oauth/`, `/.well-known/oauth-*`, `/setup` and `/upload/` to 8080 and everything else to 8081. A gateway such as MetaMCP also works: add sparekey as a Streamable HTTP server with one agent key per namespace.
+**Publishing it.** sparekey speaks plain HTTP: keep that to localhost or one Docker network or cluster, and put HTTPS in front of anything else ([Network trust](https://github.com/MenshikovDmitry/sparekey-mcp/blob/main/site/src/content/docs/concepts/security.md#network-trust)). Set `SPAREKEY_TRUSTED_PROXIES` to the proxy's address. Put the admin port (8081) behind https. claude.ai and ChatGPT need the MCP port (8080) on a public https address (`SPAREKEY_MCP_PUBLIC_URL`). One hostname for both works if the reverse proxy sends `/mcp`, `/oauth/`, `/.well-known/oauth-*`, `/setup` and `/upload/` to 8080 and everything else to 8081. A gateway such as MetaMCP also works: add sparekey as a Streamable HTTP server with one agent key per namespace.
 
 ## Reference
 
@@ -270,11 +270,13 @@ Give clients `<SPAREKEY_MCP_PUBLIC_URL>/mcp`. claude.ai and ChatGPT need https a
 | `SPAREKEY_MASTER_KEY` | – | same, inline (logs a warning) |
 | `SPAREKEY_DATA` | `/data` | directory for `sparekey.db` |
 | `SPAREKEY_ADMIN_USER` | `admin` | admin user name |
-| `SPAREKEY_ADMIN_PASSWORD_FILE` / `SPAREKEY_ADMIN_PASSWORD` | – | admin password; always wins. If unset on first start, one is generated and printed once. |
+| `SPAREKEY_ADMIN_PASSWORD_FILE` / `SPAREKEY_ADMIN_PASSWORD` | – | admin password; always wins. If unset on first start, one is generated and written to `admin_password` in `SPAREKEY_DATA` (mode 0600), never to the log. |
 | `SPAREKEY_MCP_ADDR` | `:8080` | MCP listener |
 | `SPAREKEY_ADMIN_ADDR` | `:8081` | admin UI listener |
 | `SPAREKEY_REQUIRE_ENCRYPTED_SECRETS` | off | `1` = reject credentials not encrypted in the browser |
-| `SPAREKEY_COOKIE_SECURE` | `auto` | `true`/`false`/`auto` for the session cookie |
+| `SPAREKEY_COOKIE_SECURE` | `auto` | `true`/`false`/`auto` for the session cookie; `auto` = Secure on HTTPS or `X-Forwarded-Proto: https` |
+| `SPAREKEY_TRUSTED_PROXIES` | – | IPs or CIDRs of your reverse proxies, comma-separated (e.g. `10.42.0.0/16`). `X-Forwarded-For` is read only from these, so login limits count real clients. Unset: the connecting address is the client. |
+| `SPAREKEY_TLS_CERT_FILE` / `SPAREKEY_TLS_KEY_FILE` | – | serve both listeners over HTTPS with this PEM pair, to encrypt the hop from the proxy too; renewed files are picked up without a restart. Point health checks at `https://`. |
 | `SPAREKEY_MAX_OUTPUT_CHARS` | `60000` | the most characters one tool answer may carry when the agent raises `max_chars` (default answer budget is 6000) |
 | `SPAREKEY_AUDIT_DAYS` | `90` | audit log entries older than this are deleted daily |
 | `SPAREKEY_DEV_ALLOW_LOOPBACK` | off | `1` = allow upstreams on 127.0.0.0/8 (tests only) |
@@ -325,7 +327,7 @@ Single sign-on and OAuth (all optional; see the section above):
 - **Suggestions are inert.** `suggest_paths` only fills a review list (at most 100 per service, concrete paths only, no wildcards or `{param}` as the first segment). Only the admin UI turns a suggestion into a rule, and it asks for confirmation when you allow writes or deletes.
 - **Agent keys** are stored as SHA-256 hashes and compared in constant time. The admin password uses argon2id, with a per-address login limit and a cap on parallel checks. Admin sessions are HttpOnly, SameSite=Strict cookies with cross-origin request protection and a strict CSP.
 
-Known limits: rules cover the method and path only, so query-routed or GraphQL APIs need care; there is no per-agent-key rate limit yet; the login limit is per client address, so behind a reverse proxy it is shared by everyone; anyone who can write the database can point a service's token at another service.
+Known limits: rules cover the method and path only, so query-routed or GraphQL APIs need care; there is no per-agent-key rate limit yet; the login limit is per client address, so behind a reverse proxy set `SPAREKEY_TRUSTED_PROXIES` or it is shared by everyone; anyone who can write the database can point a service's token at another service.
 
 - **Files:** file URLs are off until a service turns them on, and only for a call its rules allow; a denied call fetches nothing. A file URL is fetched without credentials, over https, at public addresses only (unless `SPAREKEY_FILE_URLS=private`), with every redirect checked again, and each fetch is in the audit log. Upload links are single-use, expire after 15 minutes, only create a file id for the key that asked and reach no API; every upload to a live link is audited (key, size, type, result), refused ones too, and the link itself never is. The link is a credential, so it must be https unless it points to localhost. Held files and files in transit share one memory budget with a cap on parallel transfers, so many large files at once get a busy answer instead of exhausting memory. Content checks look at the first bytes only; they are not a malware scan.
 

@@ -16,7 +16,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -26,6 +25,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 
+	"sparekey-mcp/internal/clientip"
 	"sparekey-mcp/internal/sso"
 	"sparekey-mcp/internal/store"
 )
@@ -40,6 +40,9 @@ type Server struct {
 	// Fetch gets client metadata documents (CIMD). It must refuse private
 	// addresses; nil turns CIMD off.
 	Fetch *http.Client
+	// Proxies are the reverse proxies whose X-Forwarded-For is believed,
+	// for per-client registration limits.
+	Proxies clientip.Trusted
 
 	mu       sync.Mutex
 	cimd     map[string]*cimdEntry
@@ -189,14 +192,6 @@ func hash(s string) string {
 	return hex.EncodeToString(h[:])
 }
 
-func clientAddr(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
-}
-
 // ---- metadata ----
 
 // prm serves protected resource metadata (RFC 9728) for resource: the MCP
@@ -306,7 +301,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		oauthErr(w, 400, "invalid_client_metadata", "send the client metadata as JSON")
 		return
 	}
-	ip := clientAddr(r)
+	ip := s.Proxies.Client(r)
 	if s.S.CountClientsSince(ip, time.Now().Add(-time.Hour)) >= regLimit || s.S.CountClients() >= maxClients {
 		oauthErr(w, 429, "temporarily_unavailable", "too many client registrations; try again later")
 		return

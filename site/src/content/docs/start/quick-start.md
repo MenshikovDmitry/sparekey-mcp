@@ -22,6 +22,10 @@ docker compose up -d
 | 8080 | MCP endpoint, `/mcp` | agents |
 | 8081 | admin UI | you |
 
+:::danger[HTTPS in front, always]
+sparekey speaks plain HTTP. That's only OK on `localhost` or inside one Docker network or cluster, behind a reverse proxy with HTTPS. Anything reachable from another machine goes through HTTPS. Plain HTTP carries agent keys, admin sessions, and to `http://` apps their real tokens. See [Network trust](../../concepts/security/#network-trust).
+:::
+
 :::caution[Back up the master key]
 `secrets/master_key` decrypts every stored token. Keep a copy off the server.
 :::
