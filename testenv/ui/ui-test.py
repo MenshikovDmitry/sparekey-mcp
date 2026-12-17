@@ -253,7 +253,7 @@ with sync_playwright() as p:
     row = pg.locator("table.access tr", has_text="ui-access-test"); row.locator("button:has-text('Edit')").click()
     pg.fill("input[aria-label=Name]", "ui-access-renamed"); pg.click("button:has-text('Rename')"); pg.wait_for_timeout(600)
     ok("key renamed from Access", any(k["name"] == "ui-access-renamed" for k in pg.request.get(B + "/api/keys").json()))
-    pg.locator("table.access tr", has_text="ui-access-renamed").locator("button:has-text('Edit')").click()
+    # the editor stays open after a rename; another Edit click would close it
     pg.fill("input[aria-label='Access expiry']", __import__("datetime").date.fromordinal(__import__("datetime").date.today().toordinal() + 3).isoformat())
     pg.locator("input[aria-label='Access expiry']").dispatch_event("change"); pg.wait_for_timeout(600); shot("5d-access-expiry", False)
     ok("expiry chip warns a few days ahead", "expires in" in pg.locator("table.access tr", has_text="ui-access-renamed").first.inner_text())
