@@ -4,6 +4,13 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Added
+- The test notification has a button, so you can check whether this browser shows them. Notify me says when a browser shows none.
+
+### Fixed
+- Tapping a notification on Android could leave you on an old sparekey tab instead of the request: an old tab the notification worker can't steer now gets a fresh window.
+- The notification worker updates whenever sparekey opens, not only when the notification settings are opened.
+
 ## [0.7.0] - 2026-12-17
 
 No database change: 0.6.0 and 0.7.0 open the same data, so rolling back needs no restore.

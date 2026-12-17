@@ -45,10 +45,12 @@ An **ask** rule lets the agent make a call, but only after you say yes to that o
 - Tapping the notification itself opens the request.
 - Signed out or session expired: **Allow** and **Deny** open sparekey instead.
 - Notifications stay on screen until you answer (Chrome and Edge; Firefox on Windows).
+- **Send a test** (under Notify me) shows a test notification with a button, so you can check this browser draws them.
 
 | browser | buttons |
 |---|---|
-| Chrome, Edge (desktop, Android) | yes |
+| Chrome, Edge (desktop) | yes |
+| Chrome, Edge (Android) | yes, once you expand the notification (drag it down) |
 | Firefox 152+ | yes |
 | Safari (macOS, iPhone) | no: a plain notification; tap it to open the request |
 
