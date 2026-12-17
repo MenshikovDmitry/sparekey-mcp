@@ -4,6 +4,9 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Fixed
+- **Who can use it** on a service proposed by a connected app (claude.ai, ChatGPT) now ticks that app. It only ticked agent keys.
+
 ## [0.7.0] - 2026-12-17
 
 No database change: 0.6.0 and 0.7.0 open the same data, so rolling back needs no restore.

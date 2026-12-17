@@ -948,7 +948,41 @@ func (s *Server) listServiceSuggestions(w http.ResponseWriter, r *http.Request) 
 		fail(w, 500, err)
 		return
 	}
-	writeJSON(w, 200, list)
+	grants, _ := s.E.S.Grants(s.owner(r))
+	type view struct {
+		*store.SuggestedService
+		GrantID string `json:"grant_id,omitempty"` // the connected app that proposed it
+	}
+	out := make([]view, len(list))
+	for i, x := range list {
+		out[i] = view{SuggestedService: x}
+		if x.KeyID == "" {
+			out[i].GrantID = proposerGrant(x.Agent, grants)
+		}
+	}
+	writeJSON(w, 200, out)
+}
+
+// proposerGrant finds the connected app behind a proposal's agent label.
+// Calls through a connected app carry no key id, only the label, which ends
+// in " #" and the last 6 characters of the app's agent id (see
+// store.AgentLabel). The name part is ignored, since the app may have been
+// renamed since. It returns "" unless exactly one app matches.
+func proposerGrant(agent string, grants []*store.OAuthGrant) string {
+	i := strings.LastIndex(agent, " #")
+	if i < 0 || len(agent)-i-2 != 6 {
+		return ""
+	}
+	tail, found := agent[i+2:], ""
+	for _, g := range grants {
+		if aid := store.GrantAgentID(g.ID); len(aid) > 6 && aid[len(aid)-6:] == tail {
+			if found != "" {
+				return ""
+			}
+			found = g.ID
+		}
+	}
+	return found
 }
 
 func (s *Server) serviceSuggestion(w http.ResponseWriter, r *http.Request) *store.SuggestedService {
