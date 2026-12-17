@@ -4,7 +4,7 @@ description: Agent reads repos, issues and pull requests on your Gitea, without 
 service: Gitea
 auth: API key in a header (Authorization, prefix "token ")
 spec: https://gitea.example.com/swagger.v1.json
-tested: Gitea 1.25 with sparekey 0.1.0, 2026-12-15
+tested: Gitea 1.25 with sparekey 0.1.0, 2026-12-15; reads again with sparekey 0.5.1, 2026-12-17
 logos: [gitea]
 status: tested
 ---
@@ -51,6 +51,8 @@ Keep `/admin/**`, `POST /user/repos` and all `DELETE` denied.
 
 - No `token ` prefix → every call `401`.
 - Paths are relative to `/api/v1`: write `GET /repos/**`, not `/api/v1/repos/**`.
+- A non-admin user for the agent (as in our test) keeps `/admin/**` closed by Gitea itself, whatever the rules say.
+- Long lists, such as commits, come back as an outline with a handle. Read on with `pick` (`0:20`) rather than raising `max_chars`. The total count is in the paging line.
 - No spec, no rules? Fine. In our test a fresh agent found every endpoint it needed with `suggest_paths`.
 
 ## Known limitations

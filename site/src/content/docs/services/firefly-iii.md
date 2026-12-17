@@ -4,7 +4,7 @@ description: Agent reads and categorises transactions in Firefly III, without yo
 service: Firefly III
 auth: Bearer token
 spec: Firefly III API documentation (OpenAPI)
-tested: Firefly III (version not recorded) with sparekey 0.1 to 0.3, December 2026
+tested: Firefly III with sparekey 0.1 to 0.3, December 2026; reads again on Firefly III 6.7.20 with sparekey 0.5.1, 2026-12-17
 logos: [fireflyiii]
 status: tested
 ---
@@ -58,6 +58,9 @@ PUT /v1/transactions/{id}
 - `{id}` is the **group** id. The split's `transaction_journal_id` goes in the body.
 - A group can hold several splits. `transactions.0` reads only the first.
 - `apply_rules: false` stops Firefly's own rules overwriting the change.
+- Paging: sparekey reads Firefly's `meta.pagination` and tells the agent the next `page`. Pick the fields you need: `data.{id,attributes.transactions.0.description,attributes.transactions.0.amount}`.
+- Amounts come as strings with 12 decimals (`"40.450000000000"`). Pass `tidy: true` to shorten them.
+- Your token reaches real money data. To try writes, create a throwaway asset account first and only touch that; `POST /v1/accounts` and `POST /v1/transactions` set to **ask** keep it in your hands.
 
 ## Known limitations
 
