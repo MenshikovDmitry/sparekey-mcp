@@ -57,11 +57,21 @@ sparekey speaks plain HTTP unless you give it a certificate. That is fine **only
 - No privileged or host-network containers next to it.
 - `https://` base URLs for apps. Turn on a service's plain-http switch only for apps that can't do TLS.
 - Encrypt the proxy hop too: `SPAREKEY_TLS_CERT_FILE` and `SPAREKEY_TLS_KEY_FILE` (both listeners; a renewed file is picked up without a restart). Point the proxy and health checks at `https://`.
-- Set `SPAREKEY_TRUSTED_PROXIES` to the proxy's address or CIDR. sparekey then reads `X-Forwarded-For` from it, so the login limit counts real clients instead of locking everyone out together. It's never read from anyone else.
+- Set `SPAREKEY_TRUSTED_PROXIES` to the proxy's address or CIDR. sparekey then reads `X-Forwarded-For` from it, so the login and OAuth registration limits count real clients instead of locking everyone out together. It's never read from anyone else. See [Trusted proxies](#trusted-proxies).
 - Give agent keys, connected apps and stored credentials an expiry, so a captured key stops working on its own.
 - Host compromised? Revoke agent keys, disconnect apps and rotate every app token stored in sparekey.
 
 At startup sparekey logs a warning for each listener on plain HTTP that isn't on localhost.
+
+### Trusted proxies
+
+Behind a reverse proxy every request comes from the proxy, so per-client limits (failed logins, OAuth client registration) would count everyone as one client. `SPAREKEY_TRUSTED_PROXIES` fixes that.
+
+- **What to list:** the proxy's IP, or the subnet it lives in when its IP changes (a Kubernetes pod network such as k3s's `10.42.0.0/16`, a Docker network's subnet).
+- **Only proxies:** anything that connects from a trusted address can set `X-Forwarded-For` and pick its own client address. A whole subnet is safe only when nothing else on it can reach sparekey: a NetworkPolicy that admits only the ingress controller and the MCP gateway (as in `deploy/kubernetes`), or a Docker network with just the proxy and sparekey.
+- **The proxy must see the client:** in Kubernetes, a `LoadBalancer` with `externalTrafficPolicy: Cluster` hides client addresses behind the node; use `Local`.
+- **How it is read:** right to left, skipping trusted addresses; the first untrusted one is the client. A garbled header falls back to the proxy's own address.
+- **Unset:** the connecting address is the client, as before 0.5.0. Nothing breaks; limits are just shared.
 
 ## Good habits
 

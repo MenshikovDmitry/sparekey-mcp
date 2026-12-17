@@ -19,6 +19,10 @@ services:
       # Single sign-on and OAuth for MCP clients (optional; see the README).
       # Put the provider's client secret in secrets/oidc_client_secret and
       # add oidc_client_secret to both secrets lists below.
+      # Behind a reverse proxy: its address or its Docker network's subnet
+      # (docker network inspect <net>). Only proxies may be listed: anything
+      # else that can reach sparekey could then fake its client address.
+      # SPAREKEY_TRUSTED_PROXIES: 172.18.0.0/16
       # SPAREKEY_PUBLIC_URL: https://sparekey.example.com
       # SPAREKEY_MCP_PUBLIC_URL: https://sparekey-mcp.example.com   # OAuth for MCP clients
       # SPAREKEY_OIDC_ISSUER: https://auth.example.com/application/o/sparekey/
