@@ -4,6 +4,15 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Security
+- A generated admin password is written to `admin_password` in the data directory (mode 0600) instead of the log, where Loki and the like could pick it up.
+- `SPAREKEY_TRUSTED_PROXIES`: `X-Forwarded-For` is read only from these addresses. Login and OAuth registration limits count the real client, so one client's bad passwords no longer lock everyone behind the proxy out.
+- Plain HTTP warning at startup for each listener that isn't on localhost, saying what crosses unencrypted and how to fix it. New **Network trust** section in the docs.
+- Optional HTTPS on both listeners (`SPAREKEY_TLS_CERT_FILE`, `SPAREKEY_TLS_KEY_FILE`), reloaded when the files change.
+- The audit log masks the service's own credential query parameter by name, and runs the service's redactor over the logged query.
+- Secrets under 6 characters are redacted next to their label (`Bearer ab12`, `api_key=ab12`, `"X-Api-Key": "ab12"`), and the admin UI warns when you save one.
+- Agent notes on proposals are labelled as unverified in the UI.
+
 ### Added
 - Documentation site in `site/` (Astro Starlight): quick start, how it works, security, client set-up, and service recipes that say which versions they were tested with. Search, `llms.txt`, `llms-full.txt` and a Markdown copy of every page. A workflow builds it on every change and deploys to GitHub Pages once Pages is turned on.
 

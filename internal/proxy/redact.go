@@ -10,8 +10,10 @@ import (
 	"sparekey-mcp/internal/store"
 )
 
-// minSecretLen is the shortest secret value that is redacted. Shorter values
-// would wipe ordinary words from responses; the UI warns about them.
+// minSecretLen is the shortest secret value that is redacted on its own.
+// Shorter values would wipe ordinary words from responses; they are
+// redacted only next to their auth label (shortForms), and the UI warns
+// about them.
 const minSecretLen = 6
 
 // Redactor removes every encoding we know of each secret: plain, percent
@@ -191,6 +193,9 @@ func NewRedactor(svc *store.Service, sec Secrets) *Redactor {
 	if svc != nil && svc.AuthType == "header" && svc.AuthPrefix != "" {
 		add(svc.AuthPrefix + sec["token"])
 	}
+	for _, f := range shortForms(svc, sec["token"]) {
+		add(f)
+	}
 	if len(forms) == 0 {
 		return &Redactor{}
 	}
@@ -206,6 +211,37 @@ func NewRedactor(svc *store.Service, sec Secrets) *Redactor {
 		}
 	}
 	return &Redactor{forms: uniq, plain: plain, maxLen: maxLen}
+}
+
+// shortForms are the places a token too short to redact alone travels
+// with its auth label: "Bearer t", "name: t", "name=t" (query or cookie),
+// "name":"t". The pair is specific enough to remove without mangling
+// ordinary text, which catches the usual echo of the request back.
+func shortForms(svc *store.Service, t string) []string {
+	if svc == nil || t == "" || len(t) >= minSecretLen {
+		return nil
+	}
+	var names []string
+	var out []string
+	switch svc.AuthType {
+	case "bearer", "oauth2":
+		return []string{"Bearer " + t, "bearer " + t, "BEARER " + t}
+	case "header", "query":
+		names = []string{svc.AuthName}
+	case "session":
+		if svc.Login != nil {
+			names = []string{svc.Login.SendName}
+		}
+	}
+	for _, n := range names {
+		if n == "" {
+			continue
+		}
+		for _, n := range []string{n, strings.ToLower(n)} {
+			out = append(out, n+": "+t, n+":"+t, n+"="+t, `"`+n+`":"`+t+`"`, `"`+n+`": "`+t+`"`)
+		}
+	}
+	return out
 }
 
 // MaxMatch is the longest text one secret can occupy, in bytes.

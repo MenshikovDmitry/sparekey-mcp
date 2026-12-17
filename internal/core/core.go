@@ -315,12 +315,20 @@ func scalar(v any) (string, error) {
 	return "", errors.New("values must be strings, numbers or booleans")
 }
 
-func redactQuery(q map[string][]string) string {
+// redactQuery is the query as the audit log keeps it: the service's own
+// credential parameter masked by name, plus anything named like a secret.
+func redactQuery(q map[string][]string, svc *store.Service) string {
+	authParam := ""
+	if svc != nil && svc.AuthType == "query" {
+		authParam = svc.AuthName
+	} else if svc != nil && svc.AuthType == "session" && svc.Login != nil && svc.Login.SendAs == "query" {
+		authParam = svc.Login.SendName
+	}
 	var parts []string
 	for k, vs := range q {
 		l := strings.ToLower(k)
 		for _, v := range vs {
-			if strings.Contains(l, "key") || strings.Contains(l, "token") || strings.Contains(l, "secret") || strings.Contains(l, "pass") || strings.Contains(l, "auth") || strings.Contains(l, "sig") {
+			if (authParam != "" && strings.EqualFold(k, authParam)) || strings.Contains(l, "key") || strings.Contains(l, "token") || strings.Contains(l, "secret") || strings.Contains(l, "pass") || strings.Contains(l, "auth") || strings.Contains(l, "sig") {
 				v = "***"
 			}
 			if r := []rune(v); len(r) > 80 {
@@ -365,7 +373,7 @@ func (e *Engine) Call(ctx context.Context, agent string, in CallInput) (*proxy.R
 	if err != nil {
 		return fail("deny", &Denied{err.Error()})
 	}
-	a.Query = redactQuery(q)
+	a.Query = redactQuery(q, svc)
 	dc, err := e.decider(ctx, svc)
 	if err != nil {
 		return fail("error", err)
@@ -409,6 +417,9 @@ func (e *Engine) Call(ctx context.Context, agent string, in CallInput) (*proxy.R
 	if err != nil {
 		return fail("error", err)
 	}
+	// Belt and braces: the agent never has the secret, but if a value in
+	// its query matches one anyway, the audit log must not keep it.
+	a.Query, _ = proxy.NewRedactor(svc, sec).Apply(a.Query)
 	var body []byte
 	switch b := in.Body.(type) {
 	case nil:

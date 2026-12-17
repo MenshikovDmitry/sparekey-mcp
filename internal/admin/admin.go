@@ -14,9 +14,9 @@ import (
 	"io"
 	"io/fs"
 	"log"
-	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,6 +24,7 @@ import (
 
 	"golang.org/x/crypto/argon2"
 
+	"sparekey-mcp/internal/clientip"
 	"sparekey-mcp/internal/clients"
 	"sparekey-mcp/internal/core"
 	"sparekey-mcp/internal/mcpsrv"
@@ -51,8 +52,9 @@ type Server struct {
 	OAuthEnabled     bool   // MCP clients can connect with OAuth (shows Connected apps)
 	OAuthReason      string // why OAuth is off, when it is
 	OAuthIssuer      string
-	OAuthCIMD        bool   // client metadata documents (claude.ai, ChatGPT) accepted
-	MCPURL           string // public MCP endpoint, shown in the UI
+	OAuthCIMD        bool             // client metadata documents (claude.ai, ChatGPT) accepted
+	MCPURL           string           // public MCP endpoint, shown in the UI
+	Proxies          clientip.Trusted // reverse proxies whose X-Forwarded-For is believed
 
 	mu        sync.Mutex
 	sessions  map[string]session
@@ -278,14 +280,6 @@ func (s *Server) Handler() http.Handler {
 	})
 }
 
-func clientAddr(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
-}
-
 const maxLoginFails = 10 // per client address per minute
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
@@ -293,7 +287,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		fail(w, 403, errors.New("password sign-in is turned off; use single sign-on"))
 		return
 	}
-	ip := clientAddr(r)
+	ip := s.Proxies.Client(r) // behind a proxy RemoteAddr is the proxy, shared by everyone
 	now := time.Now()
 	// Count this attempt before checking the password, so parallel guesses
 	// can't all slip in under the limit; a success takes it back.
@@ -576,7 +570,10 @@ func (s *Server) putSecret(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "encrypted_in_transit": in.Envelope != nil})
+	// Secrets this short are redacted only next to their auth label (see
+	// proxy.shortForms), so the UI tells the user.
+	short := len(plain) < 6 && field != "username" && field != "client_id"
+	writeJSON(w, 200, map[string]any{"ok": true, "encrypted_in_transit": in.Envelope != nil, "short": short})
 }
 
 func (s *Server) importSpec(w http.ResponseWriter, r *http.Request) {
@@ -979,9 +976,16 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 }
 
 // Bootstrap makes sure the local admin user exists. A password from the
-// environment always wins; otherwise one is generated and logged once, unless
-// password sign-in is off.
-func Bootstrap(e *core.Engine, user, password string, logPassword bool) (*store.User, error) {
+// environment always wins; otherwise one is generated and never shown.
+func Bootstrap(e *core.Engine, user, password string, _ bool) (*store.User, error) {
+	return BootstrapFile(e, user, password, "")
+}
+
+// BootstrapFile is Bootstrap that writes a generated password to saveTo
+// (mode 0600) instead of the log: logs are often shipped to Loki or the like
+// and read by more people than should be admin. An empty saveTo (password
+// sign-in off) keeps it nowhere.
+func BootstrapFile(e *core.Engine, user, password, saveTo string) (*store.User, error) {
 	u, err := e.S.UserByName(user)
 	if err != nil {
 		return nil, err
@@ -993,9 +997,17 @@ func Bootstrap(e *core.Engine, user, password string, logPassword bool) (*store.
 		}
 	case u == nil:
 		pw := rnd()[:20]
+		if saveTo != "" {
+			// Written before the user exists, so a failed write never
+			// leaves an admin whose password nobody knows.
+			if err := os.WriteFile(saveTo, []byte(pw+"\n"), 0o600); err != nil {
+				return nil, fmt.Errorf("could not save the generated admin password (%w); set SPAREKEY_ADMIN_PASSWORD_FILE instead", err)
+			}
+			os.Chmod(saveTo, 0o600) // an existing file keeps its old mode otherwise
+		}
 		u, err = e.S.UpsertUser(user, HashPassword(pw), store.RoleAdmin)
-		if logPassword {
-			log.Printf("created admin user %q with generated password: %s (set SPAREKEY_ADMIN_PASSWORD_FILE to manage it)", user, pw)
+		if saveTo != "" && err == nil {
+			log.Printf("created admin user %q; its generated password is in %s (set SPAREKEY_ADMIN_PASSWORD_FILE to manage it)", user, saveTo)
 		}
 	}
 	return u, err

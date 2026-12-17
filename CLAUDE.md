@@ -32,6 +32,7 @@ browser ─▶ admin (API + embedded web UI) ─▶ core / store
 | `internal/clients` | `clients.json`: how each MCP client connects. Generates `docs/quickstart.md` (`go generate ./internal/clients`; a test fails when it is stale), feeds the admin Connect panel and `/setup` |
 | `internal/admin` | admin HTTP API, login and sessions, users and connected apps, per-key limits, embedded UI in `web/` (plain JS and CSS, no build step) |
 | `internal/sso` | OpenID Connect sign-in (code + PKCE), who may sign in and who is admin (`Decide`), mapping identities to users; `ssotest` is a fake provider for tests |
+| `internal/clientip` | real client address behind `SPAREKEY_TRUSTED_PROXIES` (`X-Forwarded-For` read from trusted peers only, right to left) |
 | `internal/oauth` | OAuth authorization server for MCP clients: metadata, dynamic client registration and client metadata documents (`cimd.go`, fetched through `proxy.PublicClient`), known-client names for consent (`known.go`), authorize (through `sso`) and consent, token and refresh rotation, revoke; tokens stored as SHA-256 |
 | `testenv/` | docker compose test environment: sample API with nasty endpoints, MCP e2e, suggestion e2e, Playwright UI test |
 | `deploy/compose/` | Docker Compose install (tested: up, sealed secrets, Gitea smoke, restart keeps data) |

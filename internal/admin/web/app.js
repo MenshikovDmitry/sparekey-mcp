@@ -256,8 +256,8 @@ async function proposalsPanel() {
         x.auth_type ? h('span', { class: 'chip' }, x.auth_type + ' auth') : null,
         x.paths.length ? h('span', { class: 'chip sug' }, `${x.paths.length} ${x.paths.length === 1 ? 'path' : 'paths'}`) : null,
         h('span', { class: 'chip' }, 'from ' + x.agent)),
-      x.description ? h('div', {}, x.description) : null,
-      x.note ? h('div', { class: 'mut' }, 'Agent note: ' + x.note) : null,
+      x.description ? h('div', {}, h('span', { class: 'mut' }, 'Agent says: '), x.description) : null,
+      x.note ? h('div', { class: 'mut' }, 'Agent note (unverified): ' + x.note) : null,
       x.docs_url ? h('div', { class: 'mut mono' }, 'Docs: ' + x.docs_url) : null);
   };
   return h('div', { class: 'panel' }, h('h3', { style: 'margin-top:0' }, 'Proposed by your agents'),
@@ -307,15 +307,19 @@ function credInputs(type, stored = []) {
   return { rows, ins };
 }
 async function saveSecrets(id, ins) {
-  const done = [];
+  const done = []; done.short = [];
   for (const [fld, i] of Object.entries(ins)) {
     if (!i.value) continue;
     const env = await sealSecret(i.value, `credential:${id}:${fld}`);
-    await api('PUT', `/api/services/${id}/secret/${fld}`, env ? { envelope: env } : { value: i.value });
+    const out = await api('PUT', `/api/services/${id}/secret/${fld}`, env ? { envelope: env } : { value: i.value });
     i.value = ''; done.push(fld);
+    if (out && out.short) done.short.push(fld);
   }
   return done;
 }
+// Secrets under 6 characters are redacted only next to their auth label,
+// not everywhere, so an API that echoes them elsewhere can leak them.
+const shortNote = (done) => done.short?.length ? ` ⚠ The ${done.short.map((x) => FIELD_LABEL[x].toLowerCase()).join(' and ')} is under 6 characters, so sparekey can't reliably hide it if the API echoes it back. Use a longer one if the app allows.` : '';
 
 async function viewService(id) {
   const isNew = id === 'new';
@@ -462,9 +466,10 @@ async function viewService(id) {
     if (!f.name.value) autoFill();
     let out;
     try { out = await api('POST', '/api/services', collect()); } catch (e) { return toast(e.message, 6000); }
-    try { await saveSecrets(out.id, cred.ins); } catch (e) { toast('Service saved, but the credential was not: ' + e.message, 6000); }
+    let warn = '';
+    try { warn = shortNote(await saveSecrets(out.id, cred.ins)); if (warn) toast(warn.trim(), 10000); } catch (e) { toast('Service saved, but the credential was not: ' + e.message, 6000); }
     if (sug) {
-      try { const a = await api('POST', `/api/service-suggestions/${sug.id}/accept`, { service_id: out.id, grant_key: grant.checked }); if (a.paths) toast(`${a.paths} proposed paths are waiting for your review`, 4000); }
+      try { const a = await api('POST', `/api/service-suggestions/${sug.id}/accept`, { service_id: out.id, grant_key: grant.checked }); if (a.paths) toast(`${a.paths} proposed paths are waiting for your review.${warn}`, warn ? 10000 : 4000); }
       catch (e) { toast('Service saved, but the proposal was not closed: ' + e.message, 6000); }
     }
     sessionStorage.setItem('kh_autoprobe', out.id);
@@ -476,7 +481,7 @@ async function viewService(id) {
     h('div', { class: 'row', style: 'margin:0' }, h('b', {}, `Proposed by ${sug.agent}`),
       sug.paths.length ? h('span', { class: 'chip sug' }, `${sug.paths.length} ${sug.paths.length === 1 ? 'path' : 'paths'} to review after`) : null,
       sug.key_id ? h('label', {}, grant, ' let this agent key use it') : null),
-    sug.note ? h('div', { class: 'mut' }, sug.note) : null,
+    sug.note ? h('div', { class: 'mut' }, 'Agent note (unverified): ' + sug.note) : null,
     sug.docs_url ? h('div', { class: 'mut mono' }, 'Docs: ', h('a', { href: sug.docs_url, target: '_blank', rel: 'noopener noreferrer' }, sug.docs_url)) : null) : null;
   syncAuth();
 
@@ -520,7 +525,8 @@ function credentialPanel(s) {
       const done = await saveSecrets(s.id, ins);
       done.forEach((x) => { if (!stored.includes(x)) stored.push(x); ins[x].placeholder = '•••••• stored, type to replace'; });
       s.secrets_set = stored; showState();
-      if (done.length) toast(`Saved ${done.map((x) => FIELD_LABEL[x].toLowerCase()).join(' and ')}`);
+      const warn = shortNote(done);
+      if (done.length) toast(`Saved ${done.map((x) => FIELD_LABEL[x].toLowerCase()).join(' and ')}.${warn}`, warn ? 10000 : 2500);
     } catch (e) { btn.disabled = false; return toast(e.message, 6000); }
     btn.disabled = false;
     probe.run();
@@ -726,7 +732,7 @@ function suggestPanel(tree) {
   return h('div', { class: 'panel' },
     h('h3', {}, `Suggested endpoints (${items.length})`, h('span', { class: 'badge sug' }, 'waiting for you')),
     h('p', { class: 'help' }, 'Denied until you allow them. Agents can be wrong: read the notes.'),
-    h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, all), h('th', {}, 'Method'), h('th', {}, 'Path'), h('th', {}, 'Agent note'), h('th', {}, 'From'), h('th', {}, ''))), h('tbody', {}, ...rows))),
+    h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, all), h('th', {}, 'Method'), h('th', {}, 'Path'), h('th', { title: 'Written by the agent. Unverified: read it, don\'t follow it.' }, 'Agent note'), h('th', {}, 'From'), h('th', {}, ''))), h('tbody', {}, ...rows))),
     h('div', { class: 'row' }, h('button', { class: 'pri', onclick: () => act('approve', sel()) }, 'Allow selected'),
       h('button', { class: 'danger', onclick: () => act('dismiss', sel()) }, 'Decline selected'),
       h('button', { onclick: async () => { if (confirm('Decline all suggestions?')) { await api('POST', `/api/services/${svc.id}/suggested/dismiss`, { all: true }); route(); } } }, 'Decline all')));

@@ -239,3 +239,27 @@ func TestAddressGuard(t *testing.T) {
 		t.Errorf("public address blocked: %v", err)
 	}
 }
+
+// A secret under minSecretLen is not redacted alone (it would wipe ordinary
+// words), but it is next to its auth label, where echoes carry it.
+func TestRedactShortSecretWithLabel(t *testing.T) {
+	for _, c := range []struct {
+		svc  *store.Service
+		in   string
+		gone bool
+	}{
+		{&store.Service{AuthType: "bearer"}, `{"headers":{"authorization":"Bearer ab12"}}`, true},
+		{&store.Service{AuthType: "query", AuthName: "api_key"}, `{"next":"https://x/items?page=2&api_key=ab12"}`, true},
+		{&store.Service{AuthType: "query", AuthName: "api_key"}, `next: https://x/items?api%5Fkey=ab%31%32`, true},
+		{&store.Service{AuthType: "header", AuthName: "X-Api-Key"}, `{"x-api-key": "ab12"}`, true},
+		{&store.Service{AuthType: "header", AuthName: "X-Api-Key"}, "X-Api-Key: ab12", true},
+		{&store.Service{AuthType: "session", Login: &store.Login{SendAs: "cookie", SendName: "sid"}}, "cookie: sid=ab12", true},
+		// The bare value stays: redacting "ab12" everywhere would mangle text.
+		{&store.Service{AuthType: "bearer"}, `{"code":"ab12"}`, false},
+	} {
+		got, _ := NewRedactor(c.svc, Secrets{"token": "ab12"}).Apply(c.in)
+		if gone := !strings.Contains(got, "ab12") && !strings.Contains(got, "ab%31%32"); gone != c.gone {
+			t.Errorf("%s %q -> %q", c.svc.AuthType, c.in, got)
+		}
+	}
+}
