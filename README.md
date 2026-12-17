@@ -27,6 +27,9 @@
   <a href="llms.txt">llms.txt</a>
 </p>
 
+> [!TIP]
+> **AI agent setting this up for someone?** Read [For AI agents](site/src/content/docs/agents/for-agents.md) first. Your user signs in and adds the MCP; you do the rest.
+
 <p align="center"><img src="docs/screenshots/service.webp" alt="A service in sparekey: endpoints an agent suggested wait for approval above the rules tree" width="100%"></p>
 
 > [!WARNING]
@@ -150,11 +153,11 @@ MCP tools over Streamable HTTP (stateless, JSON responses):
 | `http_get` | reads: `service`, `path`, optional `query`, `headers` → status, safe headers, body. Marked read-only, so clients such as ChatGPT don't ask before each call. |
 | `http_write` | changes data: `service`, `method` (POST, PUT, PATCH, DELETE), `path`, optional `query`, `headers`, `body`. Marked as able to change data, so clients may ask you first. |
 | both | `pick` returns part of a JSON body (`data.0:10.name`, or several fields as a table: `data.{id,attributes.name}`; `*` flattens nested lists into one row each: `items.*.lines.*.{sku,qty}`). `tidy` shortens decimal strings and midnight datetimes. |
-| `suggest_paths` | proposes endpoints the API has but you have not allowed yet. They land in the UI for you to allow or decline, one by one. Each can say its `purpose` (what the agent needs it for); an allowed path keeps it on the rule, shown on hover in Rules. |
-| `suggest_service` | proposes an API you have not set up yet: name, base URL, auth type and the endpoints it needs. You create it in the UI and add the credential there; the agent never sends or sees one. `wait` (up to 25 s) waits for you. |
+| `suggest_paths` | proposes endpoints the API has but you have not allowed yet. They land in the UI for you to allow or decline, one by one. Each can say its `purpose` (what the agent needs it for); an allowed path keeps it on the rule, shown on hover in Rules. Each gets **Allow**, **Ask** (each call waits for your OK; highlighted for POST, PUT, PATCH, DELETE) or **Decline**. |
+| `suggest_service` | proposes an API you have not set up yet: name, base URL, auth type, the endpoints it needs, and where you get the key (`key_help`, `key_url`, shown next to the key box). You create it in the UI and add the credential there; the agent never sends or sees one. `wait` (up to 25 s) waits for you. |
 | `upload_url` | for agents with a shell: a one-time URL to send a local file to sparekey (`curl -T model.stl <url>`). Gives a file id. |
 
-With `SPAREKEY_PUBLIC_URL` set, both suggest tools answer with a `review_url` to the page in the admin UI where you review the proposal; the agent shows it to you. Opening it changes nothing: you approve with a button press while signed in.
+With `SPAREKEY_PUBLIC_URL` set, both suggest tools answer with a `review_url` to the page in the admin UI where you review the proposal, and a call held by an ask rule comes with an `approval_url`; the agent shows them to you. Opening one changes nothing: you approve with a button press while signed in.
 
 A denied call returns an error and shows up in the UI as an orange "tried" cell you can allow with one click.
 

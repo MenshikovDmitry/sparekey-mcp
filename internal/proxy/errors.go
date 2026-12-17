@@ -55,8 +55,12 @@ func classify(err error, timeout time.Duration, red *Redactor) *UpstreamError {
 	var rh tls.RecordHeaderError
 	var ne net.Error
 	switch {
+	case errors.As(err, &ba) && strings.Contains(ba.msg, "(loopback)"):
+		return ue("blocked_address", "The base URL points at localhost, which is sparekey's own machine and always blocked. Propose the service again with the app's network address (its LAN IP or host name) under a new name; retrying won't help.", false)
+	case errors.As(err, &ba) && strings.Contains(ba.msg, "is private"):
+		return ue("blocked_address", "The API is on a private (LAN) address and this service doesn't allow those. The user can tick 'private/LAN address' in the service's settings; retrying won't help.", false)
 	case errors.As(err, &ba):
-		return ue("blocked_address", "sparekey blocks the API's address (loopback, link-local/metadata, or a private address the service is not set to allow). The user can change this in the service settings; retrying won't help.", false)
+		return ue("blocked_address", "sparekey never calls this address (link-local or cloud metadata); retrying won't help.", false)
 	case errors.Is(err, context.Canceled):
 		return ue("cancelled", "The call was cancelled before the API answered.", true)
 	case errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()):

@@ -1,34 +1,74 @@
 'use strict';
 // sparekey service worker: shows push notifications for calls waiting for
 // approval (and new suggestions, if chosen). It caches nothing.
+//
+// A "needs approval" notification has buttons where the browser supports
+// them (Chrome, Edge, Firefox 152+; Safari shows a plain notification):
+// Allow approves on the spot with this browser's sign-in, Open opens that
+// request's page. Allow is offered only when the notification shows the
+// whole call (no query or body, path not cut off).
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+
+const APPROVAL = /^ap_[a-z0-9]+$/;
 
 self.addEventListener('push', (e) => {
   let n = {};
   try { n = e.data ? e.data.json() : {}; } catch { n = { title: 'sparekey', body: e.data ? e.data.text() : '' }; }
   const url = typeof n.url === 'string' && n.url.startsWith('/') && !n.url.startsWith('//') ? n.url : '/';
-  e.waitUntil(self.registration.showNotification(String(n.title || 'sparekey').slice(0, 120), {
+  const approval = typeof n.approval === 'string' && APPROVAL.test(n.approval) ? n.approval : '';
+  const opts = {
     body: String(n.body || '').slice(0, 300),
     tag: String(n.tag || 'sparekey'),
     renotify: true,
     icon: 'favicon.svg',
-    data: { url },
-  }));
+    data: { url, approval },
+  };
+  if (approval) {
+    // Stay on screen until answered (Chrome and Edge; Firefox on Windows).
+    opts.requireInteraction = true;
+    opts.actions = n.whole === true
+      ? [{ action: 'allow', title: 'Allow' }, { action: 'open', title: 'Open' }]
+      : [{ action: 'open', title: 'Open' }];
+  }
+  e.waitUntil(self.registration.showNotification(String(n.title || 'sparekey').slice(0, 120), opts));
 });
+
+async function openPage(url) {
+  const href = new URL(url || '/', self.registration.scope).href;
+  const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  for (const w of wins) {
+    if (new URL(w.url).origin === self.location.origin) {
+      await w.focus();
+      if ('navigate' in w) await w.navigate(href).catch(() => {});
+      return;
+    }
+  }
+  await self.clients.openWindow(href);
+}
+
+// allow approves the call with this browser's sign-in. If that fails
+// (signed out, session expired, already decided, offline), it opens the
+// request's page instead, where the user sees why.
+async function allow(note) {
+  const { approval, url } = note.data || {};
+  try {
+    const r = await fetch(new URL(`/api/approvals/${approval}/approve`, self.registration.scope), {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}',
+    });
+    if (r.ok) {
+      await self.registration.showNotification('Approved', {
+        body: note.body, tag: note.tag, icon: 'favicon.svg', data: { url: '/#/approvals' },
+      });
+      return;
+    }
+  } catch { /* fall through and open the page */ }
+  await openPage(url);
+}
 
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
-  const url = new URL(e.notification.data?.url || '/', self.registration.scope).href;
-  e.waitUntil((async () => {
-    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    for (const w of wins) {
-      if (new URL(w.url).origin === self.location.origin) {
-        await w.focus();
-        if ('navigate' in w) await w.navigate(url).catch(() => {});
-        return;
-      }
-    }
-    await self.clients.openWindow(url);
-  })());
+  const d = e.notification.data || {};
+  if (e.action === 'allow' && d.approval) e.waitUntil(allow(e.notification));
+  else e.waitUntil(openPage(d.url));
 });

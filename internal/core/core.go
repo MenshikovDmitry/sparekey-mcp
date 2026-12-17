@@ -27,6 +27,9 @@ type Engine struct {
 	// Notify, if set, tells a user about a call waiting for approval or a
 	// new suggestion (browser push). It runs on its own goroutine.
 	Notify func(owner string, n Note)
+	// AdminURL is the admin UI as browsers see it; "" leaves links to it
+	// out of agent answers.
+	AdminURL string
 
 	appr approvals
 }
@@ -83,6 +86,14 @@ func LimitOf(ctx context.Context) Limit {
 func ReadMethod(m string) bool {
 	m = strings.ToUpper(m)
 	return m == "GET" || m == "HEAD"
+}
+
+// link is a page of the admin UI as the user's browser reaches it, or "".
+func (e *Engine) link(page string) string {
+	if e.AdminURL == "" {
+		return ""
+	}
+	return strings.TrimRight(e.AdminURL, "/") + page
 }
 
 // Service finds a service of ctx's owner by name or id, as the agent key on
@@ -177,6 +188,16 @@ func (d *decider) decide(m, p string) (*rules.Rule, bool) {
 		return kr, false
 	}
 	return r, false
+}
+
+// isKeyRule reports whether r is one of the key's own rules.
+func (d *decider) isKeyRule(r *rules.Rule) bool {
+	for i := range d.key {
+		if r == &d.key[i] {
+			return true
+		}
+	}
+	return false
 }
 
 func (d *decider) allowed(m, p string) bool {
@@ -436,22 +457,31 @@ func (e *Engine) Call(ctx context.Context, agent string, in CallInput) (*proxy.R
 		if sec, err := e.secrets(svc); err == nil {
 			scrub = proxy.NewRedactor(svc, sec).Func()
 		}
+		full, fullCut := bodyView(body, in.RawBody != nil, scrub)
 		preview := bodyPreview(body, in.RawBody != nil, scrub)
+		fromKey := dc.isKeyRule(r)
 		res := e.ask(owner, cl, fingerprint(owner, cl, svc.ID, m, p, q, in.Headers, body), func() *Approval {
-			return &Approval{Agent: agent, Service: svc.Name, Method: m, Path: p, Query: a.Query, Body: preview, Rule: r.Method + " " + r.Pattern}
+			x := &Approval{Agent: agent, Service: svc.Name, Method: m, Path: p, Query: a.Query, Body: preview, Rule: r.Method + " " + r.Pattern,
+				Truncated: fullCut || preview != full, FullCut: fullCut, CanAlways: !fromKey && rules.Literal(p), svcID: svc.ID}
+			if preview != full {
+				x.BodyFull = full
+			}
+			return x
 		})
 		switch {
 		case res.err != nil:
 			return fail("deny", res.err)
 		case res.pending != nil:
 			x := res.pending
-			pa := &PendingApproval{ID: x.ID, State: x.State, Expires: time.UnixMilli(x.Expires),
-				Msg: fmt.Sprintf("sparekey: %s %s on %s needs the user's approval each time. It is waiting as %s until %s. Call check_approval with this id (it can wait for the answer); once approved, send the exact same call again within %d minutes.",
+			pa := &PendingApproval{ID: x.ID, State: x.State, Expires: time.UnixMilli(x.Expires), URL: e.link("/#/approvals/" + x.ID),
+				Msg: fmt.Sprintf("sparekey: %s %s on %s needs the user's approval each time. It is waiting as %s until %s. Ask the user to approve it (send them approval_url if given), then call check_approval with this id (it can wait for the answer); once approved, send the exact same call again within %d minutes.",
 					m, p, svc.Name, x.ID, time.UnixMilli(x.Expires).UTC().Format("15:04 UTC"), int(AskUseWithin/time.Minute))}
 			if !res.fresh {
 				return nil, pa
 			}
-			e.notify(owner, Note{Kind: "approval", Title: "Approve " + m + " on " + svc.Name + "?", Body: agent + " wants to call " + m + " " + p, Tag: x.ID, URL: "/#/approvals"})
+			nb := agent + " wants to call " + m + " " + p
+			whole := a.Query == "" && len(body) == 0 && len([]rune(nb)) <= NoteBodyMax
+			e.notify(owner, Note{Kind: "approval", Title: "Approve " + m + " on " + svc.Name + "?", Body: nb, Tag: x.ID, URL: "/#/approvals/" + x.ID, Approval: x.ID, Whole: whole})
 			return fail("ask", pa)
 		}
 		approved = true

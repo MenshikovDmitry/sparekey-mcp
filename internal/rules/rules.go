@@ -161,6 +161,20 @@ func ValidatePattern(p string) error {
 	return nil
 }
 
+// Literal reports whether a canonical path can be a rule pattern that
+// matches only itself: every segment is literal.
+func Literal(p string) bool {
+	if ValidatePattern(p) != nil {
+		return false
+	}
+	for _, s := range Segments(p) {
+		if segKind(s) != kLit {
+			return false
+		}
+	}
+	return true
+}
+
 const (
 	kGlob  = 1
 	kParam = 2

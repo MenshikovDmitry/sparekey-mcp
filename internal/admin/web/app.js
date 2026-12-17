@@ -268,7 +268,7 @@ async function route() {
     if (page === 'service') await viewService(id);
     else if (page === 'proposal') await viewProposal(id);
     else if (page === 'access') await viewAccess();
-    else if (page === 'approvals') await viewApprovals();
+    else if (page === 'approvals') await viewApprovals(id);
     else if (page === 'audit') await viewAudit();
     else if (page === 'usage') await viewUsage();
     else if (page === 'users') await viewUsers();
@@ -284,7 +284,7 @@ document.addEventListener('DOMContentLoaded', () => {
     pollApprovals();
     const back = sessionStorage.getItem('kh_return');
     sessionStorage.removeItem('kh_return');
-    if (back && back.length < 200 && (/^#\/(service|proposal)\/[A-Za-z0-9]+$/.test(back) || back === '#/approvals') && location.hash.length < 3) location.hash = back; else route();
+    if (back && back.length < 200 && (/^#\/(service|proposal)\/[A-Za-z0-9]+$/.test(back) || /^#\/approvals(\/ap_[a-z0-9]+)?$/.test(back)) && location.hash.length < 3) location.hash = back; else route();
   }).catch(() => {});
 });
 
@@ -315,7 +315,13 @@ async function viewServices() {
 // Review opens the usual form, prefilled, and the agent never sees a secret.
 async function proposalsPanel() {
   const list = await api('GET', '/api/service-suggestions').catch(() => []);
-  if (!list.length) return null;
+  const declined = await api('GET', '/api/service-suggestions/declined').catch(() => []);
+  const again = async (x) => {
+    try { await api('POST', `/api/service-suggestions/${x.id}/restore`, {}); location.hash = '#/proposal/' + x.id; } catch (e) { toast(e.message, 5000); }
+  };
+  const declinedLine = declined.length ? h('div', { class: 'row mut' }, 'Declined recently: ',
+    ...declined.map((x) => h('span', {}, h('b', {}, x.name), ' ', h('button', { class: 'sm', 'aria-label': `Review ${x.name} again`, onclick: () => again(x) }, 'Review again')))) : null;
+  if (!list.length) return declinedLine ? h('div', { class: 'panel' }, declinedLine) : null;
   const row = (x) => {
     const review = () => { sessionStorage.setItem('kh_sug', JSON.stringify(x)); location.hash = '#/service/new'; };
     const decline = async () => { try { await api('POST', `/api/service-suggestions/${x.id}/decline`, {}); toast(`Declined ${x.name}`); route(); } catch (e) { toast(e.message, 5000); } };
@@ -332,7 +338,7 @@ async function proposalsPanel() {
       x.docs_url ? h('div', { class: 'mut mono' }, 'Docs: ' + x.docs_url) : null);
   };
   return h('div', { class: 'panel' }, h('h3', { style: 'margin-top:0' }, 'Proposed by your agents'),
-    h('p', { class: 'mut' }, 'An agent asked for these APIs. Nothing is set up until you review one and add its credential.'), ...list.map(row));
+    h('p', { class: 'mut' }, 'An agent asked for these APIs. Nothing is set up until you review one and add its credential.'), ...list.map(row), declinedLine);
 }
 
 // A review link from an agent: open the prefilled new-service form. Opening
@@ -524,10 +530,15 @@ async function viewService(id) {
         h('label', { title: 'agents may name a web address as the file to send; sparekey downloads it without credentials' }, f.file_urls, ' agents may send files from URLs'),
         f.file_types),
       h('label', {}, 'Private CA'), f.ca_pem)), 'advanced');
+  // Where the agent says the key comes from, next to the box it goes in.
+  const keyHelp = sug && (st.key_help || st.key_url) ? h('div', { style: 'display:contents' }, h('span'),
+    h('div', { class: 'keyhelp' }, h('b', {}, 'Where to get it: '), st.key_help || '',
+      st.key_url ? [st.key_help ? ' ' : '', h('a', { href: st.key_url, target: '_blank', rel: 'noopener noreferrer' }, `Open it on ${hostOf(st.key_url)}`)] : null,
+      h('span', { class: 'mut' }, ' (the agent\'s words: check the link goes to your app)'))) : null;
   const basics = h('div', { class: 'grid' },
     h('label', {}, 'API base URL'), h('div', {}, f.base_url, hostLine),
     h('label', {}, 'Auth'), f.auth_type,
-    authNameRow, tokenRow, loginPathRow, credBox, foreignRow,
+    authNameRow, tokenRow, loginPathRow, credBox, keyHelp, foreignRow,
     h('label', {}, 'Name'), h('div', { class: 'row', style: 'margin:0' }, f.name, h('span', { class: 'mut' }, 'what the agent calls it')),
     h('label', {}, 'What is it?'), f.description);
 
@@ -542,6 +553,9 @@ async function viewService(id) {
     if (sug) {
       try { const a = await api('POST', `/api/service-suggestions/${sug.id}/accept`, { service_id: out.id, grant_key: grant.checked }); if (a.paths) toast(`${a.paths} proposed paths are waiting for your review.${warn}`, warn ? 10000 : 4000); }
       catch (e) { toast('Service saved, but the proposal was not closed: ' + e.message, 6000); }
+      // The agent's spec, so search lists every endpoint. Only reads the spec; allows nothing.
+      const spec = (sug.settings || {}).spec_url;
+      if (spec) { try { await api('POST', `/api/services/${out.id}/spec`, { url: spec }); } catch (e) { toast('Service saved, but its API spec was not imported: ' + e.message, 8000); } }
     }
     sessionStorage.setItem('kh_autoprobe', out.id);
     location.hash = '#/service/' + out.id;
@@ -575,7 +589,7 @@ async function viewService(id) {
   $('#main').replaceChildren(...[
     h('div', { class: 'row' }, h('a', { href: '#/services' }, '← Services')),
     h('div', { class: 'head', style: 'margin-bottom:4px' }, h('h2', {}, s.name), h('span', { class: 'url mono mut' }, s.base_url)),
-    ok ? null : credential, nextStepPanel(tree), suggestPanel(tree), rulesPanel(tree), ok ? credential : null,
+    ok ? null : credential, nextStepPanel(tree), suggestPanel(tree), declinedPanel(tree), rulesPanel(tree), ok ? credential : null,
     h('div', { class: 'sects' }, settings, keyPanel(s), specPanel(s))].filter(Boolean));
 }
 
@@ -776,22 +790,42 @@ function nextStepPanel(tree) {
 }
 
 // ---------- agent-suggested endpoints ----------
+// Paths declined in the last 7 days: agents can't suggest them again, so the
+// user can change their mind here. Changes come back as ask.
+function declinedPanel(tree) {
+  const items = tree.declined || [];
+  if (!items.length) return h('div');
+  const svc = tree.service;
+  const allow = async (x) => {
+    try { const r = await api('POST', `/api/services/${svc.id}/declined/allow`, { method: x.method, path: x.path });
+      toast(`${x.method} ${x.path} allowed${r.effect === 'ask' ? ' (asks you first)' : ''}`); route(); } catch (e) { toast(e.message, 5000); }
+  };
+  return h('details', { class: 'panel' },
+    h('summary', {}, `Declined recently (${items.length})`),
+    h('p', { class: 'help' }, 'Agents can\'t suggest these again for 7 days. Changed your mind? Allow one here: changes ask you first.'),
+    h('table', {}, h('tbody', {}, ...items.map((x) => h('tr', {},
+      h('td', {}, x.method), h('td', { class: 'mono' }, x.path),
+      h('td', { class: 'acts' }, h('button', { class: 'sm good', 'aria-label': `Allow ${x.method} ${x.path} again`, onclick: () => allow(x) }, 'Allow again')))))));
+}
+
 function suggestPanel(tree) {
   const items = tree.suggested || [];
   if (!items.length) return h('div');
   const svc = tree.service;
   const picked = new Set();
   const key = (x) => x.method + ' ' + x.path;
-  const act = async (what, list, keyOnly) => {
+  // Each row has Allow, Ask (each call waits for the user's OK) and
+  // Decline. Ask is the highlighted choice for changes, Allow for reads.
+  const isRead = (x) => x.method === 'GET' || x.method === 'HEAD';
+  const act = async (what, list, effect, keyOnly) => {
     if (!list.length) return toast('Tick some endpoints first');
-    if (what === 'approve') {
-      const del = list.filter((x) => x.method === 'DELETE').length, wr = list.filter((x) => !['GET', 'DELETE'].includes(x.method)).length;
-      if ((del || wr) && !confirm(`Allow ${list.length} endpoints? ${wr} can change data${del ? ` and ${del} can delete` : ''}.`)) return;
-    }
-    await api('POST', `/api/services/${svc.id}/suggested/${what}`, { items: list.map((x) => ({ method: x.method, path: x.path })), key_only: !!keyOnly });
-    toast(`${list.length} ${what === 'approve' ? (keyOnly ? 'allowed for its key' : 'allowed') : 'declined'}`); route();
+    const writes = list.filter((x) => !isRead(x)).length;
+    if (what === 'approve' && effect === 'allow' && !keyOnly && list.length > 1 && writes && !confirm(`Allow ${list.length} endpoints with no question each time? ${writes} can change or delete data. Ask selected makes those wait for your OK.`)) return;
+    await api('POST', `/api/services/${svc.id}/suggested/${what}`, { items: list.map((x) => ({ method: x.method, path: x.path })), key_only: !!keyOnly, effect: keyOnly ? undefined : effect });
+    toast(`${list.length} ${what === 'dismiss' ? 'declined' : keyOnly ? 'allowed for its key' : effect === 'ask' ? 'set to ask you each time' : 'allowed'}`); route();
   };
   const sel = () => items.filter((x) => picked.has(key(x)));
+  const anyWrite = items.some((x) => !isRead(x));
   const boxes = [];
   const rows = items.map((x) => {
     const b = h('input', { type: 'checkbox', onchange: (e) => { e.target.checked ? picked.add(key(x)) : picked.delete(key(x)); } });
@@ -800,16 +834,20 @@ function suggestPanel(tree) {
     return h('tr', {}, h('td', {}, b), h('td', {}, h('span', { class: methClass(x.method) }, x.method)), path,
       h('td', {}, x.purpose ? h('div', {}, x.purpose) : null, x.note ? h('div', { class: x.purpose ? 'mut' : '' }, x.purpose ? 'Does: ' + x.note : x.note) : null,
         !x.purpose && !x.note ? h('span', { class: 'mut' }, '(the agent didn\'t say)') : null), h('td', { class: 'mut' }, x.key_name || x.agent),
-      h('td', { class: 'acts' }, h('button', { class: 'sm good', 'aria-label': `Allow ${x.method} ${x.path}`, onclick: () => act('approve', [x]) }, 'Allow'),
-        x.key_only ? h('button', { class: 'sm', title: 'the service rules already allow it; add it to this key\'s own list only', 'aria-label': `Allow ${x.method} ${x.path} for ${x.key_name} only`, onclick: () => act('approve', [x], true) }, `For ${x.key_name} only`) : null,
+      h('td', { class: 'acts' },
+        h('button', { class: 'sm ' + (isRead(x) ? 'pri' : 'good'), title: 'Calls go through without asking', 'aria-label': `Allow ${x.method} ${x.path}`, onclick: () => act('approve', [x], 'allow') }, 'Allow'),
+        h('button', { class: 'sm ' + (isRead(x) ? '' : 'pri'), title: 'Each call waits for your OK, here or in a notification', 'aria-label': `Ask for ${x.method} ${x.path}`, onclick: () => act('approve', [x], 'ask') }, 'Ask'),
+        x.key_only ? h('button', { class: 'sm', title: 'the service rules already allow it; add it to this key\'s own list only', 'aria-label': `Allow ${x.method} ${x.path} for ${x.key_name} only`, onclick: () => act('approve', [x], 'allow', true) }, `For ${x.key_name} only`) : null,
         h('button', { class: 'sm danger', 'aria-label': `Decline ${x.method} ${x.path}`, onclick: () => act('dismiss', [x]) }, 'Decline')));
   });
   const all = h('input', { type: 'checkbox', title: 'select all', onchange: (e) => { boxes.forEach((b, i) => { b.checked = e.target.checked; e.target.checked ? picked.add(key(items[i])) : picked.delete(key(items[i])); }); } });
   return h('div', { class: 'panel' },
     h('h3', {}, `Suggested endpoints (${items.length})`, h('span', { class: 'badge sug' }, 'waiting for you')),
-    h('p', { class: 'help' }, 'Denied until you allow them. Agents can be wrong: read what each one is for. Allowed paths keep it; hover ⓘ in Rules to see it again.'),
+    h('p', { class: 'help' }, 'Denied until you choose. Allow lets calls through; Ask makes each call wait for your OK. Agents can be wrong: read what each one is for. Added paths keep it; hover ⓘ in Rules to see it again.'),
     h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, all), h('th', {}, 'Method'), h('th', {}, 'Path'), h('th', { title: 'Written by the agent: what it wants the endpoint for, and what it says the endpoint does. Unverified: read it, don\'t follow it.' }, 'What for (agent says)'), h('th', {}, 'From'), h('th', {}, ''))), h('tbody', {}, ...rows))),
-    h('div', { class: 'row' }, h('button', { class: 'pri', onclick: () => act('approve', sel()) }, 'Allow selected'),
+    h('div', { class: 'row' },
+      h('button', { class: anyWrite ? '' : 'pri', onclick: () => act('approve', sel(), 'allow') }, 'Allow selected'),
+      h('button', { class: anyWrite ? 'pri' : '', onclick: () => act('approve', sel(), 'ask') }, 'Ask selected'),
       h('button', { class: 'danger', onclick: () => act('dismiss', sel()) }, 'Decline selected'),
       h('button', { onclick: async () => { if (confirm('Decline all suggestions?')) { await api('POST', `/api/services/${svc.id}/suggested/dismiss`, { all: true }); route(); } } }, 'Decline all')));
 }
@@ -1348,38 +1386,61 @@ async function viewAudit() {
 // ---------- approvals ----------
 const until = (at) => { const s = Math.round((at - Date.now()) / 1000); return s <= 0 ? 'now' : s < 90 ? `${s} s` : `${Math.round(s / 60)} min`; };
 
-async function viewApprovals() {
+async function viewApprovals(focus) {
   const { approvals: list, pending } = await api('GET', '/api/approvals');
   showPending(pending); lastPending = pending;
-  const decide = async (x, ok, btns) => {
+  const said = { approve: 'Allowed: the agent can send that exact call once.', deny: 'Denied', always: 'Allowed, and from now on this call needs no approval.' };
+  const decide = async (x, what, btns) => {
     btns.forEach((b) => { b.disabled = true; });
     try {
-      await api('POST', `/api/approvals/${x.id}/${ok ? 'approve' : 'deny'}`, {});
-      toast(ok ? 'Approved: the agent can send that exact call once.' : 'Denied');
+      await api('POST', `/api/approvals/${x.id}/${what}`, {});
+      toast(said[what]);
     } catch (e) { toast(e.message, 5000); }
+    if (focus) history.replaceState(null, '', '#/approvals');
     route();
   };
+  const bodyView = (x) => {
+    if (!x.body) return h('p', { class: 'mut' }, 'No body.');
+    const pre = h('pre', { class: 'mono', 'aria-label': 'Request body' }, x.body);
+    if (!x.truncated) return pre;
+    const note = x.full_cut ? 'Very long body: showing the first 4000 bytes.' : '';
+    let full = false;
+    const more = x.body_full ? h('button', { class: 'sm', onclick: () => {
+      full = !full; pre.textContent = full ? x.body_full : x.body; more.textContent = full ? 'Show less' : 'Show all';
+    } }, 'Show all') : null;
+    return h('div', {}, h('div', { class: 'row' }, h('span', { class: 'chip warn', title: 'The body is longer than shown here' }, 'truncated'), more,
+      note ? h('span', { class: 'mut', style: 'font-size:var(--fs-xs)' }, note) : null), pre);
+  };
   const card = (x) => {
-    const yes = h('button', { class: 'pri' }, 'Approve');
+    const yes = h('button', { class: 'pri' }, 'Allow');
     const no = h('button', { class: 'danger' }, 'Deny');
-    yes.addEventListener('click', () => decide(x, true, [yes, no]));
-    no.addEventListener('click', () => decide(x, false, [yes, no]));
-    return h('div', { class: 'panel appr' },
+    const always = x.can_always ? h('button', { title: `Allow and add a rule: ${x.method} ${x.path} goes through without asking from now on` }, 'Always allow') : null;
+    const btns = [yes, no, always].filter(Boolean);
+    yes.addEventListener('click', () => decide(x, 'approve', btns));
+    no.addEventListener('click', () => decide(x, 'deny', btns));
+    always?.addEventListener('click', () => decide(x, 'always', btns));
+    return h('div', { class: 'panel appr' + (x.id === focus ? ' focus' : ''), id: 'appr-' + x.id },
       h('div', { class: 'what' }, h('b', {}, x.method), ' ', x.path, x.query ? h('span', { class: 'mut' }, '?' + x.query) : null),
       h('dl', {},
         h('dt', {}, 'Service'), h('dd', {}, x.service),
         h('dt', {}, 'Agent'), h('dd', {}, x.agent),
         h('dt', {}, 'Rule'), h('dd', { class: 'mono' }, x.rule),
         h('dt', {}, 'Waits'), h('dd', { title: fmtTime(x.expires) }, 'for ' + until(x.expires) + ' more')),
-      x.body ? h('pre', { class: 'mono', 'aria-label': 'Request body preview' }, x.body) : h('p', { class: 'mut' }, 'No body.'),
-      h('div', { class: 'row' }, yes, no, h('span', { class: 'mut', style: 'font-size:var(--fs-xs)' }, 'Approving lets this exact call through once. The agent sends it again within 10 minutes.')));
+      bodyView(x),
+      h('div', { class: 'row' }, ...btns, h('span', { class: 'mut', style: 'font-size:var(--fs-xs)' },
+        'Allow lets this exact call through once; the agent sends it again within 10 minutes.' + (always ? ' Always allow also adds a rule, so ' + x.method + ' ' + x.path + ' stops asking.' : ''))));
   };
-  const open = list.filter((x) => x.state === 'pending');
+  // A link to one request (from a notification or an agent) puts it first.
+  const open = list.filter((x) => x.state === 'pending').sort((a, b) => (b.id === focus) - (a.id === focus));
   const done = list.filter((x) => x.state !== 'pending');
   const stateCls = { approved: 'ok', used: 'ok', denied: 'bad', expired: 'mut' };
+  const gone = focus && !open.some((x) => x.id === focus) ? list.find((x) => x.id === focus) : null;
+  const goneSaid = { approved: 'was already allowed', used: 'was already allowed and sent', denied: 'was already denied', expired: 'expired before anyone answered' };
   $('#main').replaceChildren(...[
     h('div', { class: 'head' }, h('h2', {}, 'Approvals'), h('span', { class: 'sp' }), h('button', { onclick: route }, 'Refresh')),
     h('p', { class: 'help' }, 'Calls that match an "ask" rule wait here for you. Nothing is sent until you approve, and a call nobody answers expires after 15 minutes.'),
+    focus && !open.some((x) => x.id === focus) ? h('div', { class: 'panel' }, h('p', { class: 'mut', style: 'margin:0' },
+      gone ? `That request (${gone.method} ${gone.path}) ${goneSaid[gone.state] || gone.state}.` : 'That request is no longer here: it was answered or it expired.')) : null,
     ...(open.length ? open.map(card) : [h('div', { class: 'panel' }, h('p', { class: 'mut', style: 'margin:0' }, 'Nothing is waiting for you.'))]),
     await pushPanel(),
     done.length ? h('div', { class: 'panel scroll' }, h('h3', {}, 'Recent'),
@@ -1389,6 +1450,7 @@ async function viewApprovals() {
           h('td', { class: 'mono' }, x.method + ' ' + x.path),
           h('td', {}, x.service), h('td', {}, x.agent),
           h('td', { class: stateCls[x.state] || '' }, x.state === 'used' ? 'approved, sent' : x.state)))))) : null].filter(Boolean));
+  if (focus) document.getElementById('appr-' + focus)?.scrollIntoView({ block: 'center' });
 }
 
 // ---------- browser notifications ----------

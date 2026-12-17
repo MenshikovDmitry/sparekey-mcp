@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/url"
 	"regexp"
 	"strings"
@@ -166,7 +167,7 @@ func (e *Engine) Suggest(ctx context.Context, agent string, in SuggestInput) (*S
 			continue
 		}
 		if declined[m+" "+p] {
-			res.Skipped = append(res.Skipped, SuggestSkip{m, p, "the user declined this recently; ask them directly if you really need it"})
+			res.Skipped = append(res.Skipped, SuggestSkip{m, p, "the user declined this recently; if you really need it, ask them: they can press Allow again under Declined recently on the service's page"})
 			continue
 		}
 		ok = append(ok, store.Suggested{Method: m, Path: p, Note: cleanNote(x.Note), Purpose: cleanNote(x.Purpose)})
@@ -189,7 +190,10 @@ func (e *Engine) Suggest(ctx context.Context, agent string, in SuggestInput) (*S
 	if full {
 		res.Skipped = append(res.Skipped, SuggestSkip{"", "", fmt.Sprintf("review queue for this service is full (%d); the user needs to review it first", store.MaxSuggested)})
 	}
-	res.Message = "Suggestions are not permissions. The user allows or declines each path separately in the sparekey UI; search shows what is still pending_user_review and what was declined_by_user (search with wait=25 to wait for the review). Do not call a path until search lists it."
+	res.Message = "Suggestions are not permissions. The user allows or declines each path in the sparekey UI. search shows what is still pending_user_review and what was declined_by_user; search with wait=25 waits for the review. Do not call a path until search lists it."
+	if res.Pending > 0 {
+		res.Message = "Suggestions are not permissions. Send the user review_url: they allow or decline each path there (writes are allowed as ask: each call then needs their OK). " + strings.TrimPrefix(res.Message, "Suggestions are not permissions. The user allows or declines each path in the sparekey UI. ")
+	}
 	first := ""
 	if len(ok) > 0 {
 		first = ok[0].Method + " " + ok[0].Path
@@ -216,7 +220,9 @@ type ServiceSuggestInput struct {
 	Login          *store.Login  `json:"login,omitempty" jsonschema:"session: how to log in. method, path (below base_url), body with {{username}} and {{password}} inside strings, body_type json|form, token_from json|cookie|header, token_key, send_as header|cookie|query, send_name, send_value (e.g. 'Bearer {{token}}')"`
 	Description    string        `json:"description,omitempty" jsonschema:"what the service is, in a few words"`
 	DocsURL        string        `json:"docs_url,omitempty" jsonschema:"link to the API docs or OpenAPI spec, if you know one"`
-	Note           string        `json:"note,omitempty" jsonschema:"anything that helps the user set it up, e.g. where to create a token or how its login works (max 200 characters)"`
+	Note           string        `json:"note,omitempty" jsonschema:"anything else that helps the user set it up, e.g. how its login works (max 200 characters)"`
+	KeyHelp        string        `json:"key_help,omitempty" jsonschema:"where the user gets the key, token or password, in plain steps for a non-technical person, e.g. 'In Gitea: your avatar > Settings > Applications > Generate Token, tick read and write for repository' (max 200 characters); shown next to the box they paste it into"`
+	KeyURL         string        `json:"key_url,omitempty" jsonschema:"the page in the app where the user creates that key, if you know it, e.g. https://git.example.com/user/settings/applications"`
 	Purpose        string        `json:"purpose,omitempty" jsonschema:"what you need this API for, in plain words for the person reviewing it, e.g. 'track my 3D print models and tag new uploads' (max 200 characters)"`
 	Paths          []SuggestItem `json:"paths,omitempty" jsonschema:"endpoints you need (max 50), as in suggest_paths"`
 	Wait           int           `json:"wait,omitempty" jsonschema:"seconds (max 25) to wait for the user to review it before answering"`
@@ -258,7 +264,11 @@ func (e *Engine) SuggestService(ctx context.Context, agent string, in ServiceSug
 		if ok, _ := e.Visible(ctx, svc); !ok {
 			return nil, &Denied{fmt.Sprintf("a service named %q already exists but this agent key can't use it; ask the user", name)}
 		}
-		return &ServiceSuggestResult{Name: name, Status: "created", Message: "This service exists; use it as usual (search shows what is allowed). Propose more endpoints with suggest_paths."}, nil
+		msg := "This service exists; use it as usual (search shows what is allowed). Propose more endpoints with suggest_paths."
+		if b := strings.TrimSpace(in.BaseURL); b != "" && strings.TrimRight(b, "/") != strings.TrimRight(svc.BaseURL, "/") {
+			msg = "This service exists with base URL " + svc.BaseURL + "; a proposal can't change it. Ask the user to change it in the service's settings, or propose a new service under another name."
+		}
+		return &ServiceSuggestResult{Name: name, Status: "created", Message: msg}, nil
 	}
 	if strings.TrimSpace(in.BaseURL) == "" {
 		st, id := e.S.SuggestedServiceStatus(owner, name)
@@ -267,7 +277,7 @@ func (e *Engine) SuggestService(ctx context.Context, agent string, in ServiceSug
 		case "pending":
 			res.Message = "Still waiting for the user's review. Show the user review_url (if given)."
 		case "declined":
-			res.Message = "The user declined a service with this name recently; ask them directly if you really need it."
+			res.Message = "The user declined a service with this name recently. If you really need it, ask them: they can press Review again next to it on the Services page."
 		default:
 			return nil, &Denied{fmt.Sprintf("no proposal named %q; to propose one, give base_url too", name)}
 		}
@@ -276,6 +286,9 @@ func (e *Engine) SuggestService(ctx context.Context, agent string, in ServiceSug
 	base, err := suggestURL(in.BaseURL, false)
 	if err != nil {
 		return nil, &Denied{"base_url " + err.Error() + " or ?query"}
+	}
+	if loopbackHost(base) && (e.P == nil || !e.P.AllowLoopback) {
+		return nil, &Denied{"base_url points at localhost, which from sparekey is its own machine and always blocked. Use the address the app has on the network: its LAN IP (e.g. 192.168.1.20) or host name. If the user only knows localhost, ask what computer the app runs on, or find its network address"}
 	}
 	docs := ""
 	if in.DocsURL != "" {
@@ -322,12 +335,13 @@ func (e *Engine) SuggestService(ctx context.Context, agent string, in ServiceSug
 	switch res.Status {
 	case "added":
 		res.Status, res.Paths = "pending", len(x.Paths)
-		e.notify(owner, Note{Kind: "suggestion", Title: agent + " proposes a new service", Body: name + " at " + base, Tag: "sugsvc-" + name, URL: "/#/services"})
-		res.Message = "Proposed. Nothing exists yet: show the user review_url (if given) so they can check the base URL, create the service and add its credential in the sparekey UI. To wait for that, call suggest_service with just the name and wait=25; list_services shows it once created."
+		e.notify(owner, Note{Kind: "suggestion", Title: agent + " proposes a new service", Body: name + " at " + base, Tag: "sugsvc-" + name, URL: "/#/proposal/" + x.ID})
+		res.Message = "Proposed; nothing exists yet. Send the user review_url and say where to get the key (your key_help): on that page they paste it and press Save and check. Next they press Allow or Ask on each of your paths (Ask: each call waits for their OK; it is the suggested choice for POST, PUT, PATCH, DELETE). Then call suggest_service with just the name and wait=25 until status is created."
+
 	case "pending":
 		res.Message = "A proposal with this name is already waiting for the user's review; it was left as it was. Show the user review_url (if given)."
 	case "declined":
-		res.Message = "The user declined a service with this name recently; ask them directly if you really need it."
+		res.Message = "The user declined a service with this name recently. If you really need it, ask them: they can press Review again next to it on the Services page."
 	case "full":
 		res.Message = fmt.Sprintf("The user has %d proposed services waiting for review; ask them to review those first.", store.MaxSuggestedServices)
 	}
@@ -339,7 +353,7 @@ func (e *Engine) SuggestService(ctx context.Context, agent string, in ServiceSug
 // fill in the user's form; the user sees them and saves the service.
 func suggestSettings(in ServiceSuggestInput, base, at string) (*store.SuggestedSettings, error) {
 	x := &store.SuggestedSettings{AuthName: strings.TrimSpace(in.AuthName), AuthPrefix: in.AuthPrefix, TokenScope: strings.TrimSpace(in.TokenScope),
-		TokenAuth: strings.ToLower(strings.TrimSpace(in.TokenAuth)), DefaultHeaders: in.DefaultHeaders, Login: in.Login}
+		TokenAuth: strings.ToLower(strings.TrimSpace(in.TokenAuth)), DefaultHeaders: in.DefaultHeaders, Login: in.Login, KeyHelp: cleanNote(in.KeyHelp)}
 	if len(x.AuthName) > 100 || len(x.AuthPrefix) > 40 || len(x.TokenScope) > 1000 {
 		return nil, &Denied{"auth_name, auth_prefix or token_scope is too long"}
 	}
@@ -363,6 +377,13 @@ func suggestSettings(in ServiceSuggestInput, base, at string) (*store.SuggestedS
 		t, _ := url.Parse(tu)
 		x.TokenURLForeign = b == nil || t == nil || !strings.EqualFold(b.Host, t.Host)
 	}
+	if in.KeyURL != "" {
+		ku, err := suggestURL(in.KeyURL, true)
+		if err != nil {
+			return nil, &Denied{"key_url " + err.Error()}
+		}
+		x.KeyURL = ku
+	}
 	if in.SpecURL != "" {
 		su, err := suggestURL(in.SpecURL, true)
 		if err != nil {
@@ -380,8 +401,23 @@ func suggestSettings(in ServiceSuggestInput, base, at string) (*store.SuggestedS
 		x.Login = probe.Login
 	}
 	if x.AuthName == "" && x.AuthPrefix == "" && x.TokenURL == "" && x.TokenScope == "" && x.TokenAuth == "" &&
-		len(x.DefaultHeaders) == 0 && x.SpecURL == "" && x.Login == nil {
+		len(x.DefaultHeaders) == 0 && x.SpecURL == "" && x.Login == nil && x.KeyHelp == "" && x.KeyURL == "" {
 		return nil, nil
 	}
 	return x, nil
+}
+
+// loopbackHost says whether rawURL points at localhost: from sparekey that
+// is sparekey's own machine or container, rarely what the user meant.
+func loopbackHost(rawURL string) bool {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	h := u.Hostname()
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
 }

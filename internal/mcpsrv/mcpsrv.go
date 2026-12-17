@@ -273,7 +273,7 @@ func browse(ops []core.AllowedOp, prefix, search string) (string, []core.Allowed
 
 func newServer(e *core.Engine, o Options, readOnly bool) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "sparekey", Version: Version}, &mcp.ServerOptions{
-		Instructions: "sparekey calls HTTP APIs the user has set up, with credentials you never see. Start with list_services, find endpoints with search, read with http_get and change data with http_write. If an endpoint you need is not allowed, propose it with suggest_paths, or a whole API with suggest_service; the user approves it in the sparekey UI. Output is compact: lists are tab-separated tables with a header row; columns identical in every row are listed once above as 'same in every row'; strings that look like numbers are quoted. In operations, params read name(in,req) and body{a*,b} lists body fields (* = required); only what the API spec declares is shown.",
+		Instructions: "sparekey calls HTTP APIs the user has set up, with credentials you never see. Start with list_services, find endpoints with search, read with http_get and change data with http_write. Setting sparekey up is your job, not the user's: never ask them to add a service, endpoint or rule by hand (they can if they want to; it's just not their job), and never ask for a key or password in chat. For a new API, look up its docs and propose it with suggest_service (with key_help and key_url: where they get the key); for a missing endpoint, propose it with suggest_paths. Then send the user the review_url: there they only paste the key or press Allow. Wait with wait=25 and carry on. Output is compact: lists are tab-separated tables with a header row; columns identical in every row are listed once above as 'same in every row'; strings that look like numbers are quoted. In operations, params read name(in,req) and body{a*,b} lists body fields (* = required); only what the API spec declares is shown.",
 	})
 	mcp.AddTool(s, &mcp.Tool{Name: "list_services", Title: "List services", Description: "List the APIs you can call and, per method, the paths you may use right now.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
@@ -307,7 +307,7 @@ func newServer(e *core.Engine, o Options, readOnly bool) *mcp.Server {
 			case len(waiting) > 0:
 				return text(obj{{"services", svcList}, {"proposed_waiting_for_user", strings.Join(waiting, ", ")}}), nil, nil
 			case len(svcList) == 0:
-				return text(obj{{"hint", "No services yet. If you know the API you need, propose it with suggest_service; the user sets it up in the sparekey UI."}}), nil, nil
+				return text(obj{{"hint", "No services yet. Ask the user which app they want you to use, then propose it with suggest_service and send them the review_url."}}), nil, nil
 			}
 			return text(obj{{"services", svcList}, {"note", "Paths are what this caller may use now. Each method shows up to 5; '+N more' means search (with method=) lists the rest."}}), nil, nil
 		}))
@@ -359,12 +359,16 @@ func newServer(e *core.Engine, o Options, readOnly bool) *mcp.Server {
 			if err != nil {
 				return callErr(err), nil, nil
 			}
-			if svc, _ := e.Service(ctx, in.Service); svc != nil && o.AdminURL != "" && res.Pending > 0 {
-				res.ReviewURL = o.AdminURL + "/#/service/" + svc.ID
+			if svc, _ := e.Service(ctx, in.Service); svc != nil && res.Pending > 0 {
+				if o.AdminURL != "" {
+					res.ReviewURL = o.AdminURL + "/#/service/" + svc.ID
+				} else {
+					res.Message += noLink
+				}
 			}
 			return text(res), nil, nil
 		}))
-	mcp.AddTool(s, &mcp.Tool{Name: "suggest_service", Title: "Propose a service", Description: "Propose an API the user hasn't set up yet, filled in as completely as you can so the user only has to paste the secret. Look the API up first (its docs online if you can, otherwise what you know) and give: base URL, auth_type and its settings (auth_name/auth_prefix for header or query keys; token_url, token_scope and token_auth for oauth2 client credentials; login for session logins), default_headers the API needs on every call (such as a vendor Accept type), spec_url if it publishes OpenAPI, the endpoints you need, and a purpose (what you need the API for, in plain words) on the service and on each endpoint. Never include a token, password or secret: the user types those in the sparekey UI (show them review_url).",
+	mcp.AddTool(s, &mcp.Tool{Name: "suggest_service", Title: "Propose a service", Description: "Propose an API the user hasn't set up yet, filled in as completely as you can so the user only has to paste the secret. Look the API up first (its docs online if you can, otherwise what you know) and give: base URL, auth_type and its settings (auth_name/auth_prefix for header or query keys; token_url, token_scope and token_auth for oauth2 client credentials; login for session logins), default_headers the API needs on every call (such as a vendor Accept type), spec_url if it publishes OpenAPI, the endpoints you need, and a purpose (what you need the API for, in plain words) on the service and on each endpoint. Say where the user gets the key in key_help and key_url. Never include a token, password or secret: the user pastes those in the sparekey UI (send them review_url).",
 		Annotations: &mcp.ToolAnnotations{IdempotentHint: true}},
 		safe(func(ctx context.Context, req *mcp.CallToolRequest, in core.ServiceSuggestInput) (*mcp.CallToolResult, any, error) {
 			res, err := e.SuggestService(ctx, agentName(req), in)
@@ -372,13 +376,21 @@ func newServer(e *core.Engine, o Options, readOnly bool) *mcp.Server {
 				return callErr(err), nil, nil
 			}
 			waitForService(ctx, e, res, in.Wait)
-			if res.Status == "pending" && o.AdminURL != "" {
-				res.ReviewURL = o.AdminURL + "/#/proposal/" + res.ID
+			if res.Status == "pending" {
+				if o.AdminURL != "" {
+					res.ReviewURL = o.AdminURL + "/#/proposal/" + res.ID
+				} else {
+					res.Message += noLink
+				}
 			}
 			return text(res), nil, nil
 		}))
 	return s
 }
+
+// noLink stands in for review_url when sparekey doesn't know its own
+// admin address (SPAREKEY_PUBLIC_URL unset).
+const noLink = " No review_url here (this sparekey doesn't know its own address): tell the user to open sparekey in their browser, where it waits on the Services page."
 
 // Options add OAuth to the /mcp handler. The zero value means agent keys only.
 type Options struct {

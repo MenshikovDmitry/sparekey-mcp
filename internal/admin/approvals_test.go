@@ -77,6 +77,24 @@ func TestExpiryApprovalsPushAPI(t *testing.T) {
 	if st, _ := r.do(boss, "POST", "/api/approvals/"+id+"/approve", `{}`); st != 409 {
 		t.Fatalf("decided twice: %d", st)
 	}
+	// Always allow: approves and adds an exact allow rule, owner only.
+	r.s.E.Call(ctx, "agent", core.CallInput{Service: "api", Method: "DELETE", Path: "/items/2"})
+	_, list = r.do(boss, "GET", "/api/approvals", "")
+	var id2 string
+	for _, x := range list["approvals"].([]any) {
+		if m := x.(map[string]any); m["state"] == "pending" {
+			id2 = m["id"].(string)
+		}
+	}
+	if st, _ := r.do(friend, "POST", "/api/approvals/"+id2+"/always", `{}`); st != 409 {
+		t.Fatalf("friend always-allowed: %d", st)
+	}
+	if st, out := r.do(boss, "POST", "/api/approvals/"+id2+"/always", `{}`); st != 200 || out["state"] != "approved" {
+		t.Fatalf("always: %d %v", st, out)
+	}
+	if rs, _ := r.s.E.S.Rules(sid); len(rs) != 2 || rs[1].Pattern != "/items/2" || rs[1].Effect != "allow" {
+		t.Fatalf("rules after always allow: %+v", rs)
+	}
 
 	// Push: off by default, then subscribe per user.
 	if _, ps := r.do(boss, "GET", "/api/push", ""); ps["enabled"] != false {

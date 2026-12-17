@@ -53,10 +53,14 @@ type Server struct {
 	OAuthEnabled     bool   // MCP clients can connect with OAuth (shows Connected apps)
 	OAuthReason      string // why OAuth is off, when it is
 	OAuthIssuer      string
-	OAuthCIMD        bool             // client metadata documents (claude.ai, ChatGPT) accepted
-	MCPURL           string           // public MCP endpoint, shown in the UI
-	Push             *push.Notifier   // browser notifications; nil when off
-	Proxies          clientip.Trusted // reverse proxies whose X-Forwarded-For is believed
+	OAuthCIMD        bool   // client metadata documents (claude.ai, ChatGPT) accepted
+	MCPURL           string // public MCP endpoint, shown in the UI
+	// Setup, if set, serves the MCP listener's /setup and /setup.json here
+	// too, so an agent given only the address the user signs in at finds
+	// the MCP URL.
+	Setup   http.Handler
+	Push    *push.Notifier   // browser notifications; nil when off
+	Proxies clientip.Trusted // reverse proxies whose X-Forwarded-For is believed
 
 	mu        sync.Mutex
 	sessions  map[string]session
@@ -205,6 +209,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/approvals", s.listApprovals)
 	api.HandleFunc("POST /api/approvals/{id}/approve", s.decideApproval(true))
 	api.HandleFunc("POST /api/approvals/{id}/deny", s.decideApproval(false))
+	api.HandleFunc("POST /api/approvals/{id}/always", s.alwaysAllow)
 	api.HandleFunc("PUT /api/keys/{key}/expiry", s.setExpiry(s.E.S.SetKeyExpires, "key"))
 	api.HandleFunc("PUT /api/grants/{id}/expiry", s.setExpiry(s.E.S.SetGrantExpires, "id"))
 	api.HandleFunc("PUT /api/keys/{key}/name", s.renameKey)
@@ -243,6 +248,9 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/service-suggestions", s.listServiceSuggestions)
 	api.HandleFunc("POST /api/service-suggestions/{id}/accept", s.acceptServiceSuggestion)
 	api.HandleFunc("POST /api/service-suggestions/{id}/decline", s.declineServiceSuggestion)
+	api.HandleFunc("GET /api/service-suggestions/declined", s.listDeclinedServices)
+	api.HandleFunc("POST /api/service-suggestions/{id}/restore", s.restoreServiceSuggestion)
+	api.HandleFunc("POST /api/services/{id}/declined/allow", s.allowDeclined)
 	api.HandleFunc("GET /api/keys", s.listKeys)
 	api.HandleFunc("POST /api/keys", s.createKey)
 	api.HandleFunc("DELETE /api/keys/{id}", s.revokeKey)
@@ -283,6 +291,10 @@ func (s *Server) Handler() http.Handler {
 	root.HandleFunc("GET /auth/login", s.ssoLogin)
 	root.HandleFunc("GET /auth/callback", s.ssoCallback)
 	root.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
+	if s.Setup != nil {
+		root.Handle("GET /setup", s.Setup)
+		root.Handle("GET /setup.json", s.Setup)
+	}
 	root.Handle("/", static)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
@@ -671,7 +683,8 @@ func (s *Server) tree(w http.ResponseWriter, r *http.Request) {
 		}
 		sugs = append(sugs, it)
 	}
-	writeJSON(w, 200, map[string]any{"service": v, "ops": ops, "rules": rs, "discovered": disc, "suggested": sugs})
+	declined, _ := s.E.S.DeclinedList(v.ID)
+	writeJSON(w, 200, map[string]any{"service": v, "ops": ops, "rules": rs, "discovered": disc, "suggested": sugs, "declined": declined})
 }
 
 // cleanRules checks and de-duplicates a rule set sent by the UI.
@@ -945,6 +958,82 @@ func (s *Server) declineServiceSuggestion(w http.ResponseWriter, r *http.Request
 	}
 }
 
+func (s *Server) listDeclinedServices(w http.ResponseWriter, r *http.Request) {
+	list, err := s.E.S.DeclinedServices(s.owner(r))
+	if err != nil {
+		fail(w, 500, err)
+		return
+	}
+	writeJSON(w, 200, list)
+}
+
+// restoreServiceSuggestion undoes a decline: the proposal is back for review.
+func (s *Server) restoreServiceSuggestion(w http.ResponseWriter, r *http.Request) {
+	if x := s.serviceSuggestion(w, r); x != nil {
+		s.E.S.RestoreSuggestedService(s.owner(r), x.ID)
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	}
+}
+
+// allowDeclined allows a path the user declined earlier: reads as allow,
+// changes as ask unless writes is "allow".
+func (s *Server) allowDeclined(w http.ResponseWriter, r *http.Request) {
+	v := s.svc(w, r)
+	if v == nil {
+		return
+	}
+	var in struct {
+		Method string `json:"method"`
+		Path   string `json:"path"`
+		Writes string `json:"writes"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	if in.Writes != "" && in.Writes != "ask" && in.Writes != "allow" {
+		fail(w, 400, errors.New("writes must be ask or allow"))
+		return
+	}
+	dl, err := s.E.S.DeclinedList(v.ID)
+	if err != nil {
+		fail(w, 500, err)
+		return
+	}
+	found := false
+	for _, x := range dl {
+		found = found || (x.Method == in.Method && x.Path == in.Path)
+	}
+	if !found {
+		fail(w, 400, fmt.Errorf("%s %s was not declined recently", in.Method, in.Path))
+		return
+	}
+	rs, err := s.E.S.Rules(v.ID)
+	if err != nil {
+		fail(w, 500, err)
+		return
+	}
+	eff := rules.Ask
+	if core.ReadMethod(in.Method) || in.Writes == "allow" {
+		eff = rules.Allow
+	}
+	replaced := false
+	for i := range rs {
+		if rs[i].Method == in.Method && rs[i].Pattern == in.Path {
+			rs[i].Effect, replaced = eff, true
+		}
+	}
+	if !replaced {
+		rs = append(rs, rules.Rule{Method: in.Method, Pattern: in.Path, Effect: eff})
+	}
+	if err := s.E.S.ReplaceRules(r.Context(), v.ID, rs); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	s.E.S.Undecline(v.ID, in.Method, in.Path)
+	writeJSON(w, 200, map[string]string{"effect": string(eff)})
+}
+
 func (s *Server) clearDiscovered(w http.ResponseWriter, r *http.Request) {
 	if v := s.svc(w, r); v != nil {
 		s.E.S.ClearDiscovered(v.ID)
@@ -1065,10 +1154,17 @@ type suggestedReq struct {
 	// KeyOnly allows each item only for the agent key that proposed it,
 	// which works when the service rules already allow it.
 	KeyOnly bool `json:"key_only"`
+	// Writes is how approved POST, PUT, PATCH and DELETE paths are added:
+	// "allow", or "ask" (the default: each call waits for the user's OK).
+	Writes string `json:"writes"`
+	// Effect, when set ("allow" or "ask"), applies to every item, reads
+	// included, and wins over Writes: it is the button the user pressed.
+	Effect string `json:"effect"`
 }
 
-// approveSuggested turns the chosen suggestions into exact allow rules and
-// removes them from the review list. Only reachable from the admin UI.
+// approveSuggested turns the chosen suggestions into exact rules (allow for
+// reads; ask for writes unless the user picks allow) and removes them from
+// the review list. Only reachable from the admin UI.
 func (s *Server) approveSuggested(w http.ResponseWriter, r *http.Request) {
 	v := s.svc(w, r)
 	if v == nil {
@@ -1078,6 +1174,23 @@ func (s *Server) approveSuggested(w http.ResponseWriter, r *http.Request) {
 	if err := readJSON(r, &in); err != nil || len(in.Items) == 0 {
 		fail(w, 400, errors.New("items required"))
 		return
+	}
+	if in.Writes != "" && in.Writes != "ask" && in.Writes != "allow" {
+		fail(w, 400, errors.New("writes must be ask or allow"))
+		return
+	}
+	if in.Effect != "" && in.Effect != "ask" && in.Effect != "allow" {
+		fail(w, 400, errors.New("effect must be ask or allow"))
+		return
+	}
+	effect := func(m string) rules.Effect {
+		if in.Effect != "" {
+			return rules.Effect(in.Effect)
+		}
+		if core.ReadMethod(m) || in.Writes == "allow" {
+			return rules.Allow
+		}
+		return rules.Ask
 	}
 	pending, _ := s.E.S.SuggestedList(v.ID)
 	byPath := map[string]store.Suggested{}
@@ -1125,14 +1238,14 @@ func (s *Server) approveSuggested(w http.ResponseWriter, r *http.Request) {
 		replaced := false
 		for i := range rs {
 			if rs[i].Method == x.Method && rs[i].Pattern == x.Path {
-				rs[i].Effect, replaced = rules.Allow, true
+				rs[i].Effect, replaced = effect(x.Method), true
 				if rs[i].Purpose == "" && why != "" {
 					rs[i].Purpose, rs[i].PurposeBy = why, by
 				}
 			}
 		}
 		if !replaced {
-			rs = append(rs, rules.Rule{Method: x.Method, Pattern: x.Path, Effect: rules.Allow, Purpose: why, PurposeBy: by})
+			rs = append(rs, rules.Rule{Method: x.Method, Pattern: x.Path, Effect: effect(x.Method), Purpose: why, PurposeBy: by})
 		}
 		// A key with its own allow list on this service would still be
 		// blocked, so the path goes on its list too.

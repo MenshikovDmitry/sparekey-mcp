@@ -37,7 +37,11 @@ func callErr(err error) *mcp.CallToolResult {
 	var re *proxy.RequestError
 	switch {
 	case errors.As(err, &pa):
-		return errorResult("approval_pending", pa.Msg, true, kv{"approval_id", pa.ID})
+		extra := []kv{{"approval_id", pa.ID}}
+		if pa.URL != "" {
+			extra = append(extra, kv{"approval_url", pa.URL})
+		}
+		return errorResult("approval_pending", pa.Msg, true, extra...)
 	case errors.As(err, &d):
 		return errorResult("denied", d.Msg, false)
 	case errors.As(err, &ue):

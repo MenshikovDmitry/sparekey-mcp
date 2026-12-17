@@ -81,7 +81,7 @@ func loadAuth() (*authCfg, error) {
 	}
 	iss := strings.TrimSpace(os.Getenv("SPAREKEY_OIDC_ISSUER"))
 	if iss == "" {
-		if c.mcpURL != "" {
+		if c.mcpURL != "" && os.Getenv("SPAREKEY_OAUTH") != "off" {
 			return nil, errors.New("SPAREKEY_MCP_PUBLIC_URL turns on OAuth for MCP clients, which needs SPAREKEY_OIDC_ISSUER and the other OIDC settings")
 		}
 		if !c.local {

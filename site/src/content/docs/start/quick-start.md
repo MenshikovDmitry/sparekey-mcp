@@ -3,6 +3,10 @@ title: Quick start
 description: Run sparekey with Docker Compose, connect Claude Code and approve its first API call.
 ---
 
+:::tip[AI agent helping someone?]
+Read [For AI agents](../../agents/for-agents/) instead. This page is for whoever runs the server.
+:::
+
 **Goal:** an agent reads one of your APIs through sparekey, and never sees the token.
 
 **You need:** Docker with Compose, an API and its token, and an MCP client. This page uses [Claude Code](../../agents/claude-code/).
@@ -92,7 +96,7 @@ Or add it yourself: **Services** > add, with the values from the app's [recipe](
 ## 5. Approve the first call
 
 1. The agent asks for endpoints with `suggest_paths` (e.g. `GET /user/repos`).
-2. Open the service > **Suggested endpoints** > **Allow** or **Decline**.
+2. Open the service > **Suggested endpoints** > **Allow**, **Ask** or **Decline**. **Ask** makes each call wait for your OK; it is the highlighted choice for changes (POST, PUT, PATCH, DELETE).
 3. While you decide, the agent can wait up to 25 s (`wait` on `search`), no polling. Once allowed, it gets a compact table.
 4. **Audit log** shows the call. Bodies and tokens are never logged.
 
