@@ -37,11 +37,13 @@ An **ask** rule lets the agent make a call, but only after you say yes to that o
 
 | button | does |
 |---|---|
-| **Allow** | approves this call, using this browser's sign-in, then shows "Approved" |
-| **Open** | opens this request: Allow, Deny or Always allow |
+| **Allow** | approves this call, using this browser's sign-in, then shows "Allowed" |
+| **Deny** | refuses this call, then shows "Denied" |
+| **Review** | opens this request: Allow, Deny or Always allow |
 
-- **Allow** shows only when the notification shows the whole call: no query, no body, path not cut off. Otherwise only **Open**.
-- Signed out or session expired: **Allow** opens sparekey instead.
+- You get **Allow** and **Deny** when the notification shows the whole call: no query, no body, path not cut off. Otherwise **Review** and **Deny**, so you never allow what you haven't seen.
+- Tapping the notification itself opens the request.
+- Signed out or session expired: **Allow** and **Deny** open sparekey instead.
 - Notifications stay on screen until you answer (Chrome and Edge; Firefox on Windows).
 
 | browser | buttons |
