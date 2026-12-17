@@ -4,6 +4,9 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Added
+- Security docs: **Browser agents**, the risk of an agent clicking Allow in a signed-in admin tab, what to do now, and the planned passkey check on approvals.
+
 ## [0.7.0] - 2026-12-17
 
 No database change: 0.6.0 and 0.7.0 open the same data, so rolling back needs no restore.
