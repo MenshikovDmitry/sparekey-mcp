@@ -512,5 +512,5 @@ func uploadURL(e *core.Engine, req *mcp.CallToolRequest, o Options) *mcp.CallToo
 	}
 	u := strings.TrimRight(o.UploadBase, "/") + "/upload/" + tok + "/"
 	return text(obj{kv{"url", u}, kv{"expires", "15 minutes, one use"}, kv{"max_size", fmt.Sprintf("%d MB", e.P.MaxFileBytes>>20)},
-		kv{"example", "curl -sS -T ./model.stl " + u}, kv{"answer", "JSON with the file id"}})
+		kv{"example", "curl -sS -T ./file.pdf " + u}, kv{"answer", "JSON with the file id"}})
 }

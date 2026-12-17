@@ -215,7 +215,7 @@ type ServiceSuggestInput struct {
 	TokenURL       string        `json:"token_url,omitempty" jsonschema:"oauth2: the token endpoint, e.g. https://git.example.com/oauth/token (on the base URL's host where possible)"`
 	TokenScope     string        `json:"token_scope,omitempty" jsonschema:"oauth2: space separated scopes to request; ask for everything the API offers (sparekey's rules are the real limit), e.g. 'public read write upload'"`
 	TokenAuth      string        `json:"token_auth,omitempty" jsonschema:"oauth2: how the client ID and secret are sent to token_url: basic (HTTP basic, the default) or body (form fields)"`
-	DefaultHeaders []string      `json:"default_headers,omitempty" jsonschema:"headers the API needs on every call, as 'Name: value', e.g. 'Accept: application/vnd.manyfold.v0+json' (no credentials; max 10)"`
+	DefaultHeaders []string      `json:"default_headers,omitempty" jsonschema:"headers the API needs on every call, as 'Name: value', e.g. 'Accept: application/json' (no credentials; max 10)"`
 	SpecURL        string        `json:"spec_url,omitempty" jsonschema:"URL of the API's OpenAPI or Swagger JSON, if it publishes one; sparekey imports it so search lists every endpoint"`
 	Login          *store.Login  `json:"login,omitempty" jsonschema:"session: how to log in. method, path (below base_url), body with {{username}} and {{password}} inside strings, body_type json|form, token_from json|cookie|header, token_key, send_as header|cookie|query, send_name, send_value (e.g. 'Bearer {{token}}')"`
 	Description    string        `json:"description,omitempty" jsonschema:"what the service is, in a few words"`
