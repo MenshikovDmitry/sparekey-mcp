@@ -44,6 +44,7 @@ export default defineConfig({
 						{
 							label: 'Tested',
 							items: [
+								{ slug: 'services/cloudflare' },
 								{ slug: 'services/firefly-iii' },
 								{ slug: 'services/gitea' },
 								{ slug: 'services/manyfold' },
