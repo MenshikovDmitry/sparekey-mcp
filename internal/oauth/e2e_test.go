@@ -489,3 +489,38 @@ func TestPausedSignIns(t *testing.T) {
 	}
 	resp.Body.Close()
 }
+
+// Three Claudes signing in, even through one registered client, are three
+// connected apps the user can tell apart and rename.
+func TestEachSignInIsItsOwnApp(t *testing.T) {
+	v := setup(t, time.Hour)
+	client, _ := v.signIn2(t)
+	for range 2 { // the same client signs in again, twice
+		q, _, _ := v.browser(v.authURL(client, challenge(verifier)), "allow")
+		if st, tok := v.post(t, "/oauth/token", url.Values{"grant_type": {"authorization_code"}, "code": {q.Get("code")}, "client_id": {client},
+			"code_verifier": {verifier}}); st != 200 {
+			t.Fatalf("token: %d %v", st, tok)
+		}
+	}
+	gs, err := v.st.Grants(v.admin.ID)
+	if err != nil || len(gs) != 3 {
+		t.Fatalf("want 3 separate apps, got %d (%v)", len(gs), err)
+	}
+	if err := v.st.RenameGrant(v.admin.ID, gs[0].ID, "Claude laptop"); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.st.RenameGrant("someone-else", gs[1].ID, "mine now"); err == nil {
+		t.Fatal("renamed another user's app")
+	}
+	gs, _ = v.st.Grants(v.admin.ID)
+	if gs[0].DisplayName() != "Claude laptop" || gs[1].DisplayName() != "Raw client" {
+		t.Fatalf("names: %q %q", gs[0].DisplayName(), gs[1].DisplayName())
+	}
+	// the audit log shows the current name for rows written under the old one
+	aid := store.GrantAgentID(gs[0].ID)
+	v.st.AddAudit(&store.Audit{OwnerID: v.admin.ID, Agent: "Raw client", AgentID: aid, Service: "s", Method: "GET", Path: "/", Decision: "allow"})
+	rows, _ := v.st.AuditList(v.admin.ID, "", "", 10)
+	if len(rows) == 0 || rows[0].Agent != store.AgentLabel("Claude laptop", aid) {
+		t.Fatalf("audit agent: %+v", rows)
+	}
+}

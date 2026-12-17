@@ -58,6 +58,7 @@ sparekey speaks plain HTTP unless you give it a certificate. That is fine **only
 - `https://` base URLs for apps. Turn on a service's plain-http switch only for apps that can't do TLS.
 - Encrypt the proxy hop too: `SPAREKEY_TLS_CERT_FILE` and `SPAREKEY_TLS_KEY_FILE` (both listeners; a renewed file is picked up without a restart). Point the proxy and health checks at `https://`.
 - Set `SPAREKEY_TRUSTED_PROXIES` to the proxy's address or CIDR. sparekey then reads `X-Forwarded-For` from it, so the login limit counts real clients instead of locking everyone out together. It's never read from anyone else.
+- Give agent keys, connected apps and stored credentials an expiry, so a captured key stops working on its own.
 - Host compromised? Revoke agent keys, disconnect apps and rotate every app token stored in sparekey.
 
 At startup sparekey logs a warning for each listener on plain HTTP that isn't on localhost.

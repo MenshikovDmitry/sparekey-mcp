@@ -239,7 +239,7 @@ with sync_playwright() as p:
     pg.request.post(B + "/api/keys", data={"name": "ui-access-test"})
     pg.goto(B + "/#/access"); pg.reload(); pg.wait_for_selector("text=ui-access-test")
     row = pg.locator("table.access tr:has-text('ui-access-test')")
-    row.locator("button:has-text('Edit access')").click(); pg.wait_for_selector(".editor")
+    row.locator("button:has-text('Edit')").click(); pg.wait_for_selector(".editor")
     ed = pg.locator(".editor")
     ed.locator("label:has-text('All services') input").uncheck()
     ok("unticking all keeps today's services ticked", ed.locator(".svcs input:checked").count() == ed.locator(".svcs input").count())
@@ -249,7 +249,24 @@ with sync_playwright() as p:
     ed.locator("button:has-text('Save access')").click(); pg.wait_for_timeout(800)
     kk = [k for k in pg.request.get(B + "/api/keys").json() if k["name"] == "ui-access-test"][0]
     ok("key access edited: one service, read only", not kk["all_services"] and kk["services"] == [sid] and kk["read_only"], kk)
+    # rename and expiry, in the same editor
+    row = pg.locator("table.access tr", has_text="ui-access-test"); row.locator("button:has-text('Edit')").click()
+    pg.fill("input[aria-label=Name]", "ui-access-renamed"); pg.click("button:has-text('Rename')"); pg.wait_for_timeout(600)
+    ok("key renamed from Access", any(k["name"] == "ui-access-renamed" for k in pg.request.get(B + "/api/keys").json()))
+    pg.locator("table.access tr", has_text="ui-access-renamed").locator("button:has-text('Edit')").click()
+    pg.fill("input[aria-label='Access expiry']", __import__("datetime").date.fromordinal(__import__("datetime").date.today().toordinal() + 3).isoformat())
+    pg.locator("input[aria-label='Access expiry']").dispatch_event("change"); pg.wait_for_timeout(600); shot("5d-access-expiry", False)
+    ok("expiry chip warns a few days ahead", "expires in" in pg.locator("table.access tr", has_text="ui-access-renamed").first.inner_text())
     pg.request.delete(B + "/api/keys/" + kk["id"])
+    # ask rule: the agent's call waits on the Approvals page
+    pg.request.put(B + "/api/services/" + sid + "/rules", data=json.dumps([{k: r[k] for k in ("method", "pattern", "effect")} for r in pg.request.get(B + f"/api/services/{sid}/tree").json()["rules"]]
+        + [{"method": "DELETE", "pattern": "/notes/{id}", "effect": "ask"}]), headers={"Content-Type": "application/json"})
+    held = suggest(None, None, tool="http_write", args={"service": "notes-ui", "method": "DELETE", "path": "/notes/1"})
+    ok("ask rule holds the agent's call", "approval_pending" in held, held[:200])
+    pg.goto(B + "/#/approvals"); pg.wait_for_selector(".appr"); shot("8-approvals", False)
+    ok("nav badge counts it", pg.inner_text("#appr-n") == "1")
+    pg.click(".appr button:has-text('Approve')"); pg.wait_for_timeout(800)
+    ok("approved call no longer waits", pg.locator(".appr").count() == 0 and "approved" in pg.inner_text("#main"))
     # admin: pause new app sign-ins and resume
     if pg.locator("summary:has-text('App sign-in')").count():
         pg.click("summary:has-text('App sign-in')")

@@ -26,6 +26,7 @@ Recipes carry `service`, `auth`, `spec`, `tested` and `status`. Treat `untested`
 
 - Find: `search`. Read: `http_get`. Change: `http_write`.
 - Denied? Propose with `suggest_paths`. New API? `suggest_service`. **Never ask for the secret.**
+- `approval_pending`? The user must approve that call. Tell them, call `check_approval` with the id, then resend the exact same call.
 - Keep answers small with the `pick` option on reads, e.g. `data.{id,name}`.
 - Waiting for the user to approve? Pass `wait` (up to 25 s) on `search` or `suggest_service` instead of polling.
 - Errors have a hint. Follow it.

@@ -3,6 +3,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -119,6 +120,20 @@ ALTER TABLE oauth_grants ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0;`,
 	// and the non-secret settings an agent proposed with a service (JSON, '' = none)
 	`ALTER TABLE services ADD COLUMN default_headers TEXT NOT NULL DEFAULT '[]';
 ALTER TABLE suggested_services ADD COLUMN settings TEXT NOT NULL DEFAULT '';`,
+	// 9: optional expiry (unix ms, 0 = never) on a service's credential, agent
+	// keys and connected apps; a name the user gave a connected app ('' = the
+	// client's own); which key or app an audit row was for, so the log shows
+	// its current name; browser push subscriptions (auth_ct is sealed)
+	`ALTER TABLE services ADD COLUMN cred_expires INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE agent_keys ADD COLUMN expires INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE oauth_grants ADD COLUMN expires INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE oauth_grants ADD COLUMN name TEXT NOT NULL DEFAULT '';
+ALTER TABLE audit ADD COLUMN agent_id TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS push_subs (
+  id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL, auth_ct TEXT NOT NULL,
+  label TEXT NOT NULL DEFAULT '', approvals INTEGER NOT NULL DEFAULT 1, suggestions INTEGER NOT NULL DEFAULT 0,
+  created INTEGER NOT NULL, last_ok INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS push_subs_owner ON push_subs(owner_id);`,
 }
 
 // SchemaVersion is the schema this build writes.
@@ -216,15 +231,16 @@ type Service struct {
 	TimeoutS        int      `json:"timeout_s"`
 	Pending         int      `json:"pending,omitempty"` // suggestions waiting for review (list view only)
 	Secrets         []string `json:"secrets_set"`       // names of fields that hold a value; never the value
+	CredExpires     int64    `json:"cred_expires"`      // unix ms when the credential stops being used; 0 = never
 }
 
-const svcCols = `id,owner_id,name,description,base_url,auth_type,auth_name,auth_prefix,case_insensitive,allow_private,allow_http,ca_pem,extra_headers,ops,max_resp_kb,timeout_s,file_urls,file_types,token_url,token_scope,token_auth,login,default_headers`
+const svcCols = `id,owner_id,name,description,base_url,auth_type,auth_name,auth_prefix,case_insensitive,allow_private,allow_http,ca_pem,extra_headers,ops,max_resp_kb,timeout_s,file_urls,file_types,token_url,token_scope,token_auth,login,default_headers,cred_expires`
 
 func scanSvc(sc interface{ Scan(...any) error }) (*Service, error) {
 	v := &Service{}
 	var eh, ops, login, dh string
 	if err := sc.Scan(&v.ID, &v.OwnerID, &v.Name, &v.Description, &v.BaseURL, &v.AuthType, &v.AuthName, &v.AuthPrefix,
-		&v.CaseInsensitive, &v.AllowPrivate, &v.AllowHTTP, &v.CAPEM, &eh, &ops, &v.MaxRespKB, &v.TimeoutS, &v.FileURLs, &v.FileTypes, &v.TokenURL, &v.TokenScope, &v.TokenAuth, &login, &dh); err != nil {
+		&v.CaseInsensitive, &v.AllowPrivate, &v.AllowHTTP, &v.CAPEM, &eh, &ops, &v.MaxRespKB, &v.TimeoutS, &v.FileURLs, &v.FileTypes, &v.TokenURL, &v.TokenScope, &v.TokenAuth, &login, &dh, &v.CredExpires); err != nil {
 		return nil, err
 	}
 	if login != "" {
@@ -280,11 +296,12 @@ func (s *Store) SaveService(v *Service) error {
 	}
 	if v.ID == "" {
 		v.ID = NewID()
-		_, err := s.DB.Exec(`INSERT INTO services(`+svcCols+`,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		_, err := s.DB.Exec(`INSERT INTO services(`+svcCols+`,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			v.ID, v.OwnerID, v.Name, v.Description, v.BaseURL, v.AuthType, v.AuthName, v.AuthPrefix, v.CaseInsensitive,
-			v.AllowPrivate, v.AllowHTTP, v.CAPEM, string(eh), string(ops), v.MaxRespKB, v.TimeoutS, v.FileURLs, v.FileTypes, v.TokenURL, v.TokenScope, v.TokenAuth, login, string(dh), now(), now())
+			v.AllowPrivate, v.AllowHTTP, v.CAPEM, string(eh), string(ops), v.MaxRespKB, v.TimeoutS, v.FileURLs, v.FileTypes, v.TokenURL, v.TokenScope, v.TokenAuth, login, string(dh), max(v.CredExpires, 0), now(), now())
 		return err
 	}
+	// The credential's expiry changes only through SetCredExpires.
 	_, err := s.DB.Exec(`UPDATE services SET name=?,description=?,base_url=?,auth_type=?,auth_name=?,auth_prefix=?,case_insensitive=?,
 		allow_private=?,allow_http=?,ca_pem=?,extra_headers=?,ops=?,max_resp_kb=?,timeout_s=?,file_urls=?,file_types=?,token_url=?,token_scope=?,token_auth=?,login=?,default_headers=?,updated=? WHERE id=? AND owner_id=?`,
 		v.Name, v.Description, v.BaseURL, v.AuthType, v.AuthName, v.AuthPrefix, v.CaseInsensitive, v.AllowPrivate, v.AllowHTTP,
@@ -316,6 +333,25 @@ func nonNil(a []string) []string {
 		return []string{}
 	}
 	return a
+}
+
+// SetCredExpires sets when a service's credential stops being used (unix
+// ms; 0 = never).
+func (s *Store) SetCredExpires(owner, id string, at int64) error {
+	return one(s.DB.Exec(`UPDATE services SET cred_expires=? WHERE id=? AND owner_id=?`, max(at, 0), id, owner))("no such service")
+}
+
+// one turns an update into an error when it changed no row.
+func one(r sql.Result, err error) func(string) error {
+	return func(missing string) error {
+		if err != nil {
+			return err
+		}
+		if n, _ := r.RowsAffected(); n == 0 {
+			return errors.New(missing)
+		}
+		return nil
+	}
 }
 
 func (s *Store) DeleteService(owner, id string) error {
@@ -422,16 +458,25 @@ type AgentKey struct {
 	AllServices bool     `json:"all_services"`
 	Services    []string `json:"services"`
 	ReadOnly    bool     `json:"read_only"`
+	Expires     int64    `json:"expires"` // unix ms; 0 = never
 }
 
+// Expired reports whether an expiry (unix ms, 0 = never) has passed.
+func Expired(at int64) bool { return at > 0 && now() >= at }
+
 func (s *Store) AddAgentKey(k *AgentKey) error {
-	_, err := s.DB.Exec(`INSERT INTO agent_keys(id,owner_id,name,hash,created) VALUES(?,?,?,?,?)`, k.ID, k.OwnerID, k.Name, k.Hash, now())
+	_, err := s.DB.Exec(`INSERT INTO agent_keys(id,owner_id,name,hash,created,expires) VALUES(?,?,?,?,?,?)`, k.ID, k.OwnerID, k.Name, k.Hash, now(), max(k.Expires, 0))
 	return err
+}
+
+// SetKeyExpires sets when an agent key stops working (unix ms; 0 = never).
+func (s *Store) SetKeyExpires(owner, id string, at int64) error {
+	return one(s.DB.Exec(`UPDATE agent_keys SET expires=? WHERE id=? AND owner_id=? AND revoked=0`, max(at, 0), id, owner))("no such key")
 }
 func (s *Store) AgentKey(id string) (*AgentKey, error) {
 	k := &AgentKey{}
-	err := s.DB.QueryRow(`SELECT id,owner_id,name,hash,created,last_used,revoked,read_only FROM agent_keys WHERE id=?`, id).
-		Scan(&k.ID, &k.OwnerID, &k.Name, &k.Hash, &k.Created, &k.LastUsed, &k.Revoked, &k.ReadOnly)
+	err := s.DB.QueryRow(`SELECT id,owner_id,name,hash,created,last_used,revoked,read_only,expires FROM agent_keys WHERE id=?`, id).
+		Scan(&k.ID, &k.OwnerID, &k.Name, &k.Hash, &k.Created, &k.LastUsed, &k.Revoked, &k.ReadOnly, &k.Expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -445,14 +490,14 @@ func (s *Store) TouchAgentKey(id string) {
 	s.DB.Exec(`UPDATE agent_keys SET last_used=? WHERE id=? AND (last_used IS NULL OR last_used < ?)`, t, id, t-60_000)
 }
 func (s *Store) AgentKeys(owner string) ([]AgentKey, error) {
-	rows, err := s.DB.Query(`SELECT id,name,created,last_used,revoked,all_services,read_only FROM agent_keys WHERE owner_id=? ORDER BY created DESC`, owner)
+	rows, err := s.DB.Query(`SELECT id,name,created,last_used,revoked,all_services,read_only,expires FROM agent_keys WHERE owner_id=? ORDER BY created DESC`, owner)
 	if err != nil {
 		return nil, err
 	}
 	out := []AgentKey{}
 	for rows.Next() {
 		var k AgentKey
-		rows.Scan(&k.ID, &k.Name, &k.Created, &k.LastUsed, &k.Revoked, &k.AllServices, &k.ReadOnly)
+		rows.Scan(&k.ID, &k.Name, &k.Created, &k.LastUsed, &k.Revoked, &k.AllServices, &k.ReadOnly, &k.Expires)
 		out = append(out, k)
 	}
 	rows.Close()
@@ -473,6 +518,7 @@ type Audit struct {
 	TS         int64  `json:"ts"`
 	OwnerID    string `json:"-"`
 	Agent      string `json:"agent"`
+	AgentID    string `json:"agent_id"` // the key's id, or "oauth-" + the grant's; '' for the admin and older rows
 	Service    string `json:"service"`
 	Method     string `json:"method"`
 	Path       string `json:"path"`
@@ -487,8 +533,8 @@ type Audit struct {
 
 func (s *Store) AddAudit(a *Audit) error {
 	a.ID, a.TS = NewID(), now()
-	_, err := s.DB.Exec(`INSERT INTO audit(id,ts,owner_id,agent,service,method,path,query,decision,rule,status,duration_ms,resp_bytes,error)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, a.ID, a.TS, a.OwnerID, a.Agent, a.Service, a.Method, a.Path, a.Query, a.Decision, a.Rule,
+	_, err := s.DB.Exec(`INSERT INTO audit(id,ts,owner_id,agent,agent_id,service,method,path,query,decision,rule,status,duration_ms,resp_bytes,error)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, a.ID, a.TS, a.OwnerID, a.Agent, a.AgentID, a.Service, a.Method, a.Path, a.Query, a.Decision, a.Rule,
 		a.Status, a.DurationMS, a.RespBytes, a.Error)
 	return err
 }
@@ -511,7 +557,7 @@ func (s *Store) PruneAudit(age time.Duration) (int64, error) {
 }
 
 func (s *Store) AuditList(owner, service, decision string, limit int) ([]Audit, error) {
-	q := `SELECT id,ts,agent,service,method,path,query,decision,rule,status,duration_ms,resp_bytes,error FROM audit WHERE owner_id=?`
+	q := `SELECT id,ts,agent,agent_id,service,method,path,query,decision,rule,status,duration_ms,resp_bytes,error FROM audit WHERE owner_id=?`
 	args := []any{owner}
 	if service != "" {
 		q += ` AND service=?`
@@ -531,10 +577,64 @@ func (s *Store) AuditList(owner, service, decision string, limit int) ([]Audit, 
 	out := []Audit{}
 	for rows.Next() {
 		var a Audit
-		rows.Scan(&a.ID, &a.TS, &a.Agent, &a.Service, &a.Method, &a.Path, &a.Query, &a.Decision, &a.Rule, &a.Status, &a.DurationMS, &a.RespBytes, &a.Error)
+		rows.Scan(&a.ID, &a.TS, &a.Agent, &a.AgentID, &a.Service, &a.Method, &a.Path, &a.Query, &a.Decision, &a.Rule, &a.Status, &a.DurationMS, &a.RespBytes, &a.Error)
 		out = append(out, a)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	// Show each key's and app's current name, so a rename reaches old rows.
+	names := s.AgentNames(owner)
+	for i := range out {
+		if n, ok := names[out[i].AgentID]; ok {
+			out[i].Agent = n
+		}
+	}
 	return out, nil
+}
+
+// AgentNames maps each of owner's agent ids (a key's id, or "oauth-" + a
+// grant's) to the name calls show for it now, revoked ones included.
+func (s *Store) AgentNames(owner string) map[string]string {
+	out := map[string]string{}
+	if rows, err := s.DB.Query(`SELECT id,name FROM agent_keys WHERE owner_id=?`, owner); err == nil {
+		for rows.Next() {
+			var id, name string
+			if rows.Scan(&id, &name) == nil {
+				out[id] = AgentLabel(name, id)
+			}
+		}
+		rows.Close()
+	}
+	if rows, err := s.DB.Query(`SELECT g.id,g.name,c.name FROM oauth_grants g JOIN oauth_clients c ON c.id=g.client_id WHERE g.user_id=?`, owner); err == nil {
+		for rows.Next() {
+			var id, name, client string
+			if rows.Scan(&id, &name, &client) == nil {
+				aid := GrantAgentID(id)
+				out[aid] = AgentLabel(cmp.Or(name, client), aid)
+			}
+		}
+		rows.Close()
+	}
+	return out
+}
+
+// GrantAgentID is the agent id calls through a connected app carry.
+func GrantAgentID(grant string) string { return "oauth-" + strings.ToLower(grant) }
+
+// AgentLabel is how calls name a key or app: its name and the end of its id,
+// since names need not be unique.
+func AgentLabel(name, id string) string {
+	if len(id) > 6 {
+		return name + " #" + id[len(id)-6:]
+	}
+	return name
+}
+
+// RenameKey renames one of owner's agent keys.
+func (s *Store) RenameKey(owner, id, name string) error {
+	return one(s.DB.Exec(`UPDATE agent_keys SET name=? WHERE id=? AND owner_id=? AND revoked=0`, name, id, owner))("no such key")
 }
 
 const maxDiscovered = 500
