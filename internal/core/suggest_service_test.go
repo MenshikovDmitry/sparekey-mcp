@@ -15,7 +15,7 @@ func TestSuggestService(t *testing.T) {
 	e := testEngine(t)
 	ctx := WithKey(context.Background(), "k1")
 	res, err := e.SuggestService(ctx, "agent", ServiceSuggestInput{Name: " Gitea ", BaseURL: "https://git.example.com/api/v1/", AuthType: "Bearer",
-		Note: "token under Settings\n> Applications", Paths: []SuggestItem{{"get", "/repos/{owner}/{repo}", ""}, {"GET", "/repos/{owner}/{repo}", ""}, {"GET", "/../x", ""}}})
+		Note: "token under Settings\n> Applications", Paths: []SuggestItem{{"get", "/repos/{owner}/{repo}", "", ""}, {"GET", "/repos/{owner}/{repo}", "", ""}, {"GET", "/../x", "", ""}}})
 	if err != nil || res.Status != "pending" || res.Paths != 1 || len(res.Skipped) != 1 {
 		t.Fatalf("%+v %v", res, err)
 	}

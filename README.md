@@ -150,7 +150,7 @@ MCP tools over Streamable HTTP (stateless, JSON responses):
 | `http_get` | reads: `service`, `path`, optional `query`, `headers` → status, safe headers, body. Marked read-only, so clients such as ChatGPT don't ask before each call. |
 | `http_write` | changes data: `service`, `method` (POST, PUT, PATCH, DELETE), `path`, optional `query`, `headers`, `body`. Marked as able to change data, so clients may ask you first. |
 | both | `pick` returns part of a JSON body (`data.0:10.name`, or several fields as a table: `data.{id,attributes.name}`; `*` flattens nested lists into one row each: `items.*.lines.*.{sku,qty}`). `tidy` shortens decimal strings and midnight datetimes. |
-| `suggest_paths` | proposes endpoints the API has but you have not allowed yet. They land in the UI for you to allow or decline, one by one. |
+| `suggest_paths` | proposes endpoints the API has but you have not allowed yet. They land in the UI for you to allow or decline, one by one. Each can say its `purpose` (what the agent needs it for); an allowed path keeps it on the rule, shown on hover in Rules. |
 | `suggest_service` | proposes an API you have not set up yet: name, base URL, auth type and the endpoints it needs. You create it in the UI and add the credential there; the agent never sends or sees one. `wait` (up to 25 s) waits for you. |
 | `upload_url` | for agents with a shell: a one-time URL to send a local file to sparekey (`curl -T model.stl <url>`). Gives a file id. |
 

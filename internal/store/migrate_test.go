@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"path/filepath"
@@ -298,5 +299,45 @@ func TestExpiryAndPushSubs(t *testing.T) {
 	}
 	if l, _ := s.PushSubs("u1"); len(l) != MaxPushSubs {
 		t.Fatalf("cap: %d", len(l))
+	}
+}
+
+// Schema 10: suggestions and rules gain a purpose. A schema 9 database keeps
+// its rules and suggestions, with no purpose, and round-trips one after.
+func TestMigratePurpose(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "s.db")
+	db, err := sql.Open("sqlite", "file:"+p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations[:9] {
+		if _, err := db.Exec(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Exec(`PRAGMA user_version=9`)
+	db.Exec(`INSERT INTO services(id,owner_id,name,description,base_url,auth_type,created,updated) VALUES('s9','','old','','https://api.example.com','bearer',0,0)`)
+	db.Exec(`INSERT INTO rules(id,service_id,method,pattern,effect) VALUES('r1','s9','GET','/items','allow')`)
+	db.Exec(`INSERT INTO suggested(service_id,method,path,note,agent,created) VALUES('s9','POST','/items','adds one','a',0)`)
+	db.Close()
+	s, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.DB.Close()
+	rs, err := s.Rules("s9")
+	if err != nil || len(rs) != 1 || rs[0].Pattern != "/items" || rs[0].Purpose != "" {
+		t.Fatalf("rules after migration: %+v %v", rs, err)
+	}
+	sg, _ := s.SuggestedList("s9")
+	if len(sg) != 1 || sg[0].Note != "adds one" || sg[0].Purpose != "" {
+		t.Fatalf("suggestions after migration: %+v", sg)
+	}
+	rs[0].Purpose, rs[0].PurposeBy = "list stock", "claude"
+	if err := s.ReplaceRules(context.Background(), "s9", rs); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := s.Rules("s9"); again[0].Purpose != "list stock" || again[0].PurposeBy != "claude" {
+		t.Fatalf("round trip: %+v", again)
 	}
 }

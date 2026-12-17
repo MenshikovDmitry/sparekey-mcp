@@ -138,6 +138,10 @@ type Rule struct {
 	Method  string `json:"method"` // GET POST PUT PATCH DELETE or *
 	Pattern string `json:"pattern"`
 	Effect  Effect `json:"effect"`
+	// Purpose says in plain words what the rule is for. It never affects a
+	// decision. PurposeBy names the agent that wrote it ('' = the user).
+	Purpose   string `json:"purpose,omitempty"`
+	PurposeBy string `json:"purpose_by,omitempty"`
 }
 
 // ValidatePattern checks pattern syntax.
