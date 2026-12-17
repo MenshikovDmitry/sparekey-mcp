@@ -1031,6 +1031,22 @@ function rulesPanel(tree) {
       h('div', { class: 'mut' }, r.purpose_by ? `${r.purpose_by}'s words, unverified` : 'your words')));
     return h('span', { class: 'why-wrap' }, hoverTip(h('span', { class: 'why', tabindex: '0', role: 'note', 'aria-label': 'What this rule is for' }, 'ⓘ'), lines), edit);
   };
+  // Which spec endpoints the wildcard rules on a row decide, so "/repos/**"
+  // isn't a guess. Only endpoints where this exact rule is the one that wins.
+  const coverChip = (target) => {
+    const wild = rules.filter((r) => r.pattern === target && /[*{]/.test(r.pattern));
+    if (!wild.length || !tree.ops.length) return null;
+    const hits = [];
+    for (const op of tree.ops) {
+      const r = decide(rules, op.method, op.path, fold);
+      if (r && wild.includes(r) && op.path !== target) hits.push({ op, r });
+    }
+    if (!hits.length) return null;
+    const lines = () => [h('div', { class: 'mut' }, `Spec endpoints these rules decide (${hits.length}):`),
+      ...hits.slice(0, 40).map(({ op, r }) => h('div', { class: 'mono' }, h('span', { class: r.effect === 'allow' ? 'ok' : r.effect === 'ask' ? 'warn' : 'bad' }, r.effect.padEnd(5)), ' ', op.method.padEnd(6), ' ', op.path)),
+      hits.length > 40 ? h('div', { class: 'mut' }, `…and ${hits.length - 40} more`) : null].filter(Boolean);
+    return hoverTip(h('span', { class: 'badge cover', tabindex: '0', role: 'note', 'aria-label': `Covers ${hits.length} spec endpoints` }, `covers ${hits.length}`), lines);
+  };
   const body = h('tbody');
   const visible = (n) => !filter || n.path.toLowerCase().includes(filter) || [...n.kids].some((k) => visible(nodes.get(k)));
   const rowFor = (n, depth, mode) => {
@@ -1047,7 +1063,7 @@ function rulesPanel(tree) {
         h('span', { class: 'mono', title: n.path || '/' }, name),
         n.disc && mode !== 'folder' ? h('span', { class: 'badge', title: 'an agent tried this and was denied' }, `tried ×${n.hits}`) : null,
         n.sug && mode !== 'folder' ? h('span', { class: 'badge sug', title: 'an agent says this endpoint exists; review it in Suggested endpoints' }, 'suggested') : null,
-        whyChip(target),
+        whyChip(target), coverChip(target),
         summ && mode !== 'folder' ? h('span', { class: 'sum' }, summ.length > 90 ? summ.slice(0, 90) + '…' : summ) : null),
       ...COLS.map(([, ms]) => cell(ms, target, probe, n, isFolder)));
   };
