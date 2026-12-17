@@ -275,7 +275,7 @@ Give clients `<SPAREKEY_MCP_PUBLIC_URL>/mcp`. claude.ai and ChatGPT need https a
 | `SPAREKEY_ADMIN_ADDR` | `:8081` | admin UI listener |
 | `SPAREKEY_REQUIRE_ENCRYPTED_SECRETS` | off | `1` = reject credentials not encrypted in the browser |
 | `SPAREKEY_COOKIE_SECURE` | `auto` | `true`/`false`/`auto` for the session cookie; `auto` = Secure on HTTPS or `X-Forwarded-Proto: https` |
-| `SPAREKEY_TRUSTED_PROXIES` | – | IPs or CIDRs of your reverse proxies, comma-separated (e.g. `10.42.0.0/16`). `X-Forwarded-For` is read only from these, so login limits count real clients. Unset: the connecting address is the client. |
+| `SPAREKEY_TRUSTED_PROXIES` | – | IPs or CIDRs of your reverse proxies, comma-separated (e.g. `10.42.0.0/16`). `X-Forwarded-For` is read only from these, so login and OAuth registration limits count real clients. List only proxies: a whole subnet is fine only if nothing else on it can reach sparekey (NetworkPolicy, dedicated network). Unset: the connecting address is the client. See [Trusted proxies](https://github.com/MenshikovDmitry/sparekey-mcp/blob/main/site/src/content/docs/concepts/security.md#trusted-proxies). |
 | `SPAREKEY_TLS_CERT_FILE` / `SPAREKEY_TLS_KEY_FILE` | – | serve both listeners over HTTPS with this PEM pair, to encrypt the hop from the proxy too; renewed files are picked up without a restart. Point health checks at `https://`. |
 | `SPAREKEY_MAX_OUTPUT_CHARS` | `60000` | the most characters one tool answer may carry when the agent raises `max_chars` (default answer budget is 6000) |
 | `SPAREKEY_AUDIT_DAYS` | `90` | audit log entries older than this are deleted daily |
