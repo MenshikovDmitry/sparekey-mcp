@@ -4,6 +4,10 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-17
+
+**Upgrading:** back up `/data` first. This release moves the database to schema 9, and older releases can't open it, so a rollback means restoring that backup. Behind a reverse proxy, set `SPAREKEY_TRUSTED_PROXIES` (see Security).
+
 ### Security
 - A generated admin password is written to `admin_password` in the data directory (mode 0600) instead of the log, where Loki and the like could pick it up.
 - `SPAREKEY_TRUSTED_PROXIES`: `X-Forwarded-For` is read only from these addresses. Login and OAuth registration limits count the real client, so one client's bad passwords no longer lock everyone behind the proxy out.
@@ -143,7 +147,8 @@ First release, licensed under AGPL-3.0-only. Single admin user, bearer agent key
 - Docker image (amd64, arm64) and an example Kubernetes manifest.
 - Numbered, forward-only database migrations; a release refuses a database written by a newer one.
 
-[Unreleased]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.3.0...v0.3.1

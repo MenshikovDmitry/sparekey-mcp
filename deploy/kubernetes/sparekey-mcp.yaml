@@ -33,13 +33,14 @@ spec:
       securityContext: { runAsNonRoot: true, runAsUser: 65532, fsGroup: 65532, seccompProfile: { type: RuntimeDefault } }
       containers:
         - name: sparekey
-          image: ghcr.io/menshikovdmitry/sparekey-mcp:0.4.1   # a release tag; or pin an @sha256 digest
+          image: ghcr.io/menshikovdmitry/sparekey-mcp:0.5.0   # a release tag; or pin an @sha256 digest
           env:
             - { name: SPAREKEY_MASTER_KEY_FILE, value: /run/secrets/sparekey-mcp/master_key }
             - { name: SPAREKEY_ADMIN_PASSWORD_FILE, value: /run/secrets/sparekey-mcp/admin_password }
             - { name: SPAREKEY_REQUIRE_ENCRYPTED_SECRETS, value: "1" }   # admin UI served over https
             # Single sign-on and OAuth for MCP clients (optional; see the README).
             # Uncomment after adding oidc_client_secret to the secret.
+            # - { name: SPAREKEY_TRUSTED_PROXIES, value: "10.42.0.0/16" }   # pod network of your ingress controller (k3s default); counts login limits per real client
             # - { name: SPAREKEY_PUBLIC_URL, value: "https://sparekey.example.com" }
             # - { name: SPAREKEY_MCP_PUBLIC_URL, value: "https://sparekey-mcp.example.com" }   # OAuth for MCP clients
             # - { name: SPAREKEY_OIDC_ISSUER, value: "https://auth.example.com/application/o/sparekey/" }
