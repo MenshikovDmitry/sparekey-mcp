@@ -4,9 +4,16 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-17
+
+**Upgrading:** back up `/data` first. This release moves the database to schema 10 (rules and suggestions gain a purpose), and 0.5.0 can't open it, so a rollback means restoring that backup.
+
+### Added
+- `purpose` on `suggest_paths` and `suggest_service` (the service and each path): what the agent needs it for, in plain words. Shown first when you review, marked as the agent's words. An allowed path keeps it on its rule: hover **ⓘ** in the rules tree to read it, **✎** to write or change it (then it's yours).
+
 ## [0.5.0] - 2026-12-17
 
-**Upgrading:** back up `/data` first. This release moves the database to schema 10, and older releases can't open it, so a rollback means restoring that backup. Behind a reverse proxy, set `SPAREKEY_TRUSTED_PROXIES` (see Security).
+**Upgrading:** back up `/data` first. This release moves the database to schema 9, and older releases can't open it, so a rollback means restoring that backup. Behind a reverse proxy, set `SPAREKEY_TRUSTED_PROXIES` (see Security).
 
 ### Security
 - A generated admin password is written to `admin_password` in the data directory (mode 0600) instead of the log, where Loki and the like could pick it up.
@@ -21,13 +28,12 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 - **Ask** rules: a third effect beside allow and deny. A matching call waits for the user under **Approvals** (method, path, agent, query, body preview with secrets masked); one approval lets that exact call through once. New agent tool `check_approval`; the held call answers `approval_pending` with an id. Unanswered calls expire after 15 minutes. Approve and reject are in the audit log.
 - Browser notifications (Web Push, RFC 8291/8292, no third-party service) for calls waiting for approval, and optionally for new suggestions: **Approvals → Notify me in this browser**. Works with the tab closed. `SPAREKEY_PUSH=off` turns it off; `SPAREKEY_PUSH_SUBJECT` sets the contact sent to push services.
 - Optional expiry on a service's credential, on agent keys (also at creation) and on connected apps. A chip warns 7 days ahead; after it, use is refused with a clear error and logged. Expiring a credential in sparekey does not revoke it upstream.
-- `purpose` on `suggest_paths` and `suggest_service` (the service and each path): what the agent needs it for, in plain words. Shown first when you review, marked as the agent's words. An allowed path keeps it on its rule: hover **ⓘ** in the rules tree to read it, **✎** to write or change it (then it's yours).
 - Rename agent keys and connected apps (**Access → Edit**). The audit log shows each key's and app's current name, also on older rows. Each OAuth sign-in stays its own entry, so several Claudes can be told apart.
 - Icons for known apps on Access (Claude, Cursor, Gemini, Perplexity, Windsurf, Cline; CC0 from Simple Icons), a letter otherwise.
 - Documentation site in `site/` (Astro Starlight): quick start, how it works, security, client set-up, and service recipes that say which versions they were tested with. Search, `llms.txt`, `llms-full.txt` and a Markdown copy of every page. A workflow builds it on every change and deploys to GitHub Pages once Pages is turned on.
 
 ### Changed
-- **Breaking:** database schema 10. Older releases refuse to open it; back up `/data` before upgrading.
+- **Breaking:** database schema 9. Older releases refuse to open it; back up `/data` before upgrading.
 - Rules tree toggles cycle inherit → allow → ask → deny. A tie between rules goes to the stricter effect.
 
 ## [0.4.1] - 2026-12-16
@@ -148,7 +154,8 @@ First release, licensed under AGPL-3.0-only. Single admin user, bearer agent key
 - Docker image (amd64, arm64) and an example Kubernetes manifest.
 - Numbered, forward-only database migrations; a release refuses a database written by a newer one.
 
-[Unreleased]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.3.1...v0.4.0
