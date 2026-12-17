@@ -52,6 +52,20 @@ func callErr(err error) *mcp.CallToolResult {
 	return errorResult("sparekey_error", "sparekey could not make the call: "+firstLine(err.Error()), false)
 }
 
+// callErrFor is callErr for a call that may have reached the API. A POST or
+// PATCH that timed out or lost its connection may have been applied, so
+// retrying could make the change twice.
+func callErrFor(err error, method string) *mcp.CallToolResult {
+	var ue *proxy.UpstreamError
+	if errors.As(err, &ue) && ue.Retryable && !idempotent(method) {
+		switch ue.Kind {
+		case "timeout", "connection_reset", "network", "cancelled":
+			return errorResult(ue.Kind, ue.Hint+" This was a "+strings.ToUpper(method)+", which may or may not have been applied: read the object back before retrying.", false)
+		}
+	}
+	return callErr(err)
+}
+
 func firstLine(s string) string {
 	s, _, _ = strings.Cut(s, "\n")
 	if len(s) > 200 {

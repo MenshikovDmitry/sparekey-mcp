@@ -106,6 +106,29 @@ func TestCallErr(t *testing.T) {
 	}
 }
 
+func TestCallErrForWrites(t *testing.T) {
+	cases := []struct {
+		kind, method string
+		retry        bool
+	}{
+		{"timeout", "POST", false},
+		{"connection_reset", "PATCH", false},
+		{"network", "post", false},
+		{"timeout", "GET", true},
+		{"connection_reset", "PUT", true},
+		{"connection_refused", "POST", true}, // never reached the API
+	}
+	for _, c := range cases {
+		out := resultText(callErrFor(&proxy.UpstreamError{Kind: c.kind, Hint: "h.", Retryable: true}, c.method))
+		if got := strings.Contains(out, "retryable: true"); got != c.retry {
+			t.Errorf("%s %s: retryable %v, want %v\n%s", c.method, c.kind, got, c.retry, out)
+		}
+		if !c.retry && !strings.Contains(out, "read the object back") {
+			t.Errorf("%s %s: no read-back hint: %s", c.method, c.kind, out)
+		}
+	}
+}
+
 func TestSafeRecovers(t *testing.T) {
 	h := safe(func(ctx context.Context, req *mcp.CallToolRequest, in struct{}) (*mcp.CallToolResult, any, error) {
 		var m map[string]int

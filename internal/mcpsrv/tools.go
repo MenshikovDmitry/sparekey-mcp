@@ -398,7 +398,7 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 		}
 		resp, err := e.Call(ctx, agentName(req), ci)
 		if err != nil {
-			return callErr(err)
+			return callErrFor(err, in.Method)
 		}
 		ct := strings.ToLower(resp.Headers["Content-Type"])
 		h = &held{keyID: kid, service: in.Service, method: in.Method, path: in.Path, body: resp.Body, headers: resp.Headers,
