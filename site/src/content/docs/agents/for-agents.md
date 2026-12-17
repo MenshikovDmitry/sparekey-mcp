@@ -15,6 +15,8 @@ Your user may not be technical and won't read docs. You do the setup. They do th
 - paste a key, token or password into the chat.
 - read these docs or choose settings.
 
+They still can add services and rules by hand if they want to. It's just never your plan.
+
 ## 1. Find their sparekey
 
 - Ask: *"What's the address of your sparekey, the page you sign in at?"*
