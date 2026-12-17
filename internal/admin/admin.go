@@ -58,9 +58,10 @@ type Server struct {
 	// Setup, if set, serves the MCP listener's /setup and /setup.json here
 	// too, so an agent given only the address the user signs in at finds
 	// the MCP URL.
-	Setup   http.Handler
-	Push    *push.Notifier   // browser notifications; nil when off
-	Proxies clientip.Trusted // reverse proxies whose X-Forwarded-For is believed
+	Setup      http.Handler
+	Push       *push.Notifier   // browser notifications; nil when off
+	Proxies    clientip.Trusted // reverse proxies whose X-Forwarded-For is believed
+	SessionTTL time.Duration    // how long a sign-in lasts; 0 = DefaultSessionTTL
 
 	mu        sync.Mutex
 	sessions  map[string]session
@@ -81,7 +82,16 @@ func (s *Server) me(r *http.Request) *store.User {
 	return u
 }
 
-const sessionTTL = 12 * time.Hour
+// DefaultSessionTTL is how long a browser stays signed in (SPAREKEY_SESSION_DAYS).
+// Sessions live in memory, so a restart still signs everyone out.
+const DefaultSessionTTL = 30 * 24 * time.Hour
+
+func (s *Server) sessionTTL() time.Duration {
+	if s.SessionTTL > 0 {
+		return s.SessionTTL
+	}
+	return DefaultSessionTTL
+}
 
 // ---- passwords (argon2id, PHC string with its own random salt) ----
 
@@ -173,10 +183,10 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, id string)
 			delete(s.sessions, k)
 		}
 	}
-	s.sessions[tok] = session{user: id, exp: now.Add(sessionTTL)}
+	s.sessions[tok] = session{user: id, exp: now.Add(s.sessionTTL())}
 	s.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: "kh_session", Value: tok, Path: "/", HttpOnly: true, Secure: s.secure(r),
-		SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
+		SameSite: http.SameSiteStrictMode, MaxAge: int(s.sessionTTL().Seconds())})
 }
 
 func rnd() string {
