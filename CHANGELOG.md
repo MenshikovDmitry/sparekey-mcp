@@ -16,6 +16,7 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 - The "needs approval" browser notification has **Allow** and **Open** buttons (Chrome, Edge, Firefox 152+; Safari shows a plain notification) and stays on screen until answered. **Allow** shows only when the notification shows the whole call. Signed out, it opens sparekey.
 - **Always allow** on a waiting call: approves it and adds an allow rule for that method and path. Not offered when an agent key's own rule asks for it.
 - A request body cut at 600 characters on **Approvals** is marked **truncated**, with **Show all**.
+- **Ignore** on suggested endpoints (each row, **Ignore selected**, **Ignore all**) and on proposed services: takes it off the list with no rule and no 7-day block, so the agent can suggest it again any time.
 
 ### Changed
 - Changes (POST, PUT, PATCH, DELETE) from **Suggested endpoints** default to **ask**, so each call needs your OK. The admin API takes `effect: "ask" | "allow"` for every item, or `writes` for changes only (default ask).
