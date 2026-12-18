@@ -33,7 +33,7 @@ spec:
       securityContext: { runAsNonRoot: true, runAsUser: 65532, fsGroup: 65532, seccompProfile: { type: RuntimeDefault } }
       containers:
         - name: sparekey
-          image: ghcr.io/menshikovdmitry/sparekey-mcp:0.8.0   # a release tag; or pin an @sha256 digest
+          image: ghcr.io/menshikovdmitry/sparekey-mcp:0.8.1   # a release tag; or pin an @sha256 digest
           env:
             - { name: SPAREKEY_MASTER_KEY_FILE, value: /run/secrets/sparekey-mcp/master_key }
             - { name: SPAREKEY_ADMIN_PASSWORD_FILE, value: /run/secrets/sparekey-mcp/admin_password }

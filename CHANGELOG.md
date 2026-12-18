@@ -4,6 +4,8 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-18
+
 ### Added
 - `http_write` takes an optional `summary`: what the call does in plain words, naming the thing (Delete the 3D model "Rabbit"). If the call needs approval, it leads the card and the notification, labelled as the agent's words. It is not part of the approval, so it can't change what you allow. Without one, sparekey's pending message asks the agent to add it next time.
 
@@ -236,7 +238,8 @@ First release, licensed under AGPL-3.0-only. Single admin user, bearer agent key
 - Docker image (amd64, arm64) and an example Kubernetes manifest.
 - Numbered, forward-only database migrations; a release refuses a database written by a newer one.
 
-[Unreleased]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.5.1...v0.6.0
