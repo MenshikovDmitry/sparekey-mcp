@@ -49,7 +49,7 @@ func TestAskOverMCP(t *testing.T) {
 	}
 	write := map[string]any{"service": "api", "method": "POST", "path": "/upload", "body": map[string]any{"a": 1}, "summary": "Upload the file \"cube.stl\""}
 	isErr, out := call("http_write", write)
-	if strings.Contains(out, "add summary") {
+	if strings.Contains(out, "summary field") {
 		t.Fatalf("summary given, still nagged: %s", out)
 	}
 	if l := e.Approvals(u.ID); len(l) != 1 || l[0].Summary != `Upload the file "cube.stl"` {

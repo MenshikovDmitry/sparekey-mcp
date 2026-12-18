@@ -23,8 +23,11 @@ import (
 	"sparekey-mcp/internal/store"
 )
 
-// Version is the server version MCP clients see. Bump it with each release.
-var Version = "0.2.0-dev"
+// Version is the server version MCP clients see. Release images set it to
+// the release (0.8.2), other images to branch and commit, at build time:
+// -ldflags "-X sparekey-mcp/internal/mcpsrv.Version=...". A new version tells
+// clients that cache tool lists that the tools may have changed.
+var Version = "dev"
 
 // NewAgentKey returns the plaintext key (shown once) and its stored record.
 func NewAgentKey(owner, name string) (string, *store.AgentKey) {

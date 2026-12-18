@@ -77,7 +77,7 @@ func TestApprovalSummary(t *testing.T) {
 	in := CallInput{Service: "api", Method: "DELETE", Path: "/items/1", Summary: "Delete the item \"Rabbit\""}
 	_, err := e.Call(ctx, "Claude", in)
 	var pa *PendingApproval
-	if !errors.As(err, &pa) || strings.Contains(pa.Msg, "add summary") {
+	if !errors.As(err, &pa) || strings.Contains(pa.Msg, "summary field") {
 		t.Fatalf("held: %v", err)
 	}
 	list := e.Approvals("")
@@ -120,8 +120,12 @@ func TestApprovalNoSummary(t *testing.T) {
 	var notes []Note
 	e.Notify = func(_ string, n Note) { mu.Lock(); notes = append(notes, n); mu.Unlock() }
 	var pa *PendingApproval
-	if err := askCall(e, "k1", map[string]any{"why": "x"}); !errors.As(err, &pa) || !strings.Contains(pa.Msg, `sees it as "Delete an item"`) || !strings.Contains(pa.Msg, "add summary") {
+	if err := askCall(e, "k1", map[string]any{"why": "x"}); !errors.As(err, &pa) || !strings.Contains(pa.Msg, `sees it as "Delete an item"`) || !strings.Contains(pa.Msg, "summary field") {
 		t.Fatalf("held: %v", err)
+	}
+	// The hint comes once per agent: a second held call doesn't repeat it.
+	if err := askCall(e, "k1", map[string]any{"why": "y"}); !errors.As(err, &pa) || strings.Contains(pa.Msg, "summary field") {
+		t.Fatalf("hint repeated: %v", err)
 	}
 	time.Sleep(50 * time.Millisecond)
 	mu.Lock()

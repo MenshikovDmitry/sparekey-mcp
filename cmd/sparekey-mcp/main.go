@@ -250,7 +250,7 @@ func main() {
 			}
 		}()
 	}
-	log.Printf("sparekey ready (master key id %s)", kek.ID)
+	log.Printf("sparekey %s ready (master key id %s)", mcpsrv.Version, kek.ID)
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	<-sig

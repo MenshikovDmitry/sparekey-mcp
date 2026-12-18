@@ -496,8 +496,8 @@ func (e *Engine) Call(ctx context.Context, agent string, in CallInput) (*proxy.R
 			x := res.pending
 			msg := fmt.Sprintf("sparekey: %s %s on %s needs the user's approval each time. It is waiting as %s until %s. Ask the user to approve it (send them approval_url if given), then call check_approval with this id (it can wait for the answer); once approved, send the exact same call again within %d minutes.",
 				m, p, svc.Name, x.ID, time.UnixMilli(x.Expires).UTC().Format("15:04 UTC"), int(AskUseWithin/time.Minute))
-			if x.Summary == "" {
-				msg += ` The user sees it as "` + x.Action + `". Next time a call may need approval, add summary: what it does in plain words, naming the thing (Delete the 3D model "Rabbit").`
+			if x.Summary == "" && res.fresh && e.summaryHint(cl) {
+				msg += ` The user sees it as "` + x.Action + `". If your http_write has a summary field, fill it in on calls that may need approval: what the call does in plain words, naming the thing (Delete the 3D model "Rabbit"). Clients with an older tool list may not show it yet.`
 			}
 			pa := &PendingApproval{ID: x.ID, State: x.State, Expires: time.UnixMilli(x.Expires), URL: e.link("/#/approvals/" + x.ID), Msg: msg}
 			if !res.fresh {
