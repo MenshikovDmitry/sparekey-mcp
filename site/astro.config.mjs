@@ -56,6 +56,7 @@ export default defineConfig({
 							collapsed: true,
 							items: [
 								{ slug: 'services/azure-devops' },
+								{ slug: 'services/github-app' },
 								{ slug: 'services/home-assistant' },
 								{ slug: 'services/immich' },
 								{ slug: 'services/synology-dsm' },
@@ -73,7 +74,7 @@ export default defineConfig({
 						'Self-hosted MCP server that lets AI agents call HTTP APIs without seeing the API tokens. One MCP endpoint per instance; clients sign in with OAuth or send an agent key (`Authorization: Bearer kh_...`).',
 					details: [
 						'- Tools an agent gets: `list_services`, `search`, `http_get`, `http_write`, `suggest_paths`, `suggest_service`, `upload_url`, `check_approval`.',
-						'- Rules are default deny and match method and path only. Nothing an agent proposes is allowed until a person approves it in the admin UI.',
+						'- Rules are default deny and match method, path and optionally query parameters. Nothing an agent proposes is allowed until a person approves it in the admin UI.',
 						'- An "ask" rule holds each matching call: the agent gets `approval_pending` with an id, calls `check_approval`, and resends the identical call once approved.',
 						'- Each service recipe states the sparekey and app versions it was tested with, or says it is untested.',
 					].join('\n'),

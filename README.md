@@ -33,7 +33,7 @@
 <p align="center"><img src="docs/screenshots/service.webp" alt="A service in sparekey: endpoints an agent suggested wait for approval above the rules tree" width="100%"></p>
 
 > [!WARNING]
-> Early and moving fast (0.x): settings, tools and the database schema change between releases, and the database only migrates forward. Pin a version (for example `0.7.0`), back up `/data` before upgrading, and don't track `latest`.
+> Early and moving fast (0.x): settings, tools and the database schema change between releases, and the database only migrates forward. Pin a version (for example `0.8.0`), back up `/data` before upgrading, and don't track `latest`.
 
 ## Why sparekey
 
@@ -41,7 +41,7 @@ Your agent wants to call your APIs. Your tokens would rather never meet your age
 
 - 🔑 **Agents never hold a token.** Encrypted at rest, added on the server per call, and redacted from every answer, even when an API echoes it back.
 - 🚦 **Allow, ask or deny, per call.** Default deny. The agent proposes the endpoints it needs and you click. **Ask** holds a call until you say yes.
-- 🔔 **Approve from your browser.** A notification with **Allow** and **Deny**, even with the tab closed. Every call lands in the audit log.
+- 🔔 **Approve from your browser.** A notification with **Allow** and **Deny**, even with the tab closed. Add a passkey and only your device can approve. Every call lands in the audit log.
 - 📦 **Files both ways.** Upload and download binaries: images, PDFs, 3D models. Files hop between APIs by id, so the model never has to chew through the bytes. Most API bridges for MCP stop at JSON.
 - 🤖 **Your agent does the setup.** It proposes a whole service from the API's docs; you paste the secret and pick who can use it.
 - 🧩 **Any HTTP API, one MCP URL.** Bearer, header, query, basic, OAuth2 client credentials, GitHub App or a session login. An OpenAPI spec is optional.
@@ -63,13 +63,13 @@ Recipes for each app, with versions: [docs site](https://menshikovdmitry.github.
 
 ```sh
 mkdir -p sparekey/secrets && cd sparekey
-docker run --rm ghcr.io/menshikovdmitry/sparekey-mcp:0.7.0 genkey > secrets/master_key
+docker run --rm ghcr.io/menshikovdmitry/sparekey-mcp:0.8.0 genkey > secrets/master_key
 printf 'a-long-admin-password' > secrets/admin_password
 docker run -d --name sparekey \
   -v sparekey-data:/data -v $PWD/secrets:/run/secrets:ro \
   -e SPAREKEY_MASTER_KEY_FILE=/run/secrets/master_key \
   -e SPAREKEY_ADMIN_PASSWORD_FILE=/run/secrets/admin_password \
-  -p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081 ghcr.io/menshikovdmitry/sparekey-mcp:0.7.0
+  -p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081 ghcr.io/menshikovdmitry/sparekey-mcp:0.8.0
 ```
 
 1. Open **http://localhost:8081** and log in as `admin`.
@@ -82,9 +82,9 @@ docker run -d --name sparekey \
 
 | | |
 |---|---|
-| **Rules** | A tree of paths × GET / POST / PUT·PATCH / DELETE. Click to allow or deny; presets; per-key limits on top. Default deny. |
+| **Rules** | A tree of paths × GET / POST / PUT·PATCH / DELETE, optionally checking query parameters. Click to allow, ask or deny; presets; per-key limits on top. Default deny. |
 | **Suggestions** | `suggest_paths` and `suggest_service` let the agent propose endpoints and whole services. Nothing is allowed until you approve it. |
-| **Auth types** | Bearer, custom header, query parameter, basic, OAuth2 client credentials (auto-renewed), GitHub App installation tokens (auto-renewed), session login (username and password, kept in memory). |
+| **Auth types** | Bearer, custom header, query parameter, basic, OAuth2 client credentials (auto-renewed), GitHub App installation tokens (auto-renewed), session login (username and password, kept in memory; [settings for qBittorrent, Pi-hole, Portainer, Jellyfin](https://menshikovdmitry.github.io/sparekey-mcp/services/session-login-apps/)). |
 | **Leak protection** | Token echoes redacted in every encoding (raw, URL, JSON, hex, base64), signed URLs masked, `Set-Cookie` dropped, redirects not followed, SSRF guards. |
 | **Output for agents** | Compact tables instead of pretty JSON (25–60% of the tokens), budgets and handles for big answers, `pick` to select fields, errors the agent can act on. |
 | **Files and images** | Images shown to the agent; other files move between APIs by id without passing through the model; one-time upload links for agents with a shell. |
@@ -106,7 +106,7 @@ All three use the same image. Pin a release tag; see Versioning below.
 - **Docker Compose:** [`deploy/compose/compose.yaml`](deploy/compose/compose.yaml) runs it non-root with a read-only root filesystem, no capabilities and both ports on localhost:
   ```sh
   curl -fsSLO https://raw.githubusercontent.com/MenshikovDmitry/sparekey-mcp/main/deploy/compose/compose.yaml
-  mkdir -p secrets && docker run --rm ghcr.io/menshikovdmitry/sparekey-mcp:0.7.0 genkey > secrets/master_key
+  mkdir -p secrets && docker run --rm ghcr.io/menshikovdmitry/sparekey-mcp:0.8.0 genkey > secrets/master_key
   printf 'a-long-admin-password' > secrets/admin_password && docker compose up -d
   ```
 - **docker run:** as in the quick start.
@@ -115,7 +115,7 @@ All three use the same image. Pin a release tag; see Versioning below.
 <details>
 <summary><b>Kubernetes details</b></summary>
 
-See `deploy/kubernetes/sparekey-mcp.yaml` (namespace, PVC, Deployment, Service, NetworkPolicy): one replica (SQLite), `Recreate` strategy, non-root, read-only root filesystem, no capabilities, readiness and liveness probes, and a NetworkPolicy that lets only the gateway namespace reach port 8080 and only the ingress namespace reach 8081. Apply it, then create the `sparekey` secret as the file's header shows. The manifest pins a release tag (`0.7.0`); see Versioning. Put the admin port behind https and an auth layer of your choice (forward-auth/SSO); sparekey's own login is a second gate, not the only one.
+See `deploy/kubernetes/sparekey-mcp.yaml` (namespace, PVC, Deployment, Service, NetworkPolicy): one replica (SQLite), `Recreate` strategy, non-root, read-only root filesystem, no capabilities, readiness and liveness probes, and a NetworkPolicy that lets only the gateway namespace reach port 8080 and only the ingress namespace reach 8081. Apply it, then create the `sparekey` secret as the file's header shows. The manifest pins a release tag (`0.8.0`); see Versioning. Put the admin port behind https and an auth layer of your choice (forward-auth/SSO); sparekey's own login is a second gate, not the only one.
 
 </details>
 
@@ -161,6 +161,7 @@ MCP tools over Streamable HTTP (stateless, JSON responses):
 | `suggest_paths` | proposes endpoints the API has but you have not allowed yet. They land in the UI for you to allow or decline, one by one. Each can say its `purpose` (what the agent needs it for); an allowed path keeps it on the rule, shown on hover in Rules. Each gets **Allow**, **Ask** (each call waits for your OK; highlighted for POST, PUT, PATCH, DELETE), **Decline** (blocked for 7 days) or **Ignore** (just dropped; it can be suggested again). |
 | `suggest_service` | proposes an API you have not set up yet: name, base URL, auth type, the endpoints it needs, and where you get the key (`key_help`, `key_url`, shown next to the key box). You create it in the UI and add the credential there; the agent never sends or sees one. `wait` (up to 25 s) waits for you. |
 | `upload_url` | for agents with a shell: a one-time URL to send a local file to sparekey (`curl -T model.stl <url>`). Gives a file id. |
+| `check_approval` | after a call held by an ask rule: waits (up to 25 s) for your answer; once approved, the agent resends the identical call. |
 
 With `SPAREKEY_PUBLIC_URL` set, both suggest tools answer with a `review_url` to the page in the admin UI where you review the proposal, and a call held by an ask rule comes with an `approval_url`; the agent shows them to you. Opening one changes nothing: you approve with a button press while signed in.
 
@@ -228,23 +229,9 @@ A service can also list the file types it takes (`image/*, model/stl`); other fi
 <details>
 <summary><b>Rules</b></summary>
 
-Default is deny. A rule is `METHOD pattern → allow|deny`. In patterns, `{name}` or `*` matches one path segment and a trailing `/**` matches everything below. When several rules match, the most specific one wins: compared segment by segment, a literal beats `{param}` beats `*`; then the longer pattern; then an exact method beats `*`. A tie is a deny. `HEAD` counts as `GET`. Paths are canonicalised before checking and forwarded exactly as checked; encoded slashes or dots, `..`, `//`, backslashes and similar tricks are rejected outright.
+Default is deny. A rule is `METHOD pattern → allow|ask|deny`. In patterns, `{name}` or `*` matches one path segment and a trailing `/**` matches everything below. When several rules match, the most specific one wins: compared segment by segment, a literal beats `{param}` beats `*`; then the longer pattern; then more query conditions; then an exact method beats `*`. A tie goes to the stricter effect. `HEAD` counts as `GET`. Paths are canonicalised before checking and forwarded exactly as checked; encoded slashes or dots, `..`, `//`, backslashes and similar tricks are rejected outright.
 
-</details>
-
-<details>
-<summary><b>Session login examples</b></summary>
-
-Generic settings that work for these apps (tested against local containers); adjust for yours.
-
-| app | login | session from | send as |
-|---|---|---|---|
-| qBittorrent | `POST /api/v2/auth/login`, form `username={{username}}&password={{password}}` | cookie `SID` (`QBT_SID_<port>` in recent versions) | cookie of the same name; log in again on `403` |
-| Pi-hole v6 | `POST /api/auth`, JSON `{"password":"{{password}}"}` | JSON `session.sid` | header `X-FTL-SID` |
-| Portainer | `POST /api/auth`, JSON `{"username":"{{username}}","password":"{{password}}"}` | JSON `jwt` | header `Authorization: Bearer {{token}}`; log in again after 28000 s |
-| Jellyfin | `POST /Users/AuthenticateByName`, JSON `{"Username":"{{username}}","Pw":"{{password}}"}`, header `Authorization: MediaBrowser Client="sparekey", Device="sparekey", DeviceId="sparekey-1", Version="1.0"` | JSON `AccessToken` | header `Authorization: MediaBrowser Client="sparekey", Device="sparekey", DeviceId="sparekey-1", Version="1.0", Token="{{token}}"` |
-
-Prefer an API token where the app has one (Portainer and Jellyfin do): a session login holds the account's password.
+A pattern can also check query parameters: `/webapi/entry.cgi?api=SYNO.FileStation.List&method=*` matches only when each name is sent once, with that value (`*` = any). For APIs that pick the operation by query parameter. A body or form field that repeats a checked name is refused.
 
 </details>
 
@@ -255,7 +242,7 @@ Optional. Without `SPAREKEY_OIDC_ISSUER` sparekey runs as above: one local admin
 
 - **Sign-in through your identity provider** (any OpenID Connect provider: Authentik, Keycloak, Dex, Google and so on). Code flow with PKCE. Who may sign in: members of `SPAREKEY_OIDC_ALLOWED_GROUPS`, or verified emails at `SPAREKEY_OIDC_ALLOWED_DOMAINS`. Admins: `SPAREKEY_OIDC_ADMIN_GROUPS` or `SPAREKEY_ADMIN_EMAIL`. Anyone else is refused. Roles follow the provider at every sign-in.
 - **Each user has their own** services, credentials, rules, keys, suggestions and audit log. Admins manage accounts (disable, delete) but don't see other users' services.
-- **Upgrading from 0.1:** the existing services and keys go to whoever signs in with `SPAREKEY_ADMIN_EMAIL`. The local password keeps working as a fallback until you set `SPAREKEY_LOCAL_LOGIN=0`.
+- The local password keeps working as a fallback until you set `SPAREKEY_LOCAL_LOGIN=0`.
 - **OAuth for MCP clients** (with `SPAREKEY_MCP_PUBLIC_URL`): claude.ai, ChatGPT, Claude Code, Codex, Cursor, VS Code and other clients register themselves (by client metadata document or dynamic registration), send you through the provider's sign-in and a consent page, where you pick the services the app may use and whether it may only read. The consent page names the app and where it sends you back, and warns about an address sparekey doesn't know. Access tokens last 24 h and refresh tokens 30 days, rotated on every use. **Access** in the UI lists them; you can change what each may use, or disconnect it, which stops its tokens at once. `kh_` agent keys keep working alongside.
 
 Provider settings: a confidential client, scopes `openid email profile` (plus whatever puts groups in the ID token, often `groups`), and two redirect URIs:
@@ -336,11 +323,11 @@ Single sign-on and OAuth (all optional; see the section above):
 - **Suggestions are inert.** `suggest_paths` only fills a review list (at most 100 per service, concrete paths only, no wildcards or `{param}` as the first segment). Only the admin UI turns a suggestion into a rule, and it asks for confirmation when you allow writes or deletes.
 - **Agent keys** are stored as SHA-256 hashes and compared in constant time. The admin password uses argon2id, with a per-address login limit and a cap on parallel checks. Admin sessions are HttpOnly, SameSite=Strict cookies with cross-origin request protection and a strict CSP.
 
-Known limits: rules cover the method and path only, so query-routed or GraphQL APIs need care; there is no per-agent-key rate limit yet; the login limit is per client address, so behind a reverse proxy set `SPAREKEY_TRUSTED_PROXIES` or it is shared by everyone; anyone who can write the database can point a service's token at another service.
+Known limits: rules don't see the request body, so GraphQL or JSON-RPC endpoints are allowed as a whole; there is no per-agent-key rate limit yet; the login limit is per client address, so behind a reverse proxy set `SPAREKEY_TRUSTED_PROXIES` or it is shared by everyone; anyone who can write the database can point a service's token at another service. The full list: [Security](https://github.com/MenshikovDmitry/sparekey-mcp/blob/main/site/src/content/docs/concepts/security.md).
 
 - **Files:** file URLs are off until a service turns them on, and only for a call its rules allow; a denied call fetches nothing. A file URL is fetched without credentials, over https, at public addresses only (unless `SPAREKEY_FILE_URLS=private`), with every redirect checked again, and each fetch is in the audit log. Upload links are single-use, expire after 15 minutes, only create a file id for the key that asked and reach no API; every upload to a live link is audited (key, size, type, result), refused ones too, and the link itself never is. The link is a credential, so it must be https unless it points to localhost. Held files and files in transit share one memory budget with a cap on parallel transfers, so many large files at once get a busy answer instead of exhausting memory. Content checks look at the first bytes only; they are not a malware scan.
 
-What sparekey does not do yet: rate limits or approval prompts, master-key rotation, downloading a held file to the agent's machine.
+What sparekey does not do yet: rate limits, master-key rotation, downloading a held file to the agent's machine.
 
 </details>
 
@@ -368,7 +355,7 @@ Database: the schema version is stored in the database and migrations run on sta
 go test ./...            # unit tests (crypto, rules, redaction, errors, shaping)
 go vet ./...
 cd testenv && ./build-image.sh && docker compose up -d && KEY=$(./setup.sh | tail -1)
-KEY=$KEY node mcp-e2e.mjs        # 52 end-to-end checks (needs @modelcontextprotocol/sdk)
+KEY=$KEY node mcp-e2e.mjs        # end-to-end checks (needs @modelcontextprotocol/sdk)
 ```
 
 `testenv/` contains a tiny sample API with deliberately nasty endpoints (header echo, disguised token echoes, redirect to another host, huge response, error statuses), the MCP end-to-end scripts and a Playwright UI test. See `testenv/README.md`. All tokens there are dummies.
