@@ -16,7 +16,7 @@ Read [For AI agents](../../agents/for-agents/) instead. This page is for whoever
 ```sh
 mkdir -p sparekey/secrets && cd sparekey
 curl -fsSLO https://raw.githubusercontent.com/MenshikovDmitry/sparekey-mcp/main/deploy/compose/compose.yaml
-docker run --rm ghcr.io/menshikovdmitry/sparekey-mcp:0.8.1 genkey > secrets/master_key
+docker run --rm ghcr.io/menshikovdmitry/sparekey-mcp:0.9.0 genkey > secrets/master_key
 printf 'your-own-long-password' > secrets/admin_password
 docker compose up -d
 ```
@@ -35,7 +35,7 @@ sparekey speaks plain HTTP. That's only OK on `localhost` or inside one Docker n
 :::
 
 - `secrets/admin_password` holds the admin password. Put your own in it.
-- Pin the version (`0.8.1`), never `latest`.
+- Pin the version (`0.9.0`), never `latest`.
 - Back up the data before upgrading. The database only migrates forward:
 
 ```sh

@@ -4,7 +4,9 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
-**Upgrading:** back up `/data` first. This release moves the database to schema 13; older releases can't open it.
+## [0.9.0] - 2026-12-18
+
+**Upgrading:** back up `/data` first. This release moves the database to schema 13; 0.8.x can't open it.
 
 ### Added
 - Path notes for APIs without a spec. An agent sends a short `note` on a path it can already call with `suggest_paths` (params, content type, example body). It is saved at once with no review, since it changes no access, and replaces the old note. Search shows it, marked as the agent's. After 3 calls in a row fail with 400, 415 or 422, it shows as maybe out of date; a working call or a new note clears that. In Rules, hover **note** to read it and click to edit or clear. An approved suggestion's note becomes the path note.
@@ -247,7 +249,8 @@ First release, licensed under AGPL-3.0-only. Single admin user, bearer agent key
 - Docker image (amd64, arm64) and an example Kubernetes manifest.
 - Numbered, forward-only database migrations; a release refuses a database written by a newer one.
 
-[Unreleased]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.6.0...v0.7.0
