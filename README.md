@@ -326,7 +326,6 @@ Single sign-on and OAuth (all optional; see the section above):
 
 Known limits: rules don't see the request body, so GraphQL or JSON-RPC endpoints are allowed as a whole; the login limit is per client address, so behind a reverse proxy set `SPAREKEY_TRUSTED_PROXIES` or it is shared by everyone; anyone who can write the database can point a service's token at another service. Not built yet: rate limits, master-key rotation, downloading a held file to the agent's machine. The full list: [Security](https://github.com/MenshikovDmitry/sparekey-mcp/blob/main/site/src/content/docs/concepts/security.md).
 
-
 </details>
 
 <details>
