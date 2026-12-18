@@ -59,6 +59,23 @@ func main() {
 		return
 	}
 	log.SetFlags(log.LstdFlags | log.LUTC)
+	if len(os.Args) > 1 && os.Args[1] == "reset-passkeys" {
+		// Recovery when a user lost their passkeys: run in the container,
+		// e.g. kubectl exec deploy/sparekey -- sparekey-mcp reset-passkeys dima
+		if len(os.Args) != 3 {
+			log.Fatal("usage: sparekey-mcp reset-passkeys <user name or id>")
+		}
+		st, err := store.Open(filepath.Join(env("SPAREKEY_DATA", "/data"), "sparekey.db"))
+		if err != nil {
+			log.Fatal(err)
+		}
+		n, err := st.ResetPasskeys(os.Args[2])
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Printf("removed %d passkey(s) of %s\n", n, os.Args[2])
+		return
+	}
 	mk, err := secret("SPAREKEY_MASTER_KEY")
 	if err != nil || mk == "" {
 		log.Fatalf("master key missing: set SPAREKEY_MASTER_KEY_FILE (preferred) or SPAREKEY_MASTER_KEY; generate one with `sparekey-mcp genkey` (%v)", err)

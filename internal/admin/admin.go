@@ -67,6 +67,7 @@ type Server struct {
 	sessions  map[string]session
 	fails     map[string][]time.Time // per client address, attempts in flight included
 	lastProbe map[string]time.Time   // per service, for probeGap
+	pkChal    map[string]pkChallenge // passkey challenges in flight
 }
 
 type session struct {
@@ -217,9 +218,9 @@ func (s *Server) Handler() http.Handler {
 		writeJSON(w, 200, map[string]any{"ok": true, "user": s.me(r), "oauth": s.OAuthEnabled, "mcp_url": s.MCPURL, "pending_approvals": s.E.PendingCount(s.owner(r))})
 	})
 	api.HandleFunc("GET /api/approvals", s.listApprovals)
-	api.HandleFunc("POST /api/approvals/{id}/approve", s.decideApproval(true))
+	api.HandleFunc("POST /api/approvals/{id}/approve", s.confirmed(s.decideApproval(true)))
 	api.HandleFunc("POST /api/approvals/{id}/deny", s.decideApproval(false))
-	api.HandleFunc("POST /api/approvals/{id}/always", s.alwaysAllow)
+	api.HandleFunc("POST /api/approvals/{id}/always", s.confirmed(s.alwaysAllow))
 	api.HandleFunc("PUT /api/keys/{key}/expiry", s.setExpiry(s.E.S.SetKeyExpires, "key"))
 	api.HandleFunc("PUT /api/grants/{id}/expiry", s.setExpiry(s.E.S.SetGrantExpires, "id"))
 	api.HandleFunc("PUT /api/keys/{key}/name", s.renameKey)
@@ -235,7 +236,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("DELETE /api/users/{id}", s.adminOnly(s.deleteUser))
 	api.HandleFunc("GET /api/grants", s.listGrants)
 	api.HandleFunc("DELETE /api/grants/{id}", s.revokeGrant)
-	api.HandleFunc("PUT /api/grants/{id}/access", s.putGrantAccess)
+	api.HandleFunc("PUT /api/grants/{id}/access", s.confirmed(s.putGrantAccess))
 	api.HandleFunc("GET /api/oauth", s.oauthState)
 	api.HandleFunc("PUT /api/oauth/paused", s.adminOnly(s.setOAuthPaused))
 	api.HandleFunc("POST /api/oauth/disconnect-all", s.adminOnly(s.disconnectAll))
@@ -243,39 +244,44 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/services", s.listServices)
 	api.HandleFunc("POST /api/services", s.saveService)
 	api.HandleFunc("GET /api/services/{id}", s.getService)
-	api.HandleFunc("PUT /api/services/{id}", s.saveService)
+	api.HandleFunc("PUT /api/services/{id}", s.confirmed(s.saveService))
 	api.HandleFunc("DELETE /api/services/{id}", s.deleteService)
 	api.HandleFunc("PUT /api/services/{id}/secret/{field}", s.putSecret)
 	api.HandleFunc("PUT /api/services/{id}/off", s.setServiceOff)
 	api.HandleFunc("POST /api/services/{id}/spec", s.importSpec)
 	api.HandleFunc("GET /api/services/{id}/tree", s.tree)
-	api.HandleFunc("PUT /api/services/{id}/rules", s.putRules)
+	api.HandleFunc("PUT /api/services/{id}/rules", s.confirmed(s.putRules))
 	api.HandleFunc("POST /api/services/{id}/check", s.check)
 	api.HandleFunc("DELETE /api/services/{id}/discovered", s.clearDiscovered)
 	api.HandleFunc("GET /api/services/{id}/probe-plan", s.probePlan)
 	api.HandleFunc("POST /api/services/{id}/probe", s.probe)
-	api.HandleFunc("POST /api/services/{id}/suggested/approve", s.approveSuggested)
+	api.HandleFunc("POST /api/services/{id}/suggested/approve", s.confirmed(s.approveSuggested))
 	api.HandleFunc("POST /api/services/{id}/suggested/dismiss", s.dropSuggested(true))
 	api.HandleFunc("POST /api/services/{id}/suggested/ignore", s.dropSuggested(false))
 	api.HandleFunc("GET /api/service-suggestions", s.listServiceSuggestions)
-	api.HandleFunc("POST /api/service-suggestions/{id}/accept", s.acceptServiceSuggestion)
+	api.HandleFunc("POST /api/service-suggestions/{id}/accept", s.confirmed(s.acceptServiceSuggestion))
 	api.HandleFunc("POST /api/service-suggestions/{id}/decline", s.declineServiceSuggestion)
 	api.HandleFunc("POST /api/service-suggestions/{id}/ignore", s.ignoreServiceSuggestion)
 	api.HandleFunc("GET /api/service-suggestions/declined", s.listDeclinedServices)
 	api.HandleFunc("POST /api/service-suggestions/{id}/restore", s.restoreServiceSuggestion)
-	api.HandleFunc("POST /api/services/{id}/declined/allow", s.allowDeclined)
+	api.HandleFunc("POST /api/services/{id}/declined/allow", s.confirmed(s.allowDeclined))
 	api.HandleFunc("GET /api/keys", s.listKeys)
-	api.HandleFunc("POST /api/keys", s.createKey)
+	api.HandleFunc("POST /api/keys", s.confirmed(s.createKey))
 	api.HandleFunc("DELETE /api/keys/{id}", s.revokeKey)
-	api.HandleFunc("PUT /api/keys/{key}/services", s.putKeyServices)
+	api.HandleFunc("PUT /api/keys/{key}/services", s.confirmed(s.putKeyServices))
 	api.HandleFunc("GET /api/services/{id}/keys", s.keyAccess)
-	api.HandleFunc("POST /api/services/{id}/access", s.addAccess)
-	api.HandleFunc("PUT /api/services/{id}/keys/{key}/rules", s.putKeyRules)
+	api.HandleFunc("POST /api/services/{id}/access", s.confirmed(s.addAccess))
+	api.HandleFunc("PUT /api/services/{id}/keys/{key}/rules", s.confirmed(s.putKeyRules))
 	api.HandleFunc("GET /api/clients", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write(clients.Raw())
 	})
 	api.HandleFunc("GET /api/audit", s.audit)
+	api.HandleFunc("GET /api/passkeys", s.listPasskeys)
+	api.HandleFunc("POST /api/passkeys/challenge", s.passkeyChallenge)
+	api.HandleFunc("POST /api/passkeys/register/begin", s.confirmed(s.registerBegin))
+	api.HandleFunc("POST /api/passkeys/register", s.registerPasskey)
+	api.HandleFunc("DELETE /api/passkeys/{id}", s.confirmed(s.deletePasskey))
 	api.HandleFunc("GET /api/usage", s.usage)
 
 	cop := http.NewCrossOriginProtection()
@@ -439,6 +445,9 @@ func (s *Server) setServiceOff(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := readJSON(r, &in); err != nil || in.Off == nil {
 		fail(w, 400, errors.New(`send {"off": true} or {"off": false}`))
+		return
+	}
+	if !*in.Off && !s.passOrFail(w, r) { // switching off needs no passkey
 		return
 	}
 	if err := s.E.S.SetServiceOff(s.owner(r), r.PathValue("id"), *in.Off); err != nil {
