@@ -142,6 +142,7 @@ type decider struct {
 	svc, key []rules.Rule
 	keyAllow bool // the key has allow rules here: anything else is denied for it
 	readOnly bool // the connection may only read
+	off      bool // the user switched the service off: everything is denied
 	fold     bool
 	service  *store.Service
 }
@@ -151,7 +152,7 @@ func (e *Engine) decider(ctx context.Context, svc *store.Service) (*decider, err
 	if err != nil {
 		return nil, err
 	}
-	d := &decider{svc: rs, fold: svc.CaseInsensitive, service: svc, readOnly: LimitOf(ctx).ReadOnly}
+	d := &decider{svc: rs, fold: svc.CaseInsensitive, service: svc, readOnly: LimitOf(ctx).ReadOnly, off: svc.Off != 0}
 	if k := KeyID(ctx); k != "" {
 		if d.key, err = e.S.KeyRules(svc.ID, k); err != nil {
 			return nil, err
@@ -170,7 +171,8 @@ func (e *Engine) decider(ctx context.Context, svc *store.Service) (*decider, err
 // service allows into ask; it never opens what the service denies.
 func (d *decider) decide(m, p string) (*rules.Rule, bool) {
 	// The login endpoint takes the real password: no rule can open it.
-	if d.service != nil && proxy.LoginPath(d.service, p) {
+	// A switched-off service opens nothing either.
+	if d.off || d.service != nil && proxy.LoginPath(d.service, p) {
 		return nil, false
 	}
 	var kr *rules.Rule
@@ -421,6 +423,9 @@ func (e *Engine) Call(ctx context.Context, agent string, in CallInput) (*proxy.R
 		return fail("deny", &Denied{err.Error()})
 	}
 	a.Query = redactQuery(q, svc)
+	if svc.Off != 0 {
+		return fail("deny", &Denied{fmt.Sprintf("sparekey: %s is switched off: the user turned it off in the sparekey UI, so no call goes through. Tell the user if you need it on; retrying or suggesting paths won't help.", svc.Name)})
+	}
 	dc, err := e.decider(ctx, svc)
 	if err != nil {
 		return fail("error", err)
@@ -566,6 +571,9 @@ type AllowedOp struct {
 
 // AllowedOps lists spec operations the rules allow; with no spec, the allow rules.
 func (e *Engine) AllowedOps(ctx context.Context, svc *store.Service, prefix, method string) ([]AllowedOp, error) {
+	if svc.Off != 0 {
+		return nil, nil
+	}
 	dc, err := e.decider(ctx, svc)
 	if err != nil {
 		return nil, err

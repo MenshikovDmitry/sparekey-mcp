@@ -134,3 +134,27 @@ func TestAllowDeclinedPath(t *testing.T) {
 		t.Fatalf("rules: %+v", rs)
 	}
 }
+
+// The switch: off and on through the admin API, only for the owner.
+func TestServiceOffAPI(t *testing.T) {
+	r := newRig(t, false)
+	boss, _, _ := r.browser(ssotest.User{Sub: "b", Email: "boss@example.com", Verified: true})
+	_, svc := r.do(boss, "POST", "/api/services", `{"name":"notes","base_url":"https://notes.example.com","auth_type":"bearer"}`)
+	sid := svc["id"].(string)
+	if st, _ := r.do(boss, "PUT", "/api/services/"+sid+"/off", `{}`); st != 400 {
+		t.Fatalf("no off field: %d", st)
+	}
+	if st, out := r.do(boss, "PUT", "/api/services/"+sid+"/off", `{"off":true}`); st != 200 || out["off"].(float64) == 0 {
+		t.Fatalf("off: %d %v", st, out)
+	}
+	other, _, _ := r.browser(ssotest.User{Sub: "o", Email: "o@example.com", Verified: true, Groups: []string{"users"}})
+	if st, _ := r.do(other, "PUT", "/api/services/"+sid+"/off", `{"off":false}`); st != 404 {
+		t.Fatalf("another user switched it: %d", st)
+	}
+	if st, out := r.do(boss, "GET", "/api/services/"+sid, ""); st != 200 || out["off"].(float64) == 0 {
+		t.Fatalf("get: %d %v", st, out)
+	}
+	if st, out := r.do(boss, "PUT", "/api/services/"+sid+"/off", `{"off":false}`); st != 200 || out["off"].(float64) != 0 {
+		t.Fatalf("on: %d %v", st, out)
+	}
+}
