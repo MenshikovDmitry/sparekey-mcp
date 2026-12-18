@@ -66,8 +66,8 @@ browser ─▶ admin (API + embedded web UI) ─▶ core / store
    to the agent key that made it, lives in memory only and expires (handles
    10 minutes, files 30); every read or use re-checks the rules for the call
    it came from. File bytes never go into an agent's answer, except images
-   as MCP image content. Upload links are single-use and only create a file
-   for the key that asked, and every upload is audited without its token.
+   as MCP image content. Upload links are short-lived, take a capped number of
+   files and only create files for the key that asked, and every upload is audited without its token.
    File URLs are off unless the service allows them, are never fetched for a
    call the rules deny, and go without credentials through the same
    dial-time address guard (public only by default). Large bodies count

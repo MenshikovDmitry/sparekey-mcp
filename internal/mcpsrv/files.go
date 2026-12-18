@@ -10,8 +10,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"mime"
+	"mime/multipart"
 	"net/http"
 	"path"
 	"slices"
@@ -178,11 +180,14 @@ func humanSize(n int) string {
 	return fmt.Sprintf("%d bytes", n)
 }
 
-// Upload slots: one-time URLs that an agent with a shell sends a local file
-// to. The URL is the only credential, so it is long, single-use and short-lived.
+// Upload slots: URLs that an agent with a shell sends local files to. The
+// URL is the only credential, so it is long and short-lived; it takes up to
+// uploadUses files (one request each, or several in one multipart request)
+// so a batch costs one upload_url call, not one per file.
 type uploadSlot struct {
 	keyID, owner, agent string
 	exp                 time.Time
+	left                int
 }
 
 type uploadStore struct {
@@ -193,6 +198,8 @@ type uploadStore struct {
 var uploads = &uploadStore{m: map[string]*uploadSlot{}}
 
 const maxSlots = 256
+
+var uploadUses = 50 // files per upload URL
 
 func (s *uploadStore) open(keyID, owner, agent string) (string, error) {
 	b := make([]byte, 32)
@@ -209,24 +216,44 @@ func (s *uploadStore) open(keyID, owner, agent string) (string, error) {
 	if len(s.m) >= maxSlots {
 		return "", errors.New("too many open upload URLs; use or let some expire first")
 	}
-	s.m[tok] = &uploadSlot{keyID: keyID, owner: owner, agent: agent, exp: now.Add(uploadTTL)}
+	s.m[tok] = &uploadSlot{keyID: keyID, owner: owner, agent: agent, exp: now.Add(uploadTTL), left: uploadUses}
 	return tok, nil
 }
 
-func (s *uploadStore) take(tok string) *uploadSlot {
+// peek returns a copy of a live slot with files left, without using it.
+func (s *uploadStore) peek(tok string) *uploadSlot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v := s.m[tok]
-	delete(s.m, tok)
-	if v == nil || time.Now().After(v.exp) {
+	if v == nil || v.left <= 0 || time.Now().After(v.exp) {
+		delete(s.m, tok)
 		return nil
 	}
-	return v
+	c := *v
+	return &c
+}
+
+// use takes one file from a slot; the last one closes it. It returns the
+// files left after this one, or -1 if the slot is gone.
+func (s *uploadStore) use(tok string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v := s.m[tok]
+	if v == nil || v.left <= 0 || time.Now().After(v.exp) {
+		delete(s.m, tok)
+		return -1
+	}
+	v.left--
+	if v.left == 0 {
+		delete(s.m, tok)
+	}
+	return v.left
 }
 
 // UploadHandler serves /upload/{token} and /upload/{token}/{name}: the
-// request body becomes a file for the key that asked for the URL. Every
-// upload to a live token is audited, refused ones too; the token never is.
+// request body becomes a file for the key that asked for the URL; a
+// multipart/form-data body gives one file per file part. Every upload to a
+// live token is audited, refused ones too; the token never is.
 func UploadHandler(e *core.Engine) http.Handler {
 	mux := http.NewServeMux()
 	h := func(w http.ResponseWriter, r *http.Request) {
@@ -237,78 +264,138 @@ func UploadHandler(e *core.Engine) http.Handler {
 			w.WriteHeader(code)
 			json.NewEncoder(w).Encode(v)
 		}
-		slot := uploads.take(r.PathValue("token"))
+		tok := r.PathValue("token")
+		slot := uploads.peek(tok)
 		if slot == nil {
-			reply(404, map[string]string{"error": "unknown, used or expired upload URL; ask for a new one with upload_url"})
+			reply(404, map[string]string{"error": "unknown, used up or expired upload URL; ask for a new one with upload_url"})
 			return
-		}
-		start := time.Now()
-		name := r.PathValue("name")
-		if name == "" {
-			name = r.URL.Query().Get("name")
-		}
-		name = proxy.CleanName(name)
-		a := &store.Audit{OwnerID: slot.owner, Agent: slot.agent, AgentID: slot.keyID, Service: "(upload)", Method: r.Method, Path: "/upload/" + name}
-		fail := func(code int, msg string) {
-			a.Decision, a.Status, a.Error = "error", code, msg
-			a.DurationMS = time.Since(start).Milliseconds()
-			e.S.AddAudit(a)
-			reply(code, map[string]string{"error": msg})
 		}
 		max := e.P.MaxFileBytes
 		if max <= 0 {
 			max = 1 << 20
 		}
-		if r.ContentLength > max {
-			fail(413, fmt.Sprintf("file over the %d MB limit", max>>20))
-			return
-		}
 		// Big files on slow links outlast the listener's read timeout.
 		http.NewResponseController(w).SetReadDeadline(time.Now().Add(10 * time.Minute))
-		data, release, err := proxy.ReadBody(files, http.MaxBytesReader(w, r.Body, max), 0, max)
-		defer release()
-		if err != nil {
-			var mbe *http.MaxBytesError
-			switch {
-			case errors.As(err, &mbe):
-				fail(413, fmt.Sprintf("file over the %d MB limit", max>>20))
-			case errors.Is(err, proxy.ErrBusy):
-				fail(503, "sparekey is busy with other files; ask for a new upload URL in a minute")
-			default:
-				fail(400, "upload broke off; ask for a new URL and try again")
+		up := &upload{e: e, tok: tok, slot: slot, max: max}
+		if mt, params, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err == nil && mt == "multipart/form-data" && params["boundary"] != "" {
+			// The whole request can't hold more than the store anyway.
+			mr := multipart.NewReader(http.MaxBytesReader(w, r.Body, FileStoreBytes+1<<20), params["boundary"])
+			var got []map[string]any
+			for {
+				part, err := mr.NextPart()
+				if err == io.EOF {
+					break
+				}
+				if err != nil {
+					reply(400, map[string]any{"error": "the multipart body broke off; send the rest with the same URL", "files": got})
+					return
+				}
+				if part.FileName() == "" {
+					part.Close()
+					continue // text fields carry nothing to keep
+				}
+				out, code, msg := up.save(r.Method, part.FileName(), part.Header.Get("Content-Type"), -1, part)
+				part.Close()
+				if code != 200 {
+					reply(code, map[string]any{"error": msg, "failed": proxy.CleanName(part.FileName()), "files": got})
+					return
+				}
+				got = append(got, out)
 			}
+			if len(got) == 0 {
+				reply(400, map[string]string{"error": "no file parts in the form; send files as -F f=@file"})
+				return
+			}
+			reply(200, map[string]any{"files": got, "uses_left": up.left})
 			return
 		}
-		a.RespBytes = len(data)
-		if len(data) == 0 {
-			fail(400, "empty upload; ask for a new URL and send the file as the request body (curl -T file URL/)")
+		name := r.PathValue("name")
+		if name == "" {
+			name = r.URL.Query().Get("name")
+		}
+		out, code, msg := up.save(r.Method, name, r.Header.Get("Content-Type"), r.ContentLength, http.MaxBytesReader(w, r.Body, max))
+		if code != 200 {
+			reply(code, map[string]string{"error": msg})
 			return
 		}
-		f := &proxy.File{Data: data, Name: name, Type: uploadType(r.Header.Get("Content-Type"), name, data)}
-		a.Query = "type=" + f.Type
-		if err := proxy.CheckContent(f.Type, data); err != nil {
-			fail(415, err.Error())
-			return
-		}
-		release() // the store counts the file from here
-		id, err := files.put(&fileEntry{keyID: slot.keyID, file: f})
-		if err != nil {
-			fail(507, "sparekey's file store is full; try again in a minute, or use a smaller file")
-			return
-		}
-		a.Decision, a.Status, a.DurationMS = "allow", 200, time.Since(start).Milliseconds()
-		e.S.AddAudit(a)
-		out := map[string]any{"file": id, "type": f.Type, "bytes": len(data)}
-		if f.Name != "" {
-			out["name"] = f.Name
-		}
+		out["uses_left"] = up.left
 		reply(200, out)
 	}
 	mux.HandleFunc("POST /upload/{token}", h)
 	mux.HandleFunc("PUT /upload/{token}", h)
+	mux.HandleFunc("POST /upload/{token}/{$}", h) // curl -F posts to the URL as given
+	mux.HandleFunc("PUT /upload/{token}/{$}", h)
 	mux.HandleFunc("POST /upload/{token}/{name}", h)
 	mux.HandleFunc("PUT /upload/{token}/{name}", h)
 	return mux
+}
+
+type upload struct {
+	e    *core.Engine
+	tok  string
+	slot *uploadSlot
+	max  int64
+	left int
+}
+
+// save reads one file, checks it, stores it and audits the attempt. It
+// returns the answer for the file, or an HTTP code and message.
+func (u *upload) save(method, name, ct string, length int64, body io.Reader) (map[string]any, int, string) {
+	start := time.Now()
+	name = proxy.CleanName(name)
+	a := &store.Audit{OwnerID: u.slot.owner, Agent: u.slot.agent, AgentID: u.slot.keyID, Service: "(upload)", Method: method, Path: "/upload/" + name}
+	fail := func(code int, msg string) (map[string]any, int, string) {
+		a.Decision, a.Status, a.Error = "error", code, msg
+		a.DurationMS = time.Since(start).Milliseconds()
+		u.e.S.AddAudit(a)
+		return nil, code, msg
+	}
+	limit := fmt.Sprintf("file over the %d MB limit", u.max>>20)
+	if length > u.max {
+		return fail(413, limit)
+	}
+	data, release, err := proxy.ReadBody(files, io.LimitReader(body, u.max+1), 0, u.max+1)
+	defer release()
+	if err != nil {
+		var mbe *http.MaxBytesError
+		switch {
+		case errors.As(err, &mbe):
+			return fail(413, limit)
+		case errors.Is(err, proxy.ErrBusy):
+			return fail(503, "sparekey is busy with other files; try the same URL again in a minute")
+		default:
+			return fail(400, "upload broke off; try again")
+		}
+	}
+	if int64(len(data)) > u.max {
+		return fail(413, limit)
+	}
+	a.RespBytes = len(data)
+	if len(data) == 0 {
+		return fail(400, "empty upload; send the file as the request body (curl -T file URL)")
+	}
+	f := &proxy.File{Data: data, Name: name, Type: uploadType(ct, name, data)}
+	a.Query = "type=" + f.Type
+	if err := proxy.CheckContent(f.Type, data); err != nil {
+		return fail(415, err.Error())
+	}
+	left := uploads.use(u.tok)
+	if left < 0 {
+		return fail(404, "this upload URL is used up or expired; ask for a new one with upload_url")
+	}
+	release() // the store counts the file from here
+	id, err := files.put(&fileEntry{keyID: u.slot.keyID, file: f})
+	if err != nil {
+		return fail(507, "sparekey's file store is full; try again in a minute, or use a smaller file")
+	}
+	u.left = left
+	a.Decision, a.Status, a.DurationMS = "allow", 200, time.Since(start).Milliseconds()
+	u.e.S.AddAudit(a)
+	out := map[string]any{"file": id, "type": f.Type, "bytes": len(data)}
+	if f.Name != "" {
+		out["name"] = f.Name
+	}
+	return out, 200, ""
 }
 
 // uploadType trusts a declared type unless it is curl's form default.
@@ -516,6 +603,6 @@ func uploadURL(e *core.Engine, req *mcp.CallToolRequest, o Options) *mcp.CallToo
 		return errorResult("busy", err.Error(), true)
 	}
 	u := strings.TrimRight(o.UploadBase, "/") + "/upload/" + tok + "/"
-	return text(obj{kv{"url", u}, kv{"expires", "15 minutes, one use"}, kv{"max_size", fmt.Sprintf("%d MB", e.P.MaxFileBytes>>20)},
-		kv{"example", "curl -sS -T ./file.pdf " + u}, kv{"answer", "JSON with the file id"}})
+	return text(obj{kv{"url", u}, kv{"expires", fmt.Sprintf("15 minutes or %d files, whichever comes first", uploadUses)}, kv{"max_size", fmt.Sprintf("%d MB per file", e.P.MaxFileBytes>>20)},
+		kv{"example", "curl -sS -T ./file.pdf " + u}, kv{"several", "curl -sS -F f=@a.stl -F f=@b.stl " + u + " (or reuse the URL per file)"}, kv{"answer", "JSON with the file id (files: [...] for several)"}})
 }

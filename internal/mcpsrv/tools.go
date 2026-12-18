@@ -469,8 +469,8 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 		status = resp.Status
 		res = append(res, kv{"status", resp.Status})
 		errAt = len(res)
-		if strings.Contains(ct, "json") && resp.Body == "" && resp.Headers["Location"] == "" && resp.Status != 204 && resp.Status != 205 && resp.Status != 304 && resp.Status < 400 {
-			problem = errBlock("empty_body", "The API declared JSON but sent an empty body. The call may still have worked; check with a GET.", false)
+		if strings.Contains(ct, "json") && resp.Body == "" && expectsData(in.Method, resp.Status) {
+			problem = errBlock("empty_body", "The API declared JSON but sent an empty body.", false)
 		}
 		hdr := obj{}
 		for _, k := range []string{"Location", "ETag", "Last-Modified", "Retry-After"} {
@@ -757,4 +757,14 @@ func checkApproval(ctx context.Context, e *core.Engine, in checkIn) *mcp.CallToo
 		res = append(res, kv{"hint", "Already used or already answered. Send the call again to ask again."})
 	}
 	return text(res)
+}
+
+// expectsData says whether an empty body is suspicious. Only a read that
+// succeeded with content (200, 203, 206) should carry data; many APIs answer
+// a write with an empty 200, 201, 202 or 204, which is success, not a problem.
+func expectsData(method string, status int) bool {
+	if !strings.EqualFold(method, "GET") {
+		return false
+	}
+	return status == 200 || status == 203 || status == 206
 }

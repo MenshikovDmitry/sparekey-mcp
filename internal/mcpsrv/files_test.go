@@ -7,10 +7,12 @@ import (
 	"image"
 	"image/png"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -66,6 +68,14 @@ func fileRig(t *testing.T) (*core.Engine, *store.Service, *got) {
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Location", "/things/1")
 			w.WriteHeader(201)
+		case "/empty":
+			// Empty JSON reply with the status the client asks for.
+			w.Header().Set("Content-Type", "application/json")
+			code := 200
+			if c := r.URL.Query().Get("code"); c != "" {
+				code = atoi(c)
+			}
+			w.WriteHeader(code)
 		case "/missing.bin":
 			w.Header().Set("Content-Type", "application/octet-stream")
 			w.WriteHeader(404)
@@ -99,6 +109,7 @@ func fileRig(t *testing.T) (*core.Engine, *store.Service, *got) {
 }
 
 func itoa(n int) string { b, _ := json.Marshal(n); return string(b) }
+func atoi(s string) int { n, _ := strconv.Atoi(s); return n }
 
 func reqFor(key string) *mcp.CallToolRequest {
 	return &mcp.CallToolRequest{Extra: &mcp.RequestExtra{TokenInfo: &auth.TokenInfo{UserID: key, Extra: map[string]any{"key_id": key}}}}
@@ -202,8 +213,8 @@ func TestUploadURL(t *testing.T) {
 	if code != 200 || !fileID.MatchString(id) || m["name"] != "part.stl" {
 		t.Fatalf("upload: %d %v", code, m)
 	}
-	if code, _ := put(u+"again.stl", []byte("x")); code != 404 {
-		t.Fatalf("upload URL reused: %d", code)
+	if code, m := put(u+"again.stl", []byte("solid again")); code != 200 || m["file"] == id {
+		t.Fatalf("second file on the same URL: %d %v", code, m)
 	}
 	if r := httpRequest(ctx, e, reqFor("k1"), httpIn{Service: "api", Method: "POST", Path: "/upload", BodyFile: id}); r.IsError || string(g.body) != "solid part" {
 		t.Fatalf("uploaded file as body: %s %q", resultText(r), g.body)
@@ -274,5 +285,97 @@ func TestHTMLOKWarns(t *testing.T) {
 	}
 	if txt := resultText(httpRequest(ctx, e, reqFor("k1"), httpIn{Service: "api", Method: "GET", Path: "/created"})); strings.Contains(txt, "warning:") {
 		t.Fatalf("warning on JSON: %s", txt)
+	}
+}
+
+// One URL takes a batch: several files in one multipart request, then more
+// requests until the URL's files run out.
+func TestUploadBatch(t *testing.T) {
+	e, _, _ := fileRig(t)
+	srv := httptest.NewServer(UploadHandler(e))
+	defer srv.Close()
+	old := uploadUses
+	uploadUses = 3
+	defer func() { uploadUses = old }()
+	u := regexp.MustCompile(`http://\S+/upload/u_[A-Za-z0-9_-]+/`).FindString(resultText(uploadURL(e, reqFor("k1"), Options{UploadBase: srv.URL})))
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	mw.WriteField("note", "ignored")
+	for _, n := range []string{"a.stl", "b.stl"} {
+		fw, _ := mw.CreateFormFile("f", n)
+		fw.Write([]byte("solid " + n))
+	}
+	mw.Close()
+	resp, err := http.Post(u, mw.FormDataContentType(), &buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m struct {
+		Files []map[string]any `json:"files"`
+		Left  int              `json:"uses_left"`
+	}
+	json.NewDecoder(resp.Body).Decode(&m)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || len(m.Files) != 2 || m.Left != 1 || m.Files[1]["name"] != "b.stl" || !fileID.MatchString(m.Files[0]["file"].(string)) {
+		t.Fatalf("multipart batch: %d %+v", resp.StatusCode, m)
+	}
+	if ent := files.get(m.Files[0]["file"].(string), "k1"); ent == nil || string(ent.file.Data) != "solid a.stl" {
+		t.Fatal("first file not kept for the key")
+	}
+	put := func(name string) int {
+		req, _ := http.NewRequest("PUT", u+name, strings.NewReader("solid "+name))
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if code := put("c.stl"); code != 200 {
+		t.Fatalf("last file: %d", code)
+	}
+	if code := put("d.stl"); code != 404 {
+		t.Fatalf("URL used up but took another file: %d", code)
+	}
+	// A multipart body with more files than the URL has left stores what fits.
+	u = regexp.MustCompile(`http://\S+/upload/u_[A-Za-z0-9_-]+/`).FindString(resultText(uploadURL(e, reqFor("k1"), Options{UploadBase: srv.URL})))
+	buf.Reset()
+	mw = multipart.NewWriter(&buf)
+	for _, n := range []string{"1.stl", "2.stl", "3.stl", "4.stl"} {
+		fw, _ := mw.CreateFormFile("f", n)
+		fw.Write([]byte("solid " + n))
+	}
+	mw.Close()
+	resp, _ = http.Post(u, mw.FormDataContentType(), &buf)
+	var m2 map[string]any
+	json.NewDecoder(resp.Body).Decode(&m2)
+	resp.Body.Close()
+	if fs, _ := m2["files"].([]any); resp.StatusCode != 404 || len(fs) != 3 || m2["failed"] != "4.stl" {
+		t.Fatalf("over the URL's files: %d %v", resp.StatusCode, m2)
+	}
+}
+
+// An empty body after a write is success (201, 202, 204, and 200 too);
+// only a read that should carry data is flagged.
+func TestEmptyReplies(t *testing.T) {
+	e, svc, _ := fileRig(t)
+	ctx := context.Background()
+	if err := e.S.ReplaceRules(ctx, svc.ID, []rules.Rule{{Method: "*", Pattern: "/empty", Effect: rules.Allow}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		method string
+		code   string
+		flag   bool
+	}{
+		{"POST", "201", false}, {"POST", "202", false}, {"DELETE", "204", false},
+		{"PUT", "200", false}, {"PATCH", "200", false},
+		{"GET", "204", false}, {"GET", "200", true},
+	} {
+		r := httpRequest(ctx, e, reqFor("k1"), httpIn{Service: "api", Method: c.method, Path: "/empty", Query: map[string]any{"code": c.code}})
+		txt := resultText(r)
+		if r.IsError || strings.Contains(txt, "empty_body") != c.flag {
+			t.Errorf("%s %s: flagged=%v want %v: %s", c.method, c.code, strings.Contains(txt, "empty_body"), c.flag, txt)
+		}
 	}
 }
