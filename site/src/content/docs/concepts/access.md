@@ -12,6 +12,14 @@ description: Rename agent keys and connected apps, and set when credentials and 
 - Empty name on an app = the name it signed in with.
 - Known apps get an icon (Claude, Cursor, Gemini, Perplexity, Windsurf, Cline), others a letter. The icon is a label only; nothing trusts it.
 
+## Switching a service off
+
+Service page → **Switch off**. **Switch on** brings it back.
+
+- Agents see it as off; every call is refused with that reason.
+- Rules, credential, keys and apps stay as they are, so on is instant.
+- Good for a pause: an app being upgraded, or a key you're unsure about.
+
 ## Expiry
 
 Optional, off by default. Pick a day; access ends at the end of it (your time zone).

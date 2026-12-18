@@ -319,10 +319,10 @@ async function viewServices() {
   const [svcs, use] = await Promise.all([api('GET', '/api/services'), api('GET', '/api/usage?range=7d').catch(() => null)]);
   const card = (s) => {
     const u = use?.services?.[s.name], ok = credOK(s);
-    return h('a', { class: 'card', href: '#/service/' + s.id },
+    return h('a', { class: 'card' + (s.off ? ' off' : ''), href: '#/service/' + s.id },
       statusRing(u?.last),
       h('div', { class: 'body' },
-        h('div', { class: 'title' }, s.name, s.pending ? h('span', { class: 'chip sug' }, `${s.pending} to review`) : null),
+        h('div', { class: 'title' }, s.name, s.off ? h('span', { class: 'chip bad' }, 'off') : null, s.pending ? h('span', { class: 'chip sug' }, `${s.pending} to review`) : null),
         h('span', { class: 'url mono' }, s.base_url),
         h('div', { class: 'chips' },
           h('span', { class: 'chip' }, (AUTH_LABEL[s.auth_type] || s.auth_type).replace(/ \(.*\)$/, '')),
@@ -641,9 +641,19 @@ async function viewService(id) {
   const credential = credentialPanel(s);
   $('#main').replaceChildren(...[
     h('div', { class: 'row' }, h('a', { href: '#/services' }, '← Services')),
-    h('div', { class: 'head', style: 'margin-bottom:4px' }, h('h2', {}, s.name), h('span', { class: 'url mono mut' }, s.base_url)),
+    h('div', { class: 'head', style: 'margin-bottom:4px' }, h('h2', {}, s.name), s.off ? h('span', { class: 'chip bad' }, 'off') : null, h('span', { class: 'url mono mut' }, s.base_url),
+      h('span', { class: 'sp' }), s.off ? null : h('button', { class: 'sm ghost', title: 'Agents can\'t call it until you switch it on. Rules, credential and access stay as they are.', onclick: () => switchService(s, true) }, 'Switch off')),
+    s.off ? h('div', { class: 'panel off-note' }, h('div', { class: 'row', style: 'margin:0' },
+      h('div', {}, h('b', {}, 'Switched off'), h('div', { class: 'mut' }, `Since ${new Date(s.off).toLocaleString()}. Agents see it as off and no call goes through. Rules, credential and access are kept.`)),
+      h('span', { class: 'sp' }), h('button', { class: 'pri', onclick: () => switchService(s, false) }, 'Switch on'))) : null,
     ok ? null : credential, specErrorPanel(s), nextStepPanel(tree), suggestPanel(tree), declinedPanel(tree), rulesPanel(tree), ok ? credential : null,
     h('div', { class: 'sects' }, settings, keyPanel(s), specPanel(s))].filter(Boolean));
+}
+
+// Off: no agent call goes through; nothing else changes, so on is instant.
+async function switchService(s, off) {
+  try { await api('PUT', `/api/services/${s.id}/off`, { off }); toast(off ? `${s.name} is off: agents can't call it` : `${s.name} is on again`); route(); }
+  catch (e) { toast(e.message, 5000); }
 }
 
 // ---------- credential and connection ----------

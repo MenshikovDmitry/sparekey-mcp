@@ -140,6 +140,9 @@ CREATE INDEX IF NOT EXISTS push_subs_owner ON push_subs(owner_id);`,
 ALTER TABLE suggested_services ADD COLUMN purpose TEXT NOT NULL DEFAULT '';
 ALTER TABLE rules ADD COLUMN purpose TEXT NOT NULL DEFAULT '';
 ALTER TABLE rules ADD COLUMN purpose_by TEXT NOT NULL DEFAULT '';`,
+	// 11: a service the user switched off (unix ms when, 0 = on): no agent
+	// call goes through and agents see it as off; rules and credentials stay
+	`ALTER TABLE services ADD COLUMN off INTEGER NOT NULL DEFAULT 0;`,
 }
 
 // SchemaVersion is the schema this build writes.
@@ -238,15 +241,16 @@ type Service struct {
 	Pending         int      `json:"pending,omitempty"` // suggestions waiting for review (list view only)
 	Secrets         []string `json:"secrets_set"`       // names of fields that hold a value; never the value
 	CredExpires     int64    `json:"cred_expires"`      // unix ms when the credential stops being used; 0 = never
+	Off             int64    `json:"off"`               // unix ms when the user switched it off; 0 = on
 }
 
-const svcCols = `id,owner_id,name,description,base_url,auth_type,auth_name,auth_prefix,case_insensitive,allow_private,allow_http,ca_pem,extra_headers,ops,max_resp_kb,timeout_s,file_urls,file_types,token_url,token_scope,token_auth,login,default_headers,cred_expires`
+const svcCols = `id,owner_id,name,description,base_url,auth_type,auth_name,auth_prefix,case_insensitive,allow_private,allow_http,ca_pem,extra_headers,ops,max_resp_kb,timeout_s,file_urls,file_types,token_url,token_scope,token_auth,login,default_headers,cred_expires,off`
 
 func scanSvc(sc interface{ Scan(...any) error }) (*Service, error) {
 	v := &Service{}
 	var eh, ops, login, dh string
 	if err := sc.Scan(&v.ID, &v.OwnerID, &v.Name, &v.Description, &v.BaseURL, &v.AuthType, &v.AuthName, &v.AuthPrefix,
-		&v.CaseInsensitive, &v.AllowPrivate, &v.AllowHTTP, &v.CAPEM, &eh, &ops, &v.MaxRespKB, &v.TimeoutS, &v.FileURLs, &v.FileTypes, &v.TokenURL, &v.TokenScope, &v.TokenAuth, &login, &dh, &v.CredExpires); err != nil {
+		&v.CaseInsensitive, &v.AllowPrivate, &v.AllowHTTP, &v.CAPEM, &eh, &ops, &v.MaxRespKB, &v.TimeoutS, &v.FileURLs, &v.FileTypes, &v.TokenURL, &v.TokenScope, &v.TokenAuth, &login, &dh, &v.CredExpires, &v.Off); err != nil {
 		return nil, err
 	}
 	if login != "" {
@@ -302,12 +306,13 @@ func (s *Store) SaveService(v *Service) error {
 	}
 	if v.ID == "" {
 		v.ID = NewID()
-		_, err := s.DB.Exec(`INSERT INTO services(`+svcCols+`,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		_, err := s.DB.Exec(`INSERT INTO services(`+svcCols+`,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			v.ID, v.OwnerID, v.Name, v.Description, v.BaseURL, v.AuthType, v.AuthName, v.AuthPrefix, v.CaseInsensitive,
-			v.AllowPrivate, v.AllowHTTP, v.CAPEM, string(eh), string(ops), v.MaxRespKB, v.TimeoutS, v.FileURLs, v.FileTypes, v.TokenURL, v.TokenScope, v.TokenAuth, login, string(dh), max(v.CredExpires, 0), now(), now())
+			v.AllowPrivate, v.AllowHTTP, v.CAPEM, string(eh), string(ops), v.MaxRespKB, v.TimeoutS, v.FileURLs, v.FileTypes, v.TokenURL, v.TokenScope, v.TokenAuth, login, string(dh), max(v.CredExpires, 0), 0, now(), now())
 		return err
 	}
-	// The credential's expiry changes only through SetCredExpires.
+	// The credential's expiry changes only through SetCredExpires, the
+	// switch only through SetServiceOff.
 	_, err := s.DB.Exec(`UPDATE services SET name=?,description=?,base_url=?,auth_type=?,auth_name=?,auth_prefix=?,case_insensitive=?,
 		allow_private=?,allow_http=?,ca_pem=?,extra_headers=?,ops=?,max_resp_kb=?,timeout_s=?,file_urls=?,file_types=?,token_url=?,token_scope=?,token_auth=?,login=?,default_headers=?,updated=? WHERE id=? AND owner_id=?`,
 		v.Name, v.Description, v.BaseURL, v.AuthType, v.AuthName, v.AuthPrefix, v.CaseInsensitive, v.AllowPrivate, v.AllowHTTP,
@@ -339,6 +344,15 @@ func nonNil(a []string) []string {
 		return []string{}
 	}
 	return a
+}
+
+// SetServiceOff switches a service off (no agent call goes through) or
+// back on. Switching off an already-off service keeps when it went off.
+func (s *Store) SetServiceOff(owner, id string, off bool) error {
+	if off {
+		return one(s.DB.Exec(`UPDATE services SET off=CASE WHEN off=0 THEN ? ELSE off END WHERE id=? AND owner_id=?`, now(), id, owner))("no such service")
+	}
+	return one(s.DB.Exec(`UPDATE services SET off=0 WHERE id=? AND owner_id=?`, id, owner))("no such service")
 }
 
 // SetCredExpires sets when a service's credential stops being used (unix

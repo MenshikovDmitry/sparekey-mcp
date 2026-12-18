@@ -246,6 +246,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("PUT /api/services/{id}", s.saveService)
 	api.HandleFunc("DELETE /api/services/{id}", s.deleteService)
 	api.HandleFunc("PUT /api/services/{id}/secret/{field}", s.putSecret)
+	api.HandleFunc("PUT /api/services/{id}/off", s.setServiceOff)
 	api.HandleFunc("POST /api/services/{id}/spec", s.importSpec)
 	api.HandleFunc("GET /api/services/{id}/tree", s.tree)
 	api.HandleFunc("PUT /api/services/{id}/rules", s.putRules)
@@ -428,6 +429,28 @@ func (s *Server) svc(w http.ResponseWriter, r *http.Request) *store.Service {
 		return nil
 	}
 	return v
+}
+
+// setServiceOff switches a service off or on: {"off": true|false}. Off,
+// no agent call goes through; rules, credentials and keys stay as they are.
+func (s *Server) setServiceOff(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Off *bool `json:"off"`
+	}
+	if err := readJSON(r, &in); err != nil || in.Off == nil {
+		fail(w, 400, errors.New(`send {"off": true} or {"off": false}`))
+		return
+	}
+	if err := s.E.S.SetServiceOff(s.owner(r), r.PathValue("id"), *in.Off); err != nil {
+		fail(w, 404, err)
+		return
+	}
+	v, _ := s.E.S.Service(s.owner(r), r.PathValue("id"))
+	off := int64(0)
+	if v != nil {
+		off = v.Off
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "off": off})
 }
 
 func (s *Server) listServices(w http.ResponseWriter, r *http.Request) {

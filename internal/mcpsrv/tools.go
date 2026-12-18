@@ -140,6 +140,8 @@ func search(ctx context.Context, e *core.Engine, in searchIn) (any, error) {
 		}
 		pend, _ := e.S.SuggestedList(h.svc.ID)
 		switch {
+		case h.svc.Off != 0:
+			res = append(res, kv{"hint", "This service is switched off: the user turned it off in the sparekey UI, so nothing is allowed until they switch it on. Tell the user if you need it; don't suggest paths for it."})
 		case len(h.all) == 0 && len(pend) > 0:
 			res = append(res, kv{"hint", fmt.Sprintf("Nothing is allowed on this service yet, and %d suggested paths are waiting for the user's review. Ask the user to approve them in the sparekey UI (search with wait=25 returns as soon as they do); do not propose them again.", len(pend))})
 		case len(h.all) == 0 && len(h.svc.Ops) > 0:

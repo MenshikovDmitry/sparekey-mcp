@@ -290,6 +290,9 @@ func newServer(e *core.Engine, o Options, readOnly bool) *mcp.Server {
 					blk = append(blk, kv{"description", v.Description})
 				}
 				blk = append(blk, kv{"base_url", v.BaseURL})
+				if v.Off != 0 {
+					blk = append(blk, kv{"status", "off: the user switched it off, so no call goes through until they switch it on"})
+				}
 				for _, line := range groupOps(ops, readOnly || core.LimitOf(ctx).ReadOnly) {
 					blk = append(blk, kv{line.method, line.text})
 				}
