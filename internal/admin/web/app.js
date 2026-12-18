@@ -991,21 +991,38 @@ function matchSpec(pat, path, fold) {
   }
   return pat.length === path.length ? spec : null;
 }
-function cmpSpec(a, b, am, bm) {
+function cmpSpec(a, b, am, bm, ac = 0, bc = 0) {
   for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] - b[i];
   if (a.length !== b.length) return a.length - b.length;
+  if (ac !== bc) return ac - bc;
   if ((am === '*') !== (bm === '*')) return am === '*' ? -1 : 1;
   return 0;
 }
+// Query conditions: "/entry.cgi?api=X&method=list" needs each name sent
+// exactly once with that value (* = any value).
+const splitQ = (p) => { const i = p.indexOf('?'); return i < 0 ? [p, ''] : [p.slice(0, i), p.slice(i + 1)]; };
+const condWeight = (cs) => cs.length * 9 + cs.filter(([, v]) => v !== '*').length;
+const conds = (pat) => { const q = splitQ(pat)[1]; return q ? q.split('&').map((kv) => { const i = kv.indexOf('='); return [kv.slice(0, i), kv.slice(i + 1)]; }) : []; };
+function condsMatch(cs, q) {
+  for (const [k, v] of cs) {
+    const vs = q.getAll(k);
+    if (vs.length !== 1 || (v !== '*' && vs[0] !== v)) return false;
+    for (const name of q.keys()) if (name !== k && name.toLowerCase() === k.toLowerCase()) return false;
+  }
+  return true;
+}
 const STRICT = { allow: 0, ask: 1, deny: 2 };
 function decide(rules, method, path, fold) {
-  const ps = segs(path); let best = null, bs = null;
+  const [pp, rawQ] = splitQ(path);
+  const ps = segs(pp), q = new URLSearchParams(rawQ); let best = null, bs = null, bc = 0;
   for (const r of rules) {
     if (r.method !== '*' && r.method !== method) continue;
-    const sp = matchSpec(segs(r.pattern), ps, fold); if (!sp) continue;
-    if (!best) { best = r; bs = sp; continue; }
-    const c = cmpSpec(sp, bs, r.method, best.method);
-    if (c > 0 || (c === 0 && STRICT[r.effect] > STRICT[best.effect])) { best = r; bs = sp; }
+    const sp = matchSpec(segs(splitQ(r.pattern)[0]), ps, fold); if (!sp) continue;
+    const cs = conds(r.pattern); if (cs.length && !condsMatch(cs, q)) continue;
+    const cw = condWeight(cs);
+    if (!best) { best = r; bs = sp; bc = cw; continue; }
+    const c = cmpSpec(sp, bs, r.method, best.method, cw, bc);
+    if (c > 0 || (c === 0 && STRICT[r.effect] > STRICT[best.effect])) { best = r; bs = sp; bc = cw; }
   }
   return best;
 }

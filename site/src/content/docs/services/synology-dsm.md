@@ -42,21 +42,22 @@ Self-signed cert? Paste the CA under **Advanced > Private CA**.
 
 ## Suggested rules
 
+Pick APIs with query conditions:
+
 ```
-GET /webapi/entry.cgi → allow
 GET /webapi/query.cgi → allow
+GET /webapi/entry.cgi?api=SYNO.FileStation.List&method=* → allow
+GET /webapi/entry.cgi?api=SYNO.FileStation.Delete&method=* → ask
 ```
 
-This allows whatever the DSM user can do.
+Anything else on `entry.cgi` stays denied. `GET /webapi/entry.cgi → allow` alone allows whatever the DSM user can do.
 
 ## Gotchas
 
 - **Log in at `auth.cgi`, not `entry.cgi`.** The login path is always denied to agents; on `entry.cgi` it would block every call.
 - `format=sid` instead: session in `data.sid`, sent as the `_sid` query param.
 
-## Known limitations
-
-- No query-param rules yet. The DSM user is the only lock.
+- Agents must send `api` and `method` in `query`. A body or form field with a checked name is refused.
 
 ## Remove it
 
