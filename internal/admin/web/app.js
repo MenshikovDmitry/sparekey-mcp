@@ -573,7 +573,7 @@ async function viewService(id) {
     location.hash = '#/service/' + out.id;
   };
 
-  const who = isNew ? accessPicker(sug?.key_id) : null;
+  const who = isNew ? accessPicker(sug?.key_id || sug?.grant_id) : null;
   const sugBox = sug ? h('div', { class: 'panel inset' },
     h('div', { class: 'row', style: 'margin:0' }, h('b', {}, `Proposed by ${sug.agent}`),
       sug.paths.length ? h('span', { class: 'chip sug' }, `${sug.paths.length} ${sug.paths.length === 1 ? 'path' : 'paths'} to review after`) : null,
@@ -646,7 +646,7 @@ function credentialPanel(s) {
 // allows) get through.
 // accessPicker lists agent keys and connected apps for a new service. Ones
 // that see every service are shown ticked and greyed; the rest start
-// unticked, except the key of the agent that proposed it.
+// unticked, except the key or connected app that proposed it.
 function accessPicker(proposer) {
   const keys = [], grants = [];
   const list = h('div', { class: 'who-list' }, h('span', { class: 'mut' }, 'Loading…'));
@@ -664,7 +664,7 @@ function accessPicker(proposer) {
     const [ks, gs] = await Promise.all([api('GET', '/api/keys'), me?.oauth ? api('GET', '/api/grants').catch(() => []) : []]);
     for (const k of ks.filter((k) => !k.revoked)) keys.push({ id: k.id, name: k.name, read_only: k.read_only, all: k.all_services });
     for (const g of gs) grants.push({ id: g.id, name: g.name || g.client_name, read_only: g.read_only, all: !g.services });
-    const rows = [...keys.map((k) => row(k, k.all, 'agent key', k.id === proposer)), ...grants.map((g) => row(g, g.all, 'connected app', false))];
+    const rows = [...keys.map((k) => row(k, k.all, 'agent key', k.id === proposer)), ...grants.map((g) => row(g, g.all, 'connected app', g.id === proposer))];
     list.replaceChildren(...(rows.length ? rows : [h('span', { class: 'mut' }, 'No agent keys or connected apps yet.')]));
     sync();
   })().catch((e) => list.replaceChildren(h('span', { class: 'bad' }, 'Could not load keys: ' + e.message)));

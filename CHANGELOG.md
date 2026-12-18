@@ -10,6 +10,7 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 ### Fixed
 - Tapping a notification on Android could leave you on an old sparekey tab instead of the request: an old tab the notification worker can't steer now gets a fresh window.
 - The notification worker updates whenever sparekey opens, not only when the notification settings are opened.
+- **Who can use it** on a service proposed by a connected app (claude.ai, ChatGPT) now ticks that app. It only ticked agent keys.
 
 ## [0.7.0] - 2026-12-17
 
