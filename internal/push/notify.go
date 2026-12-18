@@ -91,8 +91,11 @@ func (n *Notifier) Notify(owner string, note core.Note) {
 	if err != nil || len(subs) == 0 {
 		return
 	}
+	// With a passkey, Allow needs the device, which a notification button
+	// can't ask for: offer Open instead.
+	whole := note.Whole && note.Kind == "approval" && !n.S.HasPasskeys(owner)
 	msg, _ := json.Marshal(message{Title: trim(note.Title, 120), Body: trim(note.Body, core.NoteBodyMax), Tag: note.Tag, URL: note.URL,
-		Approval: note.Approval, Whole: note.Whole && note.Kind == "approval"})
+		Approval: note.Approval, Whole: whole})
 	for _, s := range subs {
 		if (note.Kind == "approval" && !s.Approvals) || (note.Kind == "suggestion" && !s.Suggestions) {
 			continue

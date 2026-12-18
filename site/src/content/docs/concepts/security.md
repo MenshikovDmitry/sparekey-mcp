@@ -33,7 +33,7 @@ Plan your rules and tokens around these.
 
 ## Browser agents
 
-An approval only means something if a human gave it. Today sparekey checks *who is signed in*, not *who clicked*.
+An approval only means something if a human gave it. Without a passkey, sparekey checks *who is signed in*, not *who clicked*.
 
 **The risk**
 
@@ -42,16 +42,30 @@ An approval only means something if a human gave it. Today sparekey checks *who 
 - Notification buttons too: a computer-use agent can click them.
 - The agent never sees the token, but it can approve its own calls.
 
-**Until it's fixed**
+**Fix: add a passkey** (Approvals page, **Confirm with a passkey**)
 
-- Don't let an agent drive a browser that's signed in to sparekey. Use a separate browser profile for the agent, or for sparekey.
-- Keep the password manager locked in the agent's profile.
+- Then these need your device (fingerprint, face or PIN), not just the signed-in browser:
+  - **Allow** and **Always allow** on a waiting call
+  - allowing suggested or declined paths, accepting a proposed service
+  - saving rules or key rules, editing a service, switching it on
+  - new agent keys, changing which services a key or connected app can use
+  - adding or removing a passkey
+- Each confirmation is bound to that one request and used once.
+- Deny, switching off and other narrowing steps stay one tap.
+- Notifications show **Review** and **Deny**; Allow opens the page.
+- Adding a passkey sends a notification to your browsers.
+- Lost every passkey? On the server: `sparekey-mcp reset-passkeys <user>`.
+
+**Limits**
+
+- Add the passkey yourself, before you let an agent near the browser. Without one yet, an agent with a virtual authenticator could add its own.
+- Approving a new connected app (OAuth sign-in page) doesn't ask for the passkey. It can only do what your rules already allow.
+- Needs https (or localhost).
+
+**Also**
+
+- Keep the agent in a separate browser profile, with the password manager locked.
 - Shorter sign-in: `SPAREKEY_SESSION_DAYS=1`.
-
-**Planned**
-
-- A passkey check (WebAuthn, with user verification) on every **Allow**, **Always allow** and service approval. A fingerprint or device PIN proves a human pressed it; a browser agent can't supply one.
-- Notification **Allow** then opens the request to confirm with the passkey; **Deny** stays one tap.
 
 ## Network trust
 

@@ -143,6 +143,14 @@ ALTER TABLE rules ADD COLUMN purpose_by TEXT NOT NULL DEFAULT '';`,
 	// 11: a service the user switched off (unix ms when, 0 = on): no agent
 	// call goes through and agents see it as off; rules and credentials stay
 	`ALTER TABLE services ADD COLUMN off INTEGER NOT NULL DEFAULT 0;`,
+	// 12: 0.8.0 passkeys that confirm approvals and access changes
+	`
+CREATE TABLE IF NOT EXISTS passkeys (
+  id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  cred_id TEXT NOT NULL UNIQUE, public_key BLOB NOT NULL, alg INTEGER NOT NULL,
+  sign_count INTEGER NOT NULL DEFAULT 0, name TEXT NOT NULL DEFAULT '',
+  created INTEGER NOT NULL, last_used INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS passkeys_owner ON passkeys(owner_id);`,
 }
 
 // SchemaVersion is the schema this build writes.

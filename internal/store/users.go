@@ -190,6 +190,7 @@ func (s *Store) DeleteUser(id string) error {
 		`DELETE FROM services WHERE owner_id=?`, // credentials, rules and the rest cascade
 		`DELETE FROM agent_keys WHERE owner_id=?`,
 		`DELETE FROM suggested_services WHERE owner_id=?`,
+		`DELETE FROM passkeys WHERE owner_id=?`,
 		`DELETE FROM users WHERE id=?`, // grants and tokens cascade
 	} {
 		if _, err := tx.Exec(q, id); err != nil {

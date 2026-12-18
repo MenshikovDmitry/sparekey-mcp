@@ -100,14 +100,71 @@ function statusRing(last, size = 74) {
 const methClass = (m) => 'meth ' + (m === 'GET' || m === 'HEAD' ? '' : m === 'DELETE' ? 'm-del' : m === 'SUGGEST' ? 'm-sug' : 'm-write');
 const fmtShort = (ms) => new Date(ms).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
-async function api(method, path, body) {
+async function api(method, path, body, passkey) {
   const opt = { method, headers: {}, credentials: 'same-origin' };
   if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
+  if (passkey) opt.headers['X-Sparekey-Passkey'] = passkey;
   const r = await fetch(path, opt);
   const data = await r.json().catch(() => ({}));
   if (r.status === 401 && path !== '/api/login') { showLogin(); throw new Error('login required'); }
+  // This step needs the user's passkey: ask for it, then send the request again.
+  if (r.status === 403 && data.passkey && !passkey) return api(method, path, body, await passkeyAssert(method, path));
   if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
   return data;
+}
+
+// ---------- passkeys ----------
+// passkeyAssert signs a one-time challenge bound to this very request.
+async function passkeyAssert(method, path) {
+  if (!window.isSecureContext || !window.PublicKeyCredential) throw new Error('This step needs your passkey, and this browser can\'t use one here.');
+  const c = await api('POST', '/api/passkeys/challenge', { action: method + ' ' + new URL(path, location.href).pathname });
+  const cred = await navigator.credentials.get({ publicKey: {
+    challenge: unb64u(c.challenge), rpId: c.rp_id, userVerification: 'required', timeout: 120000,
+    allowCredentials: c.allow.map((id) => ({ type: 'public-key', id: unb64u(id) })) } });
+  if (!cred) throw new Error('No passkey was used');
+  const a = cred.response;
+  return b64u(enc(JSON.stringify({ id: b64u(cred.rawId), client_data: b64u(a.clientDataJSON), auth_data: b64u(a.authenticatorData), sig: b64u(a.signature) })));
+}
+
+async function passkeyPanel() {
+  const box = h('div', { class: 'panel' });
+  const list = await api('GET', '/api/passkeys').catch(() => null);
+  if (!list) return box;
+  const usable = window.isSecureContext && window.PublicKeyCredential;
+  const add = async () => {
+    try {
+      const name = prompt('Name this passkey', browserLabel());
+      if (name === null) return;
+      const b = await api('POST', '/api/passkeys/register/begin', {});
+      const cred = await navigator.credentials.create({ publicKey: {
+        challenge: unb64u(b.challenge), rp: { id: b.rp_id, name: b.rp_name },
+        user: { id: unb64u(b.user_id), name: b.user_name, displayName: b.user_name },
+        pubKeyCredParams: [-7, -8, -257].map((alg) => ({ type: 'public-key', alg })),
+        excludeCredentials: b.exclude.map((id) => ({ type: 'public-key', id: unb64u(id) })),
+        authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' }, attestation: 'none', timeout: 120000 } });
+      const r = cred && cred.response;
+      if (!r || !r.getPublicKey || !r.getAuthenticatorData) throw new Error('This browser is too old to add a passkey here. Update it and try again.');
+      const pub = r.getPublicKey();
+      if (!pub) throw new Error('This passkey uses an algorithm sparekey can\'t check.');
+      await api('POST', '/api/passkeys/register', { id: b64u(cred.rawId), client_data: b64u(r.clientDataJSON), auth_data: b64u(r.getAuthenticatorData()),
+        public_key: b64u(pub), alg: r.getPublicKeyAlgorithm(), name });
+      toast('Passkey added'); route();
+    } catch (e) { toast(e.message, 6000); }
+  };
+  const del = async (x) => {
+    if (!confirm(`Remove the passkey "${x.name}"?`)) return;
+    try { await api('DELETE', `/api/passkeys/${x.id}`); toast('Passkey removed'); route(); } catch (e) { toast(e.message, 6000); }
+  };
+  box.replaceChildren(...[h('h3', {}, 'Confirm with a passkey'),
+    h('p', { class: 'help' }, list.length
+      ? 'On: approving calls and giving agents more access (rules, keys, switching a service on) need your passkey. Notifications show Open instead of Allow.'
+      : 'Add a passkey so approving calls and giving agents more access need your device, not just this signed-in browser. An agent driving your browser can\'t approve its own calls.'),
+    ...list.map((x) => h('div', { class: 'row' }, h('span', {}, x.name), h('span', { class: 'mut' }, 'added ' + ago(x.created) + (x.last_used ? ', last used ' + ago(x.last_used) : '')),
+      h('button', { class: 'sm danger', onclick: () => del(x) }, 'Remove'))),
+    usable ? h('div', { class: 'row' }, h('button', { class: list.length ? 'sm' : 'pri', onclick: add }, list.length ? 'Add another passkey' : 'Add a passkey'))
+      : h('p', { class: 'mut' }, 'Passkeys need sparekey on https (or localhost) in a browser that supports them.'),
+    list.length ? h('p', { class: 'mut' }, 'Lost them all? On the server run: sparekey-mcp reset-passkeys <user>') : null].filter(Boolean));
+  return box;
 }
 
 // ---------- secret sealing in the browser (ECDH P-256 + HKDF-SHA256 + AES-GCM) ----------
@@ -1586,6 +1643,7 @@ async function viewApprovals(focus) {
       gone ? `That request (${gone.method} ${gone.path}) ${goneSaid[gone.state] || gone.state}.` : 'That request is no longer here: it was answered or it expired.')) : null,
     ...(open.length ? open.map(card) : [h('div', { class: 'panel' }, h('p', { class: 'mut', style: 'margin:0' }, 'Nothing is waiting for you.'))]),
     await pushPanel(),
+    await passkeyPanel(),
     done.length ? h('div', { class: 'panel scroll' }, h('h3', {}, 'Recent'),
       stack(h('table', {}, h('thead', {}, h('tr', {}, ...['When', 'Call', 'Service', 'Agent', 'Outcome'].map((x) => h('th', {}, x)))),
         h('tbody', {}, ...done.map((x) => h('tr', {},
