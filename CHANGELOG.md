@@ -14,6 +14,8 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 ### Changed
 - One `upload_url` link takes a batch: up to 50 files in 15 minutes, each sent on its own or several in one multipart request (`curl -F f=@a.stl -F f=@b.stl <url>`). Before, every file needed a new link.
 - An empty reply to a write (200, 201, 202 or 204) is plain success: no more `empty_body` problem. Only a GET that should carry data is still flagged.
+- MCP clients now see the real server version (the release, or branch and commit), not a fixed `0.2.0-dev`, so a client that caches tool lists can tell when tools changed.
+- The hint to add `summary` to a held write comes once per agent, and only asks for it where the agent's tool list has the field.
 
 ## [0.8.1] - 2026-12-18
 
