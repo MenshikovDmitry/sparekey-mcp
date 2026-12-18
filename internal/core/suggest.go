@@ -21,7 +21,7 @@ const MaxSuggestPerCall = 50
 // becomes a rule unless the user approves it in the admin UI.
 type SuggestItem struct {
 	Method  string `json:"method" jsonschema:"GET, POST, PUT, PATCH or DELETE"`
-	Path    string `json:"path" jsonschema:"path below the service base URL, e.g. /repos/{owner}/{repo}/issues; use {name} for variable segments"`
+	Path    string `json:"path" jsonschema:"path below the service base URL, e.g. /repos/{owner}/{repo}/issues; use {name} for variable segments. For APIs that pick the operation by query parameter, add those after ?, e.g. /webapi/entry.cgi?api=SYNO.FileStation.List&method=list (* = any value)"`
 	Note    string `json:"note,omitempty" jsonschema:"what the endpoint does, in a few words (max 200 characters)"`
 	Purpose string `json:"purpose,omitempty" jsonschema:"what you need it for, in plain words for the person reviewing it, e.g. 'read open issues to write the weekly summary' (max 200 characters)"`
 }
@@ -148,7 +148,7 @@ func (e *Engine) Suggest(ctx context.Context, agent string, in SuggestInput) (*S
 			continue
 		}
 		seen[m+" "+p] = true
-		if proxy.LoginPath(svc, p) {
+		if path, _ := rules.Split(p); proxy.LoginPath(svc, path) {
 			res.Skipped = append(res.Skipped, SuggestSkip{m, p, loginPathWhy})
 			continue
 		}

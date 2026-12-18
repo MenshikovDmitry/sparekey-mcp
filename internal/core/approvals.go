@@ -59,10 +59,11 @@ type Approval struct {
 	Rule      string `json:"rule"`
 	// CanAlways says "Always allow" can turn this into a standing allow
 	// rule for the method and path.
-	CanAlways bool  `json:"can_always"`
-	Created   int64 `json:"created"`
-	Expires   int64 `json:"expires"` // when it stops waiting, or when an approval lapses
-	Decided   int64 `json:"decided,omitempty"`
+	CanAlways     bool   `json:"can_always"`
+	alwaysPattern string // the rule Always allow adds (path plus query conditions)
+	Created       int64  `json:"created"`
+	Expires       int64  `json:"expires"` // when it stops waiting, or when an approval lapses
+	Decided       int64  `json:"decided,omitempty"`
 
 	owner, caller, fp, svcID string
 }
@@ -313,12 +314,12 @@ func (e *Engine) AlwaysAllow(ctx context.Context, owner, id, by string) (*Approv
 	}
 	replaced := false
 	for i := range rs {
-		if rs[i].Method == c.Method && rs[i].Pattern == c.Path {
+		if rs[i].Method == c.Method && rs[i].Pattern == c.alwaysPattern {
 			rs[i].Effect, replaced = rules.Allow, true
 		}
 	}
 	if !replaced {
-		rs = append(rs, rules.Rule{Method: c.Method, Pattern: c.Path, Effect: rules.Allow})
+		rs = append(rs, rules.Rule{Method: c.Method, Pattern: c.alwaysPattern, Effect: rules.Allow})
 	}
 	if err := e.S.ReplaceRules(ctx, svc.ID, rs); err != nil {
 		return nil, err

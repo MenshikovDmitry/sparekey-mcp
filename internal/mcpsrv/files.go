@@ -46,6 +46,7 @@ type fileEntry struct {
 	// The call it came from, re-checked against the rules on every use;
 	// empty for uploads and URL fetches.
 	service, method, path string
+	query                 map[string]any
 	exp                   time.Time
 }
 
@@ -336,7 +337,7 @@ func resolveFile(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 		if ent == nil {
 			return nil, nop, errorResult("unknown_file", "Unknown or expired file id "+src+" (files last 30 minutes and only work for the key that made them). Get the file again.", false)
 		}
-		if ent.service != "" && !e.StillAllowed(ctx, ent.service, ent.method, ent.path) {
+		if ent.service != "" && !e.StillAllowed(ctx, ent.service, ent.method, ent.path, ent.query) {
 			return nil, nop, errorResult("denied", "The rules no longer allow the call file "+src+" came from.", false)
 		}
 		f = ent.file
@@ -393,7 +394,7 @@ func fileBody(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, in 
 		return release, errorResult("bad_request", "Give one of body, body_file, or form/form_files.", false)
 	}
 	svc, err := e.Service(ctx, in.Service)
-	if err != nil || svc == nil || !e.StillAllowed(ctx, in.Service, in.Method, in.Path) {
+	if err != nil || svc == nil || !e.StillAllowed(ctx, in.Service, in.Method, in.Path, in.Query) {
 		return release, nil
 	}
 	var frees []func()
@@ -452,6 +453,10 @@ func fileBody(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, in 
 	}
 	hdr["Content-Type"] = ct
 	ci.RawBody, ci.Headers = body, hdr
+	ci.FormNames = slices.Collect(maps.Keys(in.Form))
+	for k := range in.FormFiles {
+		ci.FormNames = append(ci.FormNames, k)
+	}
 	return release, nil
 }
 
@@ -475,7 +480,7 @@ func binaryResult(e *core.Engine, kid string, in httpIn, resp *proxy.Response, r
 	case resp.Truncated:
 		blk = kv{"problem", errBlock("file_too_large", fmt.Sprintf("The file is over sparekey's %d MB file limit, so it was not kept. Ask the user to raise SPAREKEY_MAX_FILE_MB, or fetch a smaller file.", e.P.MaxFileBytes>>20), false)}
 	default:
-		ent := &fileEntry{keyID: kid, file: f, service: in.Service, method: in.Method, path: in.Path}
+		ent := &fileEntry{keyID: kid, file: f, service: in.Service, method: in.Method, path: in.Path, query: in.Query}
 		id, err := files.put(ent)
 		if errors.Is(err, proxy.ErrBusy) {
 			blk = kv{"problem", errBlock("busy", "sparekey's file store is busy with other files, so this one was not kept. Try the call again in a minute.", true)}

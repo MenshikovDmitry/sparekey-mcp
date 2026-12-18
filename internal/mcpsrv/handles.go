@@ -22,6 +22,7 @@ type held struct {
 	service string
 	method  string
 	path    string
+	query   map[string]any // the call's query: query-condition rules re-check it
 	body    string
 	isJSON  bool
 	headers map[string]string

@@ -104,3 +104,29 @@ func FuzzNearMiss(f *testing.F) {
 		}
 	})
 }
+
+// FuzzQueryConds checks query conditions on any query: an allow means the
+// checked names were each sent exactly once, with the right value, and in
+// no other spelling.
+func FuzzQueryConds(f *testing.F) {
+	f.Add("api=List&method=list")
+	f.Add("api=List&method=list&method=delete")
+	f.Add("api=List&Method=x&method=list")
+	f.Add("api=List;method=list")
+	f.Fuzz(func(t *testing.T, raw string) {
+		rs := []Rule{{Method: "GET", Pattern: "/e?api=List&method=list", Effect: Allow}, {Method: "GET", Pattern: "/e", Effect: Deny}}
+		r := Decide(rs, "GET", "/e?"+raw, false)
+		if r == nil || r.Effect != Allow {
+			return
+		}
+		q, _ := url.ParseQuery(raw)
+		if len(q["api"]) != 1 || q["api"][0] != "List" || len(q["method"]) != 1 || q["method"][0] != "list" {
+			t.Fatalf("allowed %q", raw)
+		}
+		for k := range q {
+			if (k != "api" && strings.EqualFold(k, "api")) || (k != "method" && strings.EqualFold(k, "method")) {
+				t.Fatalf("allowed %q with %q", raw, k)
+			}
+		}
+	})
+}

@@ -5,10 +5,16 @@
 //	/notes             literal segments
 //	/notes/{id}        {name} or * matches exactly one segment
 //	/notes/**          ** (last segment only) matches zero or more segments
+//	/entry.cgi?api=X&method=list
+//	                   query conditions: each name must be sent exactly once
+//	                   with that value (* = any value); for APIs that pick
+//	                   the operation by query parameter (Synology DSM)
 //
 // Decision: default deny. Among matching rules the most specific wins,
 // compared segment by segment from the left (literal > one-segment > **),
-// then the longer pattern, then an exact method over "*". On a full tie
+// then the longer pattern, then more query conditions (then more of them
+// with an exact value), then an exact
+// method over "*". On a full tie
 // the stricter effect wins: deny, then ask, then allow.
 //
 // Ask is allow with a person in the loop: the call waits until the owner
@@ -18,6 +24,7 @@ package rules
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 )
 
@@ -104,6 +111,7 @@ func isHex(c byte) bool {
 
 // Segments splits a canonical path or a pattern; a trailing slash is ignored.
 func Segments(p string) []string {
+	p, _ = Split(p) // a pattern's query conditions are not segments
 	p = strings.Trim(p, "/")
 	if p == "" {
 		return nil
@@ -144,10 +152,143 @@ type Rule struct {
 	PurposeBy string `json:"purpose_by,omitempty"`
 }
 
+// Cond is one query condition of a pattern: Name sent exactly once with
+// Value ("*" = any value).
+type Cond struct{ Name, Value string }
+
+// MaxConds caps query conditions per pattern.
+const MaxConds = 8
+
+// Split separates a pattern (or a path the core joined with its query)
+// into the path part and the raw query after "?".
+func Split(p string) (path, query string) {
+	path, query, _ = strings.Cut(p, "?")
+	return path, query
+}
+
+// Conds parses a pattern's query conditions (nil without "?"). It assumes
+// a valid pattern; ValidatePattern reports errors.
+func Conds(pattern string) []Cond {
+	_, q := Split(pattern)
+	if q == "" {
+		return nil
+	}
+	var out []Cond
+	for _, kv := range strings.Split(q, "&") {
+		k, v, _ := strings.Cut(kv, "=")
+		out = append(out, Cond{k, v})
+	}
+	return out
+}
+
+// condChar: what a query condition name or value may hold. Plain
+// characters only, so the condition reads the same as what is sent.
+func condChar(c byte) bool {
+	return isUnreserved(c) || c == ':' || c == ','
+}
+
+func validConds(q string) error {
+	parts := strings.Split(q, "&")
+	if len(parts) > MaxConds {
+		return fmt.Errorf("at most %d query conditions", MaxConds)
+	}
+	seen := map[string]bool{}
+	for _, kv := range parts {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok || k == "" || v == "" {
+			return fmt.Errorf("query condition %q must be name=value (value * = any)", kv)
+		}
+		for _, s := range []string{k, v} {
+			if s == "*" && s == v {
+				continue
+			}
+			for i := 0; i < len(s); i++ {
+				if !condChar(s[i]) {
+					return fmt.Errorf("query condition %q: use letters, digits and - . _ ~ : , only", kv)
+				}
+			}
+		}
+		if seen[strings.ToLower(k)] {
+			return fmt.Errorf("query condition %q is listed twice", k)
+		}
+		seen[strings.ToLower(k)] = true
+	}
+	return nil
+}
+
+// condWeight ranks query conditions: more of them first, then more with
+// an exact value (method=list beats method=*).
+func condWeight(cs []Cond) int {
+	w := len(cs) * (MaxConds + 1)
+	for _, c := range cs {
+		if c.Value != "*" {
+			w++
+		}
+	}
+	return w
+}
+
+// condsMatch reports whether the query meets every condition. A name must
+// be sent exactly once, and no other spelling of it (API vs api) may be
+// sent, since some servers fold names and would read the other one.
+func condsMatch(cs []Cond, q url.Values) bool {
+	for _, c := range cs {
+		vs := q[c.Name]
+		if len(vs) != 1 || (c.Value != "*" && vs[0] != c.Value) {
+			return false
+		}
+		for k := range q {
+			if k != c.Name && strings.EqualFold(k, c.Name) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// BodyNames reports whether a request body seems to set a query
+// condition's name itself (form, JSON or multipart field), which servers
+// such as PHP read in place of the query. Conservative: it errs on yes.
+func BodyNames(body []byte, cs []Cond) string {
+	if len(body) == 0 {
+		return ""
+	}
+	low := strings.ToLower(string(body))
+	for _, c := range cs {
+		k := strings.ToLower(c.Name)
+		for i := 0; ; {
+			j := strings.Index(low[i:], k)
+			if j < 0 {
+				break
+			}
+			j += i
+			before := byte(' ')
+			if j > 0 {
+				before = low[j-1]
+			}
+			after := byte(0)
+			if e := j + len(k); e < len(low) {
+				after = low[e]
+			}
+			if !(isUnreserved(before) && before != '~') && (after == '=' || after == '"' || after == '\'' || after == ':' || after == '[') {
+				return c.Name
+			}
+			i = j + 1
+		}
+	}
+	return ""
+}
+
 // ValidatePattern checks pattern syntax.
 func ValidatePattern(p string) error {
 	if p == "" || p[0] != '/' {
 		return errors.New("pattern must start with /")
+	}
+	p, q, hasQ := strings.Cut(p, "?")
+	if hasQ {
+		if err := validConds(q); err != nil {
+			return err
+		}
 	}
 	segs := Segments(p)
 	for i, s := range segs {
@@ -164,7 +305,7 @@ func ValidatePattern(p string) error {
 // Literal reports whether a canonical path can be a rule pattern that
 // matches only itself: every segment is literal.
 func Literal(p string) bool {
-	if ValidatePattern(p) != nil {
+	if strings.Contains(p, "?") || ValidatePattern(p) != nil {
 		return false
 	}
 	for _, s := range Segments(p) {
@@ -217,8 +358,8 @@ func match(pattern, path []string, fold bool) ([]int, bool) {
 	return spec, len(pattern) == len(path)
 }
 
-// cmp returns >0 if a is more specific than b.
-func cmp(a, b []int, am, bm string) int {
+// cmp returns >0 if a is more specific than b (ac, bc: query conditions).
+func cmp(a, b []int, am, bm string, ac, bc int) int {
 	for i := 0; i < len(a) && i < len(b); i++ {
 		if a[i] != b[i] {
 			return a[i] - b[i]
@@ -226,6 +367,9 @@ func cmp(a, b []int, am, bm string) int {
 	}
 	if len(a) != len(b) {
 		return len(a) - len(b)
+	}
+	if ac != bc {
+		return ac - bc
 	}
 	if (am == "*") != (bm == "*") {
 		if am == "*" {
@@ -236,27 +380,46 @@ func cmp(a, b []int, am, bm string) int {
 	return 0
 }
 
-// Decide returns the winning rule, or nil (default deny).
+// Decide returns the winning rule, or nil (default deny). canonPath may
+// carry the call's query after "?" (as url.Values.Encode writes it); rules
+// with query conditions match only when it meets them.
 func Decide(rs []Rule, method, canonPath string, caseInsensitive bool) *Rule {
-	segs := Segments(canonPath)
+	path, rawQ := Split(canonPath)
+	segs := Segments(path)
+	var q url.Values
 	var best *Rule
 	var bestSpec []int
+	bestConds := 0
 	for i := range rs {
 		r := &rs[i]
 		if r.Method != "*" && r.Method != method {
 			continue
 		}
-		spec, ok := match(Segments(r.Pattern), segs, caseInsensitive)
+		rp, _ := Split(r.Pattern)
+		spec, ok := match(Segments(rp), segs, caseInsensitive)
 		if !ok {
 			continue
 		}
+		cs := Conds(r.Pattern)
+		cw := condWeight(cs)
+		if len(cs) > 0 {
+			if q == nil {
+				q, _ = url.ParseQuery(rawQ)
+				if q == nil {
+					q = url.Values{}
+				}
+			}
+			if !condsMatch(cs, q) {
+				continue
+			}
+		}
 		if best == nil {
-			best, bestSpec = r, spec
+			best, bestSpec, bestConds = r, spec, cw
 			continue
 		}
-		c := cmp(spec, bestSpec, r.Method, best.Method)
+		c := cmp(spec, bestSpec, r.Method, best.Method, cw, bestConds)
 		if c > 0 || (c == 0 && r.Effect.Strictness() > best.Effect.Strictness()) {
-			best, bestSpec = r, spec
+			best, bestSpec, bestConds = r, spec, cw
 		}
 	}
 	return best

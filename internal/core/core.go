@@ -172,7 +172,7 @@ func (e *Engine) decider(ctx context.Context, svc *store.Service) (*decider, err
 func (d *decider) decide(m, p string) (*rules.Rule, bool) {
 	// The login endpoint takes the real password: no rule can open it.
 	// A switched-off service opens nothing either.
-	if d.off || d.service != nil && proxy.LoginPath(d.service, p) {
+	if path, _ := rules.Split(p); d.off || d.service != nil && proxy.LoginPath(d.service, path) {
 		return nil, false
 	}
 	var kr *rules.Rule
@@ -324,6 +324,9 @@ type CallInput struct {
 	Headers map[string]string `json:"headers,omitempty" jsonschema:"optional headers (Accept, Content-Type, If-Match and a few others); auth headers are ignored"`
 	Body    any               `json:"body,omitempty" jsonschema:"request body: a JSON value, or a string sent as-is"`
 	RawBody []byte            `json:"-"` // a file body; replaces Body
+	// FormNames lists the text fields of a multipart RawBody, so a rule's
+	// query conditions can't be bypassed by sending the same name there.
+	FormNames []string `json:"-"`
 }
 
 type Denied struct{ Msg string }
@@ -451,7 +454,11 @@ func (e *Engine) Call(ctx context.Context, agent string, in CallInput) (*proxy.R
 	if in.RawBody != nil {
 		body = in.RawBody
 	}
-	r, byKey := dc.decide(m, p)
+	pq := withQuery(p, q)
+	r, byKey := dc.decide(m, pq)
+	if name := dc.bodySetsCond(m, pq, body, in.RawBody != nil, in.FormNames); name != "" {
+		return fail("deny", &Denied{fmt.Sprintf("sparekey: %s %s on %s is blocked: the rules check the query parameter %q, so send it only in query, not in the body or form.", strings.ToUpper(in.Method), p, svc.Name, name)})
+	}
 	approved := false
 	if r != nil && r.Effect == rules.Ask {
 		a.Rule = "ask: " + r.Method + " " + r.Pattern
@@ -468,7 +475,9 @@ func (e *Engine) Call(ctx context.Context, agent string, in CallInput) (*proxy.R
 		fromKey := dc.isKeyRule(r)
 		res := e.ask(owner, cl, fingerprint(owner, cl, svc.ID, m, p, q, in.Headers, body), func() *Approval {
 			x := &Approval{Agent: agent, Service: svc.Name, Method: m, Path: p, Query: a.Query, Body: preview, Rule: r.Method + " " + r.Pattern,
-				Truncated: fullCut || preview != full, FullCut: fullCut, CanAlways: !fromKey && rules.Literal(p), svcID: svc.ID}
+				Truncated: fullCut || preview != full, FullCut: fullCut, svcID: svc.ID}
+			x.alwaysPattern, x.CanAlways = alwaysPattern(p, q, r)
+			x.CanAlways = x.CanAlways && !fromKey
 			if preview != full {
 				x.BodyFull = full
 			}
@@ -503,7 +512,7 @@ func (e *Engine) Call(ctx context.Context, agent string, in CallInput) (*proxy.R
 			if ExplicitDeny(r) {
 				return fail("deny", &Denied{fmt.Sprintf("sparekey: %s %s on %s is blocked for this agent key: the user denied %s %s for it. Do not propose it with suggest_paths; if the task really needs it, tell the user why and let them decide.", strings.ToUpper(in.Method), p, svc.Name, r.Method, r.Pattern)})
 			}
-			if pend := e.pendingFor(svc, m, p); pend != "" {
+			if pend := e.pendingFor(svc, m, pq); pend != "" {
 				return fail("deny", &Denied{fmt.Sprintf("sparekey: %s %s on %s is not allowed for this agent key yet: it is already waiting for the user's review (suggested as %s). Ask the user to approve it in the sparekey UI.", strings.ToUpper(in.Method), p, svc.Name, pend)})
 			}
 			return fail("deny", &Denied{fmt.Sprintf("sparekey: %s %s on %s is not allowed for this agent key: the user limited this key to a set of endpoints, and this is not one of them (search shows what the key may call).%s If you need it, propose it with suggest_paths (with a short note) and ask the user to approve it in the sparekey UI.", strings.ToUpper(in.Method), p, svc.Name, near(e.nearMiss(ctx, svc, dc, m, p)))})
@@ -515,7 +524,7 @@ func (e *Engine) Call(ctx context.Context, agent string, in CallInput) (*proxy.R
 		if r != nil {
 			why = fmt.Sprintf("only a broad rule (%s %s) covers it", r.Method, r.Pattern)
 		}
-		if pend := e.pendingFor(svc, m, p); pend != "" {
+		if pend := e.pendingFor(svc, m, pq); pend != "" {
 			return fail("deny", &Denied{fmt.Sprintf("sparekey: %s %s on %s is not allowed yet: it is already waiting for the user's review (suggested as %s). Do not propose it again; ask the user to approve it in the sparekey UI.", strings.ToUpper(in.Method), p, svc.Name, pend)})
 		}
 		return fail("deny", &Denied{fmt.Sprintf("sparekey: %s %s on %s is not allowed yet: %s.%s If you need it, propose it with suggest_paths (with a short note) and ask the user to approve it in the sparekey UI.", strings.ToUpper(in.Method), p, svc.Name, why, near(e.nearMiss(ctx, svc, dc, m, p)))})
@@ -700,9 +709,10 @@ func (e *Engine) CountAllowedSpecOps(ctx context.Context, svc *store.Service) in
 	return n
 }
 
-// StillAllowed re-checks a call against the current rules, e.g. before
-// serving a slice of an earlier result.
-func (e *Engine) StillAllowed(ctx context.Context, service, method, path string) bool {
+// StillAllowed re-checks a call (with its query, which query-condition
+// rules read) against the current rules, e.g. before serving a slice of
+// an earlier result.
+func (e *Engine) StillAllowed(ctx context.Context, service, method, path string, query map[string]any) bool {
 	svc, err := e.Service(ctx, service)
 	if err != nil || svc == nil {
 		return false
@@ -715,8 +725,82 @@ func (e *Engine) StillAllowed(ctx context.Context, service, method, path string)
 	if err != nil {
 		return false
 	}
+	q, err := queryValues(query)
+	if err != nil || svc.Off != 0 {
+		return false
+	}
 	dc, err := e.decider(ctx, svc)
-	return err == nil && dc.permitted(m, p)
+	return err == nil && dc.permitted(m, withQuery(p, q))
+}
+
+// withQuery joins a canonical path and the call's query the way
+// rules.Decide reads them; query-condition rules match on it.
+func withQuery(p string, q map[string][]string) string {
+	if len(q) == 0 {
+		return p
+	}
+	return p + "?" + url.Values(q).Encode()
+}
+
+// alwaysPattern is the standing rule "Always allow" would add for a call:
+// the literal path, plus the deciding rule's query conditions with the
+// values this call sent, so allowing one Synology API never allows all.
+func alwaysPattern(p string, q map[string][]string, r *rules.Rule) (string, bool) {
+	if !rules.Literal(p) {
+		return "", false
+	}
+	cs := rules.Conds(r.Pattern)
+	if len(cs) == 0 {
+		return p, true
+	}
+	parts := make([]string, len(cs))
+	for i, c := range cs {
+		vs := q[c.Name]
+		if len(vs) != 1 {
+			return "", false
+		}
+		parts[i] = c.Name + "=" + vs[0]
+	}
+	pat := p + "?" + strings.Join(parts, "&")
+	return pat, rules.ValidatePattern(pat) == nil
+}
+
+// bodySetsCond reports the name of a query condition (of any rule that
+// could decide this call) that the body also sets. Many servers (PHP,
+// Synology DSM) read such a name from the body too, which would let a
+// call pass the rule with one value and run another.
+func (d *decider) bodySetsCond(m, pq string, body []byte, raw bool, formNames []string) string {
+	path, _ := rules.Split(pq)
+	var cs []rules.Cond
+	for _, set := range [][]rules.Rule{d.svc, d.key} {
+		for _, r := range set {
+			if r.Method != "*" && r.Method != m {
+				continue
+			}
+			c := rules.Conds(r.Pattern)
+			if len(c) == 0 {
+				continue
+			}
+			rp, _ := rules.Split(r.Pattern)
+			if rules.Decide([]rules.Rule{{Method: r.Method, Pattern: rp, Effect: r.Effect}}, m, path, d.fold) != nil {
+				cs = append(cs, c...)
+			}
+		}
+	}
+	if len(cs) == 0 {
+		return ""
+	}
+	for _, f := range formNames {
+		for _, c := range cs {
+			if strings.EqualFold(f, c.Name) {
+				return c.Name
+			}
+		}
+	}
+	if raw {
+		return "" // a file: its bytes are not fields
+	}
+	return rules.BodyNames(body, cs)
 }
 
 // pendingFor returns the pending suggestion that covers method m on path p,

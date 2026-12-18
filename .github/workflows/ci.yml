@@ -21,6 +21,7 @@ jobs:
         run: |
           go test ./internal/rules -run '^$' -fuzz FuzzCanonical -fuzztime 20s
           go test ./internal/rules -run '^$' -fuzz FuzzDecide -fuzztime 20s
+          go test ./internal/rules -run '^$' -fuzz FuzzQueryConds -fuzztime 20s
           go test ./internal/mcpsrv -run '^$' -fuzz FuzzShape -fuzztime 20s
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...

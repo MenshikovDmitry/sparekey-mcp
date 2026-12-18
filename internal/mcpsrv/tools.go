@@ -149,6 +149,12 @@ func search(ctx context.Context, e *core.Engine, in searchIn) (any, error) {
 		case len(h.all) == 0:
 			res = append(res, kv{"hint", "Nothing is allowed on this service yet. Work out the endpoints you need (API docs, source code or what you know) and propose them with suggest_paths; the user approves them in the sparekey UI."})
 		}
+		for _, op := range h.all {
+			if strings.Contains(op.Path, "?") {
+				res = append(res, kv{"query_rules", "A path with ?name=value only allows calls that send each of those names once in query with that value (* = any value). Call the part before ?, put the names in query, never in the body."})
+				break
+			}
+		}
 		if len(h.svc.Ops) == 0 {
 			res = append(res, kv{"no_api_spec", "This service has no API spec, so search only shows allowed paths. If the API publishes an OpenAPI spec, ask the user to import it in the sparekey UI: search then shows every endpoint with its parameters."})
 		}
@@ -382,7 +388,7 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 		if h = handles.get(in.Handle, kid); h == nil {
 			return errResult("unknown or expired handle (handles last 10 minutes and only work for the key that made the call); call the endpoint again")
 		}
-		if !e.StillAllowed(ctx, h.service, h.method, h.path) {
+		if !e.StillAllowed(ctx, h.service, h.method, h.path, h.query) {
 			return errResult("the rules no longer allow the call this handle came from")
 		}
 		res = append(res, kv{"handle", in.Handle})
@@ -403,7 +409,7 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 			return callErrFor(err, in.Method)
 		}
 		ct := strings.ToLower(resp.Headers["Content-Type"])
-		h = &held{keyID: kid, service: in.Service, method: in.Method, path: in.Path, body: resp.Body, headers: resp.Headers,
+		h = &held{keyID: kid, service: in.Service, method: in.Method, path: in.Path, query: in.Query, body: resp.Body, headers: resp.Headers,
 			isJSON: !resp.Truncated && resp.BodyEncoding == "" && strings.Contains(ct, "json"), redact: resp.Redact, auditID: resp.AuditID}
 		status = resp.Status
 		res = append(res, kv{"status", resp.Status})

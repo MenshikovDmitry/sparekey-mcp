@@ -958,7 +958,10 @@ func (s *Server) check(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]string{"decision": "deny", "why": err.Error()})
 		return
 	}
-	p, err := rules.Canonical(in.Path)
+	// The tester takes a query too (?api=X&method=list), for rules with
+	// query conditions.
+	rawPath, rawQ := rules.Split(in.Path)
+	p, err := rules.Canonical(rawPath)
 	if err != nil {
 		writeJSON(w, 200, map[string]string{"decision": "deny", "why": "path rejected: " + err.Error()})
 		return
@@ -968,6 +971,9 @@ func (s *Server) check(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rs, _ := s.E.S.Rules(v.ID)
+	if q, err := url.ParseQuery(rawQ); err == nil && len(q) > 0 {
+		p += "?" + q.Encode()
+	}
 	x := rules.Decide(rs, m, p, v.CaseInsensitive)
 	if x == nil {
 		writeJSON(w, 200, map[string]string{"decision": "deny", "why": "no rule matches (default deny)"})

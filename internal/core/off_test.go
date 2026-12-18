@@ -27,7 +27,7 @@ func TestServiceOff(t *testing.T) {
 	if ops, _ := e.AllowedOps(ctx, svc, "", ""); len(ops) != 0 {
 		t.Fatalf("off service lists ops: %+v", ops)
 	}
-	if e.StillAllowed(ctx, "api", "GET", "/items/1") {
+	if e.StillAllowed(ctx, "api", "GET", "/items/1", nil) {
 		t.Fatal("handle reads still allowed while off")
 	}
 	// Switching off again keeps when it went off; a stranger can't switch it.
