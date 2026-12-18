@@ -44,7 +44,7 @@ Your agent wants to call your APIs. Your tokens would rather never meet your age
 - 🔔 **Approve from your browser.** A notification with **Allow** and **Deny**, even with the tab closed. Every call lands in the audit log.
 - 📦 **Files both ways.** Upload and download binaries: images, PDFs, 3D models. Files hop between APIs by id, so the model never has to chew through the bytes. Most API bridges for MCP stop at JSON.
 - 🤖 **Your agent does the setup.** It proposes a whole service from the API's docs; you paste the secret and pick who can use it.
-- 🧩 **Any HTTP API, one MCP URL.** Bearer, header, query, basic, OAuth2 client credentials or a session login. An OpenAPI spec is optional.
+- 🧩 **Any HTTP API, one MCP URL.** Bearer, header, query, basic, OAuth2 client credentials, GitHub App or a session login. An OpenAPI spec is optional.
 - ☁️ **claude.ai and ChatGPT directly.** Built-in OAuth sign-in for cloud apps, agent keys for Claude Code, Codex, Cursor and friends.
 - 🪶 **Ultra light.** One static Go binary: about 8 MB to download, about 20 MiB of memory when idle, one SQLite file.
 
@@ -84,7 +84,7 @@ docker run -d --name sparekey \
 |---|---|
 | **Rules** | A tree of paths × GET / POST / PUT·PATCH / DELETE. Click to allow or deny; presets; per-key limits on top. Default deny. |
 | **Suggestions** | `suggest_paths` and `suggest_service` let the agent propose endpoints and whole services. Nothing is allowed until you approve it. |
-| **Auth types** | Bearer, custom header, query parameter, basic, OAuth2 client credentials (auto-renewed), session login (username and password, kept in memory). |
+| **Auth types** | Bearer, custom header, query parameter, basic, OAuth2 client credentials (auto-renewed), GitHub App installation tokens (auto-renewed), session login (username and password, kept in memory). |
 | **Leak protection** | Token echoes redacted in every encoding (raw, URL, JSON, hex, base64), signed URLs masked, `Set-Cookie` dropped, redirects not followed, SSRF guards. |
 | **Output for agents** | Compact tables instead of pretty JSON (25–60% of the tokens), budgets and handles for big answers, `pick` to select fields, errors the agent can act on. |
 | **Files and images** | Images shown to the agent; other files move between APIs by id without passing through the model; one-time upload links for agents with a shell. |
@@ -134,6 +134,7 @@ See `deploy/kubernetes/sparekey-mcp.yaml` (namespace, PVC, Deployment, Service, 
 | Answers to the agent | Never included. Echoes of it in API responses are replaced with `[REDACTED]`. |
 | Logs and audit log | Never written. |
 | OAuth2 client credentials | The client ID and secret are stored and handled like a token. sparekey swaps them for an access token at the token URL, keeps that token in memory only and renews it; it is redacted the same way. |
+| GitHub App | The private key is stored like a token and only signs a short JWT sent to the base URL. The installation token is kept in memory only, renewed, and redacted. The app and installation IDs are not secret and are not redacted. |
 
 | who | can read the token? |
 |---|---|

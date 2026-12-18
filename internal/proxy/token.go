@@ -80,8 +80,9 @@ func renewBefore(life time.Duration) time.Duration {
 }
 
 func tokenFingerprint(svc *store.Service, sec Secrets) [32]byte {
-	parts := []string{svc.AuthType, svc.TokenURL, svc.TokenScope, svc.TokenAuth, sec["client_id"], sec["client_secret"], sec["username"], sec["password"]}
-	if svc.AuthType == "session" {
+	parts := []string{svc.AuthType, svc.TokenURL, svc.TokenScope, svc.TokenAuth, sec["client_id"], sec["client_secret"], sec["username"], sec["password"],
+		sec["app_id"], sec["installation_id"], sec["private_key"]}
+	if svc.AuthType == "session" || svc.AuthType == "github_app" {
 		lj, _ := json.Marshal(svc.Login)
 		parts = append(parts, svc.BaseURL, string(lj))
 	}
@@ -125,9 +126,12 @@ func (p *Proxy) accessToken(ctx context.Context, svc *store.Service, sec Secrets
 	var tok string
 	var life time.Duration
 	var err error
-	if svc.AuthType == "session" {
+	switch svc.AuthType {
+	case "session":
 		tok, life, err = p.login(ctx, svc, sec)
-	} else {
+	case "github_app":
+		tok, life, err = p.githubAppToken(ctx, svc, sec)
+	default:
 		tok, life, err = p.fetchToken(ctx, svc, sec)
 	}
 	if err != nil {

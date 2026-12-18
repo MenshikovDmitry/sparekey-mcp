@@ -511,7 +511,7 @@ func (s *Server) saveService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, ok := core.SecretFields[v.AuthType]; !ok {
-		fail(w, 400, errors.New("auth_type must be bearer, header, query, basic, oauth2, session or none"))
+		fail(w, 400, errors.New("auth_type must be bearer, header, query, basic, oauth2, github_app, session or none"))
 		return
 	}
 	if v.AuthType == "oauth2" {
@@ -628,13 +628,28 @@ func (s *Server) putSecret(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, errors.New("secret must be 1 byte to 16 KB"))
 		return
 	}
+	if v.AuthType == "github_app" {
+		var err error
+		switch field {
+		case "app_id":
+			err = proxy.ValidateAppID(string(plain))
+		case "installation_id":
+			err = proxy.ValidateInstallationID(string(plain))
+		case "private_key":
+			_, err = proxy.ParseRSAKey(string(plain))
+		}
+		if err != nil {
+			fail(w, 400, err)
+			return
+		}
+	}
 	if err := s.E.SetSecret(v, field, plain); err != nil {
 		fail(w, 400, err)
 		return
 	}
 	// Secrets this short are redacted only next to their auth label (see
 	// proxy.shortForms), so the UI tells the user.
-	short := len(plain) < 6 && field != "username" && field != "client_id"
+	short := len(plain) < 6 && field != "username" && field != "client_id" && !proxy.PublicFields[field]
 	writeJSON(w, 200, map[string]any{"ok": true, "encrypted_in_transit": in.Envelope != nil, "short": short})
 }
 

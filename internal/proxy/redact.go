@@ -184,8 +184,10 @@ func NewRedactor(svc *store.Service, sec Secrets) *Redactor {
 		}
 		forms = append(forms, cands...)
 	}
-	for _, v := range sec {
-		add(v)
+	for k, v := range sec {
+		if !PublicFields[k] {
+			add(v)
+		}
 	}
 	if svc != nil && svc.AuthType == "basic" {
 		add(sec["username"] + ":" + sec["password"])
@@ -224,7 +226,7 @@ func shortForms(svc *store.Service, t string) []string {
 	var names []string
 	var out []string
 	switch svc.AuthType {
-	case "bearer", "oauth2":
+	case "bearer", "oauth2", "github_app":
 		return []string{"Bearer " + t, "bearer " + t, "BEARER " + t}
 	case "header", "query":
 		names = []string{svc.AuthName}
