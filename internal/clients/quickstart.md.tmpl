@@ -175,7 +175,7 @@ Local clients (Claude Code, Codex, Cursor, VS Code) can use `http://localhost:80
 If you are an AI agent setting up sparekey for your user, the full guide is [For AI agents](https://github.com/MenshikovDmitry/sparekey-mcp/blob/main/site/src/content/docs/agents/for-agents.md). In short:
 
 1. Your user signs in to sparekey and adds it to you. Give them the steps for your client above, one at a time. On the **Allow** page, **Services I add later** stays ticked.
-2. You do the rest. Ask which app they want, propose it with `suggest_service` (with `key_help` and `key_url`: where they get the key) and send them the `review_url`. They paste the key and press **Save and check**, then **Allow** on the paths.
+2. You do the rest. Ask which app they want, propose it with `suggest_service` (with `key_help` and `key_url`: where they get the key) and send them the `review_url`. They paste the key and press **Approve as suggested** (or **Save and check**, then **Allow** on the paths).
 3. Never ask them to add services, paths or rules by hand, and never ask for a key in the chat. Agent keys go in an environment variable such as `SPAREKEY_KEY`.
 
 A running sparekey serves this page with its own URL filled in at `/setup`, and the same as JSON at `/setup.json`.

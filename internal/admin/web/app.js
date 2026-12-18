@@ -570,7 +570,9 @@ async function viewService(id) {
     h('label', {}, 'Name'), h('div', { class: 'row', style: 'margin:0' }, f.name, h('span', { class: 'mut' }, 'what the agent calls it')),
     h('label', {}, 'What is it?'), f.description);
 
-  const create = async () => {
+  // approve: "Approve as suggested" also allows the proposed paths, reads
+  // allowed and changes on ask, as Approve does on the review list.
+  const create = async (approve) => {
     if (!f.base_url.value || !/^https?:\/\//.test(f.base_url.value)) return toast('Enter the API base URL, e.g. https://api.example.com/v1', 4000);
     if (foreignNeeded() && !foreign.checked) return toast('Tick the box if you trust the token URL\'s host with the client secret, or change the token URL.', 6000);
     if (!f.name.value) autoFill();
@@ -579,7 +581,16 @@ async function viewService(id) {
     let warn = '';
     try { warn = shortNote(await saveSecrets(out.id, cred.ins)); if (warn) toast(warn.trim(), 10000); } catch (e) { toast('Service saved, but the credential was not: ' + e.message, 6000); }
     if (sug) {
-      try { const a = await api('POST', `/api/service-suggestions/${sug.id}/accept`, { service_id: out.id, grant_key: false }); if (a.paths) toast(`${a.paths} proposed paths are waiting for your review.${warn}`, warn ? 10000 : 4000); }
+      try {
+        const a = await api('POST', `/api/service-suggestions/${sug.id}/accept`, { service_id: out.id, grant_key: false });
+        if (approve === true && a.queued?.length) {
+          try {
+            await api('POST', `/api/services/${out.id}/suggested/approve`, { items: a.queued });
+            const w = a.queued.filter((x) => x.method !== 'GET').length;
+            toast(`Allowed ${a.queued.length} proposed ${a.queued.length === 1 ? 'path' : 'paths'}${w ? `; ${w} that ${w === 1 ? 'changes' : 'change'} data will ask you each time` : ''}.${warn}`, warn ? 10000 : 5000);
+          } catch (e) { toast(`Service saved, but the proposed paths are still waiting for review: ${e.message}`, 6000); }
+        } else if (a.paths) toast(`${a.paths} proposed paths are waiting for your review.${warn}`, warn ? 10000 : 4000);
+      }
       catch (e) { toast('Service saved, but the proposal was not closed: ' + e.message, 6000); }
       // The agent's spec, so search lists every endpoint. Only reads the spec; allows nothing.
       const spec = (sug.settings || {}).spec_url;
@@ -615,7 +626,11 @@ async function viewService(id) {
       h('div', { class: 'row' }, h('a', { href: '#/services' }, '← Services')),
       h('h2', {}, sug ? `Add ${sug.name}` : 'Add a service'),
       h('div', { class: 'panel' }, sugBox, basics, Object.keys(cred.ins).length ? lockLine() : null, who.el, advanced,
-        h('div', { class: 'row', style: 'margin-top:16px' }, h('button', { class: 'pri', onclick: create }, 'Save and check'), h('a', { class: 'btn', href: '#/services' }, 'Cancel'))));
+        h('div', { class: 'row', style: 'margin-top:16px' },
+          sug?.paths.length ? h('button', { class: 'pri', onclick: () => create(true), title: 'Save the service and allow every proposed path: reads are allowed, changes (POST, PUT, PATCH, DELETE) ask you each time' }, 'Approve as suggested') : null,
+          h('button', { class: sug?.paths.length ? null : 'pri', onclick: () => create(false) }, 'Save and check'),
+          h('a', { class: 'btn', href: '#/services' }, 'Cancel')),
+        sug?.paths.length ? h('div', { class: 'hint' }, `Approve as suggested allows the ${sug.paths.length} proposed ${sug.paths.length === 1 ? 'path' : 'paths'} as the agent listed ${sug.paths.length === 1 ? 'it' : 'them'}: reads allowed, changes ask each time. Save and check lets you go through them first.`) : null));
     (sug && first ? first : f.base_url).focus({ preventScroll: true });
     return;
   }
@@ -753,7 +768,8 @@ function keyPanel(s) {
 const PROBE_DONE = { ok: 1, reachable: 1, denied: 1, fail: 1, limited: 1 };
 function probeRow(s) {
   const key = 'kh_probe_path_' + s.id;
-  const path = h('input', { class: 'mono', value: localStorage.getItem(key) || '', placeholder: 'optional, e.g. /user', style: 'width:200px', title: 'a GET path you know works below the base URL; sparekey also tries a few common ones' });
+  const path = h('input', { class: 'mono', value: localStorage.getItem(key) || '', placeholder: 'optional, e.g. /user', style: 'width:200px', title: 'a GET path you know works below the base URL; sparekey also tries a few common ones',
+    onkeydown: (e) => { if (e.key === 'Enter' && !btn.disabled) { e.preventDefault(); run(); } } });
   const out = h('div', { class: 'probe' });
   const btn = h('button', {}, 'Check connection');
   let stop = false;
@@ -1218,7 +1234,9 @@ async function viewAccess() {
   const body = h('tbody');
   const signin = h('div');
   let editing = null; // id of the row whose editor is open
-  const create = async () => {
+  // approve: "Approve as suggested" also allows the proposed paths, reads
+  // allowed and changes on ask, as Approve does on the review list.
+  const create = async (approve) => {
     let k;
     try { k = await api('POST', '/api/keys', { name: name.value, expires: endOfDay(newExp.value) }); } catch (e) { return toast(e.message, 5000); }
     const code = h('input', { value: k.key, readonly: true, class: 'mono', style: 'width:100%', 'aria-label': 'New agent key' });
