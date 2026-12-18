@@ -55,7 +55,7 @@ Nobody reads a stored token back, you included. You can only replace it.
 
 Each proposal can carry a **purpose**: what the agent needs it for, in plain words. You read it while reviewing; an allowed path keeps it on its rule (hover **ⓘ** in Rules, **✎** to edit).
 
-**Path notes**: for APIs without a spec, an agent can leave one short note on a path it can call (params, content type, example body). Saved without review, since it changes no access. Search shows it as the agent's; after 3 failed calls (400, 415, 422) as maybe out of date. Hover **note** in Rules to read it, click to edit or clear.
+**Path notes**: one short note per path on how to call it, for APIs without a spec. Agents save them without review (no access changes). Search flags a note as maybe out of date after 3 failed calls. In Rules, hover **note** to read, click to edit or clear.
 
 Nothing an agent sends becomes a rule until you approve it. The agent can wait up to 25 s for your answer (`wait` on `search` and `suggest_service`), no polling.
 
