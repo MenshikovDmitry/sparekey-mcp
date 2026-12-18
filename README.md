@@ -158,7 +158,11 @@ MCP tools over Streamable HTTP (stateless, JSON responses):
 | `http_get` | reads: `service`, `path`, optional `query`, `headers` → status, safe headers, body. Marked read-only, so clients such as ChatGPT don't ask before each call. |
 | `http_write` | changes data: `service`, `method` (POST, PUT, PATCH, DELETE), `path`, optional `query`, `headers`, `body`, `summary` (what the call does in plain words, shown to you if it needs your OK). Marked as able to change data, so clients may ask you first. |
 | both | `pick` returns part of a JSON body (`data.0:10.name`, or several fields as a table: `data.{id,attributes.name}`; `*` flattens nested lists into one row each: `items.*.lines.*.{sku,qty}`). `tidy` shortens decimal strings and midnight datetimes. |
+<<<<<<< HEAD
 | `suggest_paths` | proposes endpoints not allowed yet, each with a `purpose`. You press **Allow**, **Ask** (each call waits for your OK), **Decline** (blocked for 7 days) or **Ignore**. A `note` on a path the agent can already call (how to call it) is saved at once; search shows it. |
+=======
+| `suggest_paths` | proposes endpoints the API has but you have not allowed yet. They land in the UI for you to allow or decline, one by one. Each can say its `purpose` (what the agent needs it for); an allowed path keeps it on the rule, shown on hover in Rules. A `note` on a path the agent can already call (how to call it) is saved at once, no review; search shows it. Each gets **Allow**, **Ask** (each call waits for your OK; highlighted for POST, PUT, PATCH, DELETE), **Decline** (blocked for 7 days) or **Ignore** (just dropped; it can be suggested again). |
+>>>>>>> 2b49064d5afbe32c96cda6152f042cf10abcae55
 | `suggest_service` | proposes an API you have not set up yet: name, base URL, auth type, the endpoints it needs, and where you get the key (`key_help`, `key_url`, shown next to the key box). You create it in the UI and add the credential there; the agent never sends or sees one. `wait` (up to 25 s) waits for you. |
 | `upload_url` | for agents with a shell: a URL to send local files to sparekey (`curl -T model.stl <url>`, or several with `-F`). Up to 50 files in 15 minutes. Gives file ids. |
 | `check_approval` | after a call held by an ask rule: waits (up to 25 s) for your answer; once approved, the agent resends the identical call. |
