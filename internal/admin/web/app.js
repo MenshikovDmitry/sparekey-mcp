@@ -299,6 +299,9 @@ async function route() {
 }
 window.addEventListener('hashchange', route);
 document.addEventListener('DOMContentLoaded', () => {
+  // Pick up a new notification worker after an upgrade, not just when the
+  // notification settings are opened.
+  if ('serviceWorker' in navigator) navigator.serviceWorker.getRegistration().then((r) => r && r.update()).catch(() => {});
   document.querySelectorAll('.logout').forEach((b) => b.addEventListener('click', async () => { await api('POST', '/api/logout', {}); me = null; showLogin(); }));
   // Close the More menu on a tap anywhere else.
   document.addEventListener('click', (e) => { const m = $('#more'); if (m?.open && !m.contains(e.target)) m.open = false; });
@@ -1602,6 +1605,8 @@ async function pushPanel() {
   };
   const test = async (id) => { try { const r = await api('POST', '/api/push/test', { id }); toast(r.sent ? 'Sent. It should show in a few seconds.' : 'Nothing was sent.'); } catch (e) { toast(e.message, 6000); } };
   sugBox.addEventListener('change', () => { if (here) turnOn(); });
+  const noButtons = supported && reg && Notification.maxActions === 0
+    ? h('p', { class: 'mut' }, 'This browser shows no buttons on notifications: tap one to open the request.') : null;
   let ctl;
   if (!supported) ctl = h('p', { class: 'mut' }, 'This browser can\'t get push notifications. On iPhone, add sparekey to the Home Screen first.');
   else if (!window.isSecureContext) ctl = h('p', { class: 'mut' }, 'Notifications need sparekey on https (or localhost).');
@@ -1612,6 +1617,7 @@ async function pushPanel() {
   box.replaceChildren(...[head,
     h('p', { class: 'help' }, 'Get a notification when a call waits for you, even with this tab closed. Your browser vendor delivers it (Google for Chrome), end-to-end encrypted.'),
     ctl,
+    noButtons,
     supported && reg ? h('label', { class: 'row mut' }, sugBox, 'Also when an agent suggests new paths or a new service') : null,
     others.length ? h('div', {}, h('p', { class: 'mut', style: 'margin:10px 0 4px' }, 'Other browsers getting notifications:'),
       ...others.map((x) => h('div', { class: 'row' }, h('span', {}, x.label || x.host), h('span', { class: 'mut' }, x.host + (x.last_ok ? ', last sent ' + ago(x.last_ok) : '')),
