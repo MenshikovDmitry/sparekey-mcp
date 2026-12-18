@@ -145,6 +145,7 @@ type httpIn struct {
 	Path      string            `json:"path,omitempty" jsonschema:"path relative to the service base URL, starting with /; no query string"`
 	Query     map[string]any    `json:"query,omitempty" jsonschema:"query parameters"`
 	Headers   map[string]string `json:"headers,omitempty" jsonschema:"optional headers such as Accept or If-Match; auth headers are ignored"`
+	Summary   string            `json:"-"`
 	Body      any               `json:"body,omitempty" jsonschema:"request body: a JSON value, or a string sent as-is"`
 	Handle    string            `json:"handle,omitempty" jsonschema:"read more of an earlier oversized result; other request fields are then ignored"`
 	Pick      string            `json:"pick,omitempty" jsonschema:"JSON only: return just this part. Dotted path: key, index (0, -1), slice (0:20); a key after a list maps over it (data.0:10.attributes.name); {a,b.c} at the end picks several fields and gives a table with short column names (data.{id,attributes.name}). After a mapped list, an index applies inside each element: items.lines.0.{sku,qty} is the first line of every item. * maps and flattens: items.*.lines.*.{sku,qty} gives one row per line"`
@@ -175,6 +176,7 @@ type writeIn struct {
 	Query     map[string]any    `json:"query,omitempty" jsonschema:"query parameters"`
 	Headers   map[string]string `json:"headers,omitempty" jsonschema:"optional headers such as Content-Type or If-Match; auth headers are ignored"`
 	Body      any               `json:"body,omitempty" jsonschema:"request body: a JSON value, or a string sent as-is"`
+	Summary   string            `json:"summary,omitempty" jsonschema:"what this call does in plain words, naming the thing: Delete the 3D model \"Rabbit\". Shown to the user if the call needs their OK"`
 	BodyFile  string            `json:"body_file,omitempty" jsonschema:"send a file as the raw body: a file id (f_...), or an https URL where the service allows file URLs"`
 	Form      map[string]string `json:"form,omitempty" jsonschema:"send multipart/form-data: text fields"`
 	FormFiles map[string]string `json:"form_files,omitempty" jsonschema:"multipart/form-data file fields: field name to file id (or https URL where allowed)"`
@@ -340,7 +342,7 @@ func newServer(e *core.Engine, o Options, readOnly bool) *mcp.Server {
 					return errorResult("bad_request", "use http_get for "+strings.ToUpper(in.Method)+"; http_write is for POST, PUT, PATCH and DELETE", false), nil, nil
 				}
 				return httpRequest(ctx, e, req, httpIn{Service: in.Service, Method: in.Method, Path: in.Path, Query: in.Query, Headers: in.Headers,
-					Body: in.Body, BodyFile: in.BodyFile, Form: in.Form, FormFiles: in.FormFiles, Pick: in.Pick, Tidy: in.Tidy, MaxChars: in.MaxChars}), nil, nil
+					Body: in.Body, Summary: in.Summary, BodyFile: in.BodyFile, Form: in.Form, FormFiles: in.FormFiles, Pick: in.Pick, Tidy: in.Tidy, MaxChars: in.MaxChars}), nil, nil
 			}))
 		// Deprecated: kept for one release so existing setups keep working.
 		mcp.AddTool(s, &mcp.Tool{Name: "upload_url", Title: "Get a file upload URL",

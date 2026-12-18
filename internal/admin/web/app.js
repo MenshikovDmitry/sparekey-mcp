@@ -1618,36 +1618,58 @@ async function viewApprovals(focus) {
     if (focus) history.replaceState(null, '', '#/approvals');
     route();
   };
+  const size = (n) => n < 1024 ? `${n} B` : `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`;
+  // The body sits behind a disclosure, with its start on the summary line so
+  // nothing is fully out of sight. Short bodies start open.
   const bodyView = (x) => {
-    if (!x.body) return h('p', { class: 'mut' }, 'No body.');
+    if (!x.body) return null;
+    const text = x.body_full || x.body;
     const pre = h('pre', { class: 'mono', 'aria-label': 'Request body' }, x.body);
-    if (!x.truncated) return pre;
-    const note = x.full_cut ? 'Very long body: showing the first 4000 bytes.' : '';
     let full = false;
-    const more = x.body_full ? h('button', { class: 'sm', onclick: () => {
+    const more = x.truncated && x.body_full ? h('button', { class: 'sm', onclick: () => {
       full = !full; pre.textContent = full ? x.body_full : x.body; more.textContent = full ? 'Show less' : 'Show all';
     } }, 'Show all') : null;
-    return h('div', {}, h('div', { class: 'row' }, h('span', { class: 'chip warn', title: 'The body is longer than shown here' }, 'truncated'), more,
-      note ? h('span', { class: 'mut', style: 'font-size:var(--fs-xs)' }, note) : null), pre);
+    const note = x.full_cut ? 'Very long body: showing the first 4000 bytes.' : '';
+    const peek = x.body.replace(/\s+/g, ' ').slice(0, 60);
+    return h('details', { class: 'body', open: x.body.length <= 160 },
+      h('summary', {}, 'Request body', h('span', { class: 'mut' }, ' · ' + (x.truncated ? 'over ' : '') + size(new Blob([text]).size)),
+        h('span', { class: 'peek mono' }, peek)),
+      x.truncated ? h('div', { class: 'row' }, h('span', { class: 'chip warn', title: 'The body is longer than shown here' }, 'truncated'), more,
+        note ? h('span', { class: 'mut', style: 'font-size:var(--fs-xs)' }, note) : null) : null,
+      pre);
   };
+  const methodCls = { DELETE: 'bad', PUT: 'warn', PATCH: 'warn', POST: 'c' };
+  const fromWord = { api_docs: 'the API docs', path: 'the path' };
+  // What the call does leads; who described it is always said, and the
+  // real call is always on screen, so an agent's words can't hide what it does.
+  const meaning = (x) => {
+    const said = x.summary
+      ? h('p', { class: 'said' }, h('span', { class: 'chip sug', title: 'Written by the agent. sparekey does not check it: compare it with the call below.' }, `${x.agent}'s words`),
+        ' sparekey reads the call as ', h('b', {}, x.action), ` (from ${fromWord[x.action_from] || 'the path'}).`)
+      : h('p', { class: 'said' }, `sparekey's reading, from ${fromWord[x.action_from] || 'the path'}. ${x.agent} gave no description.`);
+    return [h('div', { class: 'eyebrow' }, `${x.agent} wants to`), h('h3', { class: 'headline' }, x.summary || x.action), said];
+  };
+  const callLine = (x) => h('div', { class: 'call', 'aria-label': 'The exact call' },
+    h('span', { class: 'chip m ' + (methodCls[x.method] || '') }, x.method),
+    h('code', { class: 'mono' }, x.path, x.query ? h('span', { class: 'mut' }, '?' + x.query) : null));
   const card = (x) => {
     const yes = h('button', { class: 'pri' }, 'Allow');
     const no = h('button', { class: 'danger' }, 'Deny');
-    const always = x.can_always ? h('button', { title: `Allow and add a rule: ${x.method} ${x.path} goes through without asking from now on` }, 'Always allow') : null;
+    const always = x.can_always ? h('button', { class: 'always', title: `Allow and add a rule: ${x.method} ${x.path} goes through without asking from now on` }, 'Always allow') : null;
     const btns = [yes, no, always].filter(Boolean);
     yes.addEventListener('click', () => decide(x, 'approve', btns));
     no.addEventListener('click', () => decide(x, 'deny', btns));
     always?.addEventListener('click', () => decide(x, 'always', btns));
-    return h('div', { class: 'panel appr' + (x.id === focus ? ' focus' : ''), id: 'appr-' + x.id },
-      h('div', { class: 'what' }, h('b', {}, x.method), ' ', x.path, x.query ? h('span', { class: 'mut' }, '?' + x.query) : null),
-      h('dl', {},
-        h('dt', {}, 'Service'), h('dd', {}, x.service),
-        h('dt', {}, 'Agent'), h('dd', {}, x.agent),
-        h('dt', {}, 'Rule'), h('dd', { class: 'mono' }, x.rule),
-        h('dt', {}, 'Waits'), h('dd', { title: fmtTime(x.expires) }, 'for ' + until(x.expires) + ' more')),
+    return h('div', { class: 'panel appr' + (x.id === focus ? ' focus' : ''), id: 'appr-' + x.id, role: 'group', 'aria-label': x.summary || x.action },
+      h('div', { class: 'top' }, h('span', { class: 'svc' }, x.service), h('span', { class: 'sp' }),
+        h('span', { class: 'mut', title: fmtTime(x.expires) }, until(x.expires) + ' left')),
+      ...meaning(x),
+      callLine(x),
       bodyView(x),
-      h('div', { class: 'row' }, ...btns, h('span', { class: 'mut', style: 'font-size:var(--fs-xs)' },
-        'Allow lets this exact call through once; the agent sends it again within 10 minutes.' + (always ? ' Always allow also adds a rule, so ' + x.method + ' ' + x.path + ' stops asking.' : ''))));
+      h('details', { class: 'reason' }, h('summary', { class: 'mut' }, 'Why am I asked?'),
+        h('p', {}, 'The rule ', h('code', { class: 'mono' }, x.rule), ' asks you each time.', x.purpose ? ` It was added for: ${x.purpose}` : ''),
+        h('p', { class: 'mut' }, 'Allow lets this exact call through once; the agent sends it again within 10 minutes.' + (always ? ` Always allow also adds a rule, so ${x.method} ${x.path} stops asking.` : ''))),
+      h('div', { class: 'acts-appr' }, ...btns));
   };
   // A link to one request (from a notification or an agent) puts it first.
   const open = list.filter((x) => x.state === 'pending').sort((a, b) => (b.id === focus) - (a.id === focus));
@@ -1659,7 +1681,7 @@ async function viewApprovals(focus) {
     h('div', { class: 'head' }, h('h2', {}, 'Approvals'), h('span', { class: 'sp' }), h('button', { onclick: route }, 'Refresh')),
     h('p', { class: 'help' }, 'Calls that match an "ask" rule wait here for you. Nothing is sent until you approve, and a call nobody answers expires after 15 minutes.'),
     focus && !open.some((x) => x.id === focus) ? h('div', { class: 'panel' }, h('p', { class: 'mut', style: 'margin:0' },
-      gone ? `That request (${gone.method} ${gone.path}) ${goneSaid[gone.state] || gone.state}.` : 'That request is no longer here: it was answered or it expired.')) : null,
+      gone ? `That request (${gone.summary || gone.action}: ${gone.method} ${gone.path}) ${goneSaid[gone.state] || gone.state}.` : 'That request is no longer here: it was answered or it expired.')) : null,
     ...(open.length ? open.map(card) : [h('div', { class: 'panel' }, h('p', { class: 'mut', style: 'margin:0' }, 'Nothing is waiting for you.'))]),
     await pushPanel(),
     await passkeyPanel(),
@@ -1667,7 +1689,7 @@ async function viewApprovals(focus) {
       stack(h('table', {}, h('thead', {}, h('tr', {}, ...['When', 'Call', 'Service', 'Agent', 'Outcome'].map((x) => h('th', {}, x)))),
         h('tbody', {}, ...done.map((x) => h('tr', {},
           h('td', { class: 'mut nw', title: fmtTime(x.created) }, ago(x.created)),
-          h('td', { class: 'mono' }, x.method + ' ' + x.path),
+          h('td', {}, h('div', {}, x.summary || x.action), h('div', { class: 'mono mut sm' }, x.method + ' ' + x.path)),
           h('td', {}, x.service), h('td', {}, x.agent),
           h('td', { class: stateCls[x.state] || '' }, x.state === 'used' ? 'approved, sent' : x.state))))))) : null].filter(Boolean));
   if (focus) document.getElementById('appr-' + focus)?.scrollIntoView({ block: 'center' });

@@ -8,6 +8,10 @@
 // opens that request's page. Allow is offered only when the notification
 // shows the whole call (no query or body, path not cut off); otherwise it is
 // Review and Deny. Browsers show two buttons at most.
+//
+// The title says what the call does (the agent's summary, or sparekey's own
+// reading); the body says who asks on which service and carries the real
+// method and path.
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 
@@ -67,7 +71,8 @@ async function decide(note, approve) {
       method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}',
     });
     if (r.ok) {
-      await self.registration.showNotification(approve ? 'Allowed' : 'Denied', {
+      const what = String(note.title || '').replace(/\?$/, '');
+      await self.registration.showNotification((approve ? 'Allowed: ' : 'Denied: ') + what, {
         body: note.body, tag: note.tag, icon: 'favicon.svg', data: { url: '/#/approvals' },
       });
       return;

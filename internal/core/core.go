@@ -323,7 +323,11 @@ type CallInput struct {
 	Query   map[string]any    `json:"query,omitempty" jsonschema:"query parameters; values are strings, numbers, booleans or arrays of them"`
 	Headers map[string]string `json:"headers,omitempty" jsonschema:"optional headers (Accept, Content-Type, If-Match and a few others); auth headers are ignored"`
 	Body    any               `json:"body,omitempty" jsonschema:"request body: a JSON value, or a string sent as-is"`
-	RawBody []byte            `json:"-"` // a file body; replaces Body
+	// Summary is the agent's plain description of the call, shown to the
+	// user when it needs approval. It is not part of the call: a resend
+	// with a different summary is the same call.
+	Summary string `json:"summary,omitempty"`
+	RawBody []byte `json:"-"` // a file body; replaces Body
 	// FormNames lists the text fields of a multipart RawBody, so a rule's
 	// query conditions can't be bypassed by sending the same name there.
 	FormNames []string `json:"-"`
@@ -475,7 +479,9 @@ func (e *Engine) Call(ctx context.Context, agent string, in CallInput) (*proxy.R
 		fromKey := dc.isKeyRule(r)
 		res := e.ask(owner, cl, fingerprint(owner, cl, svc.ID, m, p, q, in.Headers, body), func() *Approval {
 			x := &Approval{Agent: agent, Service: svc.Name, Method: m, Path: p, Query: a.Query, Body: preview, Rule: r.Method + " " + r.Pattern,
+				Summary: CleanSummary(in.Summary), Purpose: r.Purpose,
 				Truncated: fullCut || preview != full, FullCut: fullCut, svcID: svc.ID}
+			x.Action, x.ActionFrom = describe(svc, m, p)
 			x.alwaysPattern, x.CanAlways = alwaysPattern(p, q, r)
 			x.CanAlways = x.CanAlways && !fromKey
 			if preview != full {
@@ -488,15 +494,17 @@ func (e *Engine) Call(ctx context.Context, agent string, in CallInput) (*proxy.R
 			return fail("deny", res.err)
 		case res.pending != nil:
 			x := res.pending
-			pa := &PendingApproval{ID: x.ID, State: x.State, Expires: time.UnixMilli(x.Expires), URL: e.link("/#/approvals/" + x.ID),
-				Msg: fmt.Sprintf("sparekey: %s %s on %s needs the user's approval each time. It is waiting as %s until %s. Ask the user to approve it (send them approval_url if given), then call check_approval with this id (it can wait for the answer); once approved, send the exact same call again within %d minutes.",
-					m, p, svc.Name, x.ID, time.UnixMilli(x.Expires).UTC().Format("15:04 UTC"), int(AskUseWithin/time.Minute))}
+			msg := fmt.Sprintf("sparekey: %s %s on %s needs the user's approval each time. It is waiting as %s until %s. Ask the user to approve it (send them approval_url if given), then call check_approval with this id (it can wait for the answer); once approved, send the exact same call again within %d minutes.",
+				m, p, svc.Name, x.ID, time.UnixMilli(x.Expires).UTC().Format("15:04 UTC"), int(AskUseWithin/time.Minute))
+			if x.Summary == "" {
+				msg += ` The user sees it as "` + x.Action + `". Next time a call may need approval, add summary: what it does in plain words, naming the thing (Delete the 3D model "Rabbit").`
+			}
+			pa := &PendingApproval{ID: x.ID, State: x.State, Expires: time.UnixMilli(x.Expires), URL: e.link("/#/approvals/" + x.ID), Msg: msg}
 			if !res.fresh {
 				return nil, pa
 			}
-			nb := agent + " wants to call " + m + " " + p
-			whole := a.Query == "" && len(body) == 0 && len([]rune(nb)) <= NoteBodyMax
-			e.notify(owner, Note{Kind: "approval", Title: "Approve " + m + " on " + svc.Name + "?", Body: nb, Tag: x.ID, URL: "/#/approvals/" + x.ID, Approval: x.ID, Whole: whole})
+			n := approvalNote(x, a.Query != "", len(body) > 0)
+			e.notify(owner, n)
 			return fail("ask", pa)
 		}
 		approved = true
