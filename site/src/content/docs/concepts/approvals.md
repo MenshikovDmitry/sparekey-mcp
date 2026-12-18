@@ -10,7 +10,7 @@ An **ask** rule lets the agent make a call, but only after you say yes to that o
 1. Set a rule to **ask**: press **Ask** on a suggested endpoint (the highlighted choice for POST, PUT, PATCH, DELETE), or click a toggle in the rules tree until it shows `?` (inherit → allow → ask → deny).
 2. The agent's matching call is held. Nothing is sent upstream.
 3. The agent gets an `approval_url` to send you: it opens that request. You see method, path, service, agent, query and the body with secrets masked. A body over 600 characters is marked **truncated**; **Show all** shows up to 4000 bytes.
-4. **Allow** (this call, once), **Deny**, or **Always allow** (this call, and a rule so the same method and path stop asking). All go to the audit log.
+4. **Allow** (this call, once), **Deny**, or **Always allow** (this call, and a rule so the same method and path stop asking). All go to the audit log. With a [passkey](../security/#browser-agents), Allow and Always allow ask for it.
 5. The agent calls `check_approval` (it can wait up to 25 s per call), then sends the exact same call again.
 
 ## Rules of the hold
@@ -42,6 +42,7 @@ An **ask** rule lets the agent make a call, but only after you say yes to that o
 | **Review** | opens this request: Allow, Deny or Always allow |
 
 - You get **Allow** and **Deny** when the notification shows the whole call: no query, no body, path not cut off. Otherwise **Review** and **Deny**, so you never allow what you haven't seen.
+- With a passkey: always **Review** and **Deny**. Allow on the page, with the passkey.
 - Tapping the notification itself opens the request.
 - Signed out or session expired: **Allow** and **Deny** open sparekey instead.
 - Notifications stay on screen until you answer (Chrome and Edge; Firefox on Windows).

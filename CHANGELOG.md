@@ -4,6 +4,8 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-18
+
 **Upgrading:** back up `/data` first. This release moves the database to schema 12 (a service can be switched off; passkeys), and 0.7.0 can't open it, so a rollback means restoring that backup.
 
 ### Added
@@ -13,8 +15,10 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 - Rules can check query parameters: `/webapi/entry.cgi?api=SYNO.FileStation.List&method=*` matches only that API, so Synology DSM and similar APIs can be allowed per operation. **Always allow** keeps the conditions. A body or form field that repeats a checked name is refused.
 - **Switch off** on a service page: agents see the service as off and every call is refused, while its rules, credential and access stay. **Switch on** brings it back. New admin API `PUT /api/services/{id}/off`. Database schema 11.
 - The test notification has a button, so you can check whether this browser shows them. Notify me says when a browser shows none.
-- Security docs: **Browser agents**, the risk of an agent clicking Allow in a signed-in admin tab, what to do now and how a passkey fixes it.
 - **Confirm with a passkey** (Approvals page): once added, approving calls and giving agents more access (rules, keys, access, switching a service on) need your passkey, bound to that one request. Notifications then offer Review and Deny. `sparekey-mcp reset-passkeys <user>` removes a user's passkeys. Database schema 12.
+
+### Changed
+- Docs: shorter README (examples moved to the docs site), current versions everywhere, query rules and passkeys covered, **Browser agents** section in Security.
 
 ### Fixed
 - Tapping a notification on Android could leave you on an old sparekey tab instead of the request: an old tab the notification worker can't steer now gets a fresh window.
@@ -226,7 +230,9 @@ First release, licensed under AGPL-3.0-only. Single admin user, bearer agent key
 - Docker image (amd64, arm64) and an example Kubernetes manifest.
 - Numbered, forward-only database migrations; a release refuses a database written by a newer one.
 
-[Unreleased]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.7.0...v0.8.0
+[0.7.0]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.4.1...v0.5.0

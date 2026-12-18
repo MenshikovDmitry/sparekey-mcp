@@ -21,11 +21,11 @@ Plan your rules and tokens around these.
 :::
 
 - **What you allowed.** Allow `DELETE` and an agent can delete, including after a prompt injection.
-- **One-path APIs.** Rules see method + path only. GraphQL, JSON-RPC, Synology DSM's `/webapi/entry.cgi`: one endpoint, many operations. Allow it and you allow all of them, a read and a delete alike. Use a limited account in the app.
+- **One-endpoint APIs.** Rules see method, path and query parameters, not the body. GraphQL and JSON-RPC: one endpoint, the operation in the body. Allow it and you allow every operation, a read and a delete alike. Use a limited account in the app. (Query-routed APIs such as Synology DSM can be allowed per operation with query conditions.)
 - **Your data.** sparekey hides the token, not what the agent reads.
 - **A compromised host.** Server control, or database + master key, reveals tokens.
 - **A compromised browser.** XSS or a bad extension in the admin UI.
-- **A browser agent on your admin UI.** An agent that drives your browser (Claude in Chrome, computer use) can click **Allow** on a signed-in sparekey tab, like you. See [Browser agents](#browser-agents).
+- **A browser agent on your admin UI, without a passkey.** An agent that drives your browser (Claude in Chrome, computer use) can click **Allow** on a signed-in sparekey tab, like you. Add a passkey: see [Browser agents](#browser-agents).
 - **Transformed tokens.** Hashed, split or double-encoded tokens aren't redacted.
 - **Very short secrets.** Under 6 characters, a secret is redacted only next to its label (`Bearer ab12`, `api_key=ab12`), not on its own. The admin UI warns when you save one.
 - **Loops.** No per-key rate limit yet.

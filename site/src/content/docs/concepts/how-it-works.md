@@ -6,7 +6,7 @@ description: How sparekey hides tokens, decides which calls go through, and keep
 One MCP endpoint in front of your APIs. Per call:
 
 ```
-agent ──MCP──▶ sparekey ─▶ rules: method + path allowed?
+agent ──MCP──▶ sparekey ─▶ rules: method + path (+ query) allowed?
                          ├─▶ vault: decrypt this service's token
                          ├─▶ API: send, token added here
                          └─▶ answer: redact, shape, audit
@@ -42,7 +42,7 @@ Nobody reads a stored token back, you included. You can only replace it.
 - Patterns: `*` or `{name}` = one path segment. A trailing `/**` = everything below.
 - Query conditions: `/entry.cgi?api=X&method=list` matches only when each name is sent once with that value (`*` = any value). For APIs that pick the operation by query parameter. The agent must send those names in `query`, never in the body.
 - Several match? The most specific wins, whatever the order: a literal segment beats `{name}` beats `*`, then the longer pattern, then more query conditions (an exact value beats `*`), then an exact method beats `*`. A tie goes to the stricter: deny, then ask, then allow.
-- Method and path only, not query or body. One endpoint that does many things (GraphQL, JSON-RPC, Synology `/webapi/entry.cgi`) is allowed or denied as a whole. See [Security](../security/).
+- Never the body. An endpoint that takes the operation in the body (GraphQL, JSON-RPC) is allowed or denied as a whole. See [Security](../security/).
 - Path tricks (`..`, `//`, encoded slashes) are refused, not "fixed". sparekey sends exactly the path it checked.
 
 ## Agents propose, you approve

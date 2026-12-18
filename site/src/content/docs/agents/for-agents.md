@@ -56,7 +56,7 @@ Give them the steps for the app they are talking to you in, one at a time:
 ## Later
 
 - Need another endpoint: `suggest_paths`, send the `review_url`, wait with `search`.
-- `approval_pending` on a change: changes ask each time by default. Send them the `approval_url` (it opens that request; with browser notifications on they can press Allow right there), call `check_approval`, then repeat the exact same call.
+- `approval_pending` on a change: changes ask each time by default. Send them the `approval_url` (it opens that request), call `check_approval`, then repeat the exact same call.
 - Every error has a hint. Follow it.
 - Wrong base URL on a service you proposed? A proposal can't change it: propose it again under a new name, or ask the user to edit it in the service's settings.
 - Keep answers small with `pick`, e.g. `data.{id,name}`.

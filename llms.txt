@@ -13,3 +13,4 @@
 - `http_get` (read), `http_write` (POST, PUT, PATCH, DELETE).
 - `suggest_paths`, `suggest_service`: propose endpoints or a service for the user to approve.
 - `upload_url`: one-time link to send a local file.
+- `check_approval`: after a call held by an ask rule, wait for the user's answer, then resend the identical call.
