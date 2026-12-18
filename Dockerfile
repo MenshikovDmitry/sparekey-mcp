@@ -5,7 +5,9 @@ COPY . .
 # vendor/ is used when present (offline builds); otherwise modules are downloaded
 RUN if [ ! -d vendor ]; then go mod download; fi
 ARG TARGETOS TARGETARCH
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /sparekey-mcp ./cmd/sparekey-mcp
+# VERSION is what MCP clients see as the server version (the release, or branch+commit)
+ARG VERSION=dev
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X sparekey-mcp/internal/mcpsrv.Version=${VERSION}" -o /sparekey-mcp ./cmd/sparekey-mcp
 RUN mkdir -p /out/data
 
 FROM gcr.io/distroless/static-debian12:nonroot

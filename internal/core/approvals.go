@@ -107,6 +107,25 @@ type Note struct {
 type approvals struct {
 	mu   sync.Mutex
 	byID map[string]*Approval
+	// hinted records callers already told about summary, so an agent whose
+	// client has an older tool list (no summary field) isn't asked each time.
+	hinted map[string]bool
+}
+
+// summaryHint reports whether caller should still be told about summary,
+// and marks it told. Once per caller while the server runs.
+func (e *Engine) summaryHint(caller string) bool {
+	a := &e.appr
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.hinted[caller] {
+		return false
+	}
+	if a.hinted == nil {
+		a.hinted = map[string]bool{}
+	}
+	a.hinted[caller] = true
+	return true
 }
 
 type callerKey struct{}

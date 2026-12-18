@@ -36,6 +36,12 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=sha
+      - id: ver
+        # A release reports its version (0.8.2); other builds branch+commit (main+2b49064).
+        run: |
+          v='${{ steps.meta.outputs.version }}'
+          case "$GITHUB_REF" in refs/tags/v*) ;; *) v="$v+${GITHUB_SHA::7}" ;; esac
+          echo "version=$v" >> "$GITHUB_OUTPUT"
       - name: log in
         if: github.event_name != 'pull_request'
         uses: docker/login-action@v3
@@ -50,5 +56,6 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: VERSION=${{ steps.ver.outputs.version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
