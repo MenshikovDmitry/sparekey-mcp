@@ -53,6 +53,7 @@ browser ─▶ admin (API + embedded web UI) ─▶ core / store
 2. **Default deny.** No rule, or only a broad rule where a deny is more
    specific, means deny. Suggestions are inert: `suggest_paths` only writes a
    review list (`suggest_service` a proposal); only the admin UI creates rules or services.
+   Path notes are saved without review because they never change access.
    A service's session login path is denied before any rule is read.
 3. **The token never reaches an agent or a log.** Credentials are write-only in
    the admin API. Everything upstream sends back goes through the service's

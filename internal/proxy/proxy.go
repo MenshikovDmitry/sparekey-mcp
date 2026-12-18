@@ -156,6 +156,7 @@ type Response struct {
 	Redact       *Redactor         `json:"-"` // for every later view of this response
 	Bytes        int               `json:"-"`
 	AuditID      string            `json:"-"` // the audit row for this call
+	Note         *store.PathNote   `json:"-"` // the path note covering this call, if any
 }
 
 // Secrets holds decrypted credential fields for one call.

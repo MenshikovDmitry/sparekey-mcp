@@ -56,6 +56,7 @@ Give them the steps for the app they are talking to you in, one at a time:
 ## Later
 
 - Need another endpoint: `suggest_paths`, send the `review_url`, wait with `search`.
+- Calling a path took something not obvious (no spec)? Save one short `note` on it with `suggest_paths`. No review; it replaces the old note.
 - `approval_pending` on a change: changes ask each time by default. Send them the `approval_url` (it opens that request), call `check_approval`, then repeat the exact same call.
 - On every `http_write`, pass `summary`: what it does in plain words, naming the thing (Delete the 3D model "Rabbit"). The user sees it if the call needs their OK.
 - Every error has a hint. Follow it.

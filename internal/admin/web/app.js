@@ -1110,6 +1110,7 @@ function rulesPanel(tree) {
   const addPath = (p) => { const s = segs(p); return node(s.length ? '/' + s.join('/') : ''); };
   for (const op of tree.ops) { const n = addPath(op.path); n.exact = true; n.ops[op.method] = op.summary || '-'; }
   for (const x of tree.suggested || []) { const n = addPath(x.path); n.exact = true; n.sug = n.sug || {}; n.sug[x.method] = x.purpose || x.note || 'suggested'; }
+  for (const x of tree.notes || []) addPath(x.path).exact = true;
   for (const d of tree.discovered) { const n = addPath(d.path); n.exact = true; n.tried[d.method] = true; n.hits += d.hits; n.disc = true; }
   for (const r of rules) { const s = segs(r.pattern); if (s[s.length - 1] === '**') addPath('/' + s.slice(0, -1).join('/')).folderRule = true; else addPath(r.pattern).exact = true; }
 
@@ -1159,6 +1160,31 @@ function rulesPanel(tree) {
       h('div', { class: 'mut' }, r.purpose_by ? `${r.purpose_by}'s words, unverified` : 'your words')));
     return h('span', { class: 'why-wrap' }, hoverTip(h('span', { class: 'why', tabindex: '0', role: 'note', 'aria-label': 'What this rule is for' }, 'ⓘ'), lines), edit);
   };
+  // Notes on how to call a path (agents write them without review; they
+  // never change access). Hover to read, click to edit or clear: saved at once.
+  let notes = tree.notes || [];
+  const noteChip = (path) => {
+    const here = notes.filter((x) => x.path === path);
+    if (!here.length) return null;
+    const stale = here.some((x) => x.fails >= 3);
+    const lines = () => here.map((x) => h('div', {}, h('b', {}, x.method), ': ', x.note,
+      h('div', { class: 'mut' }, `${x.by ? x.by + "'s words, unverified" : 'your words'} · ${fmtTime(x.edited)}`),
+      x.fails >= 3 ? h('div', { class: 'warn' }, 'May be out of date: calls that worked now keep failing.') : null));
+    const edit = async () => {
+      for (const x of here) {
+        const v = prompt(`Note on ${x.method} ${path} (blank to clear)`, x.note);
+        if (v === null || v.trim() === x.note) continue;
+        try {
+          await api('PUT', `/api/services/${svc.id}/notes`, { method: x.method, path, note: v.trim() });
+          notes = notes.filter((n) => n !== x);
+          if (v.trim()) notes.push({ ...x, note: v.trim().slice(0, 400), by: '', edited: Date.now(), fails: 0 });
+          toast(v.trim() ? 'Note saved' : 'Note cleared');
+        } catch (e) { toast(e.message, 5000); }
+      }
+      render();
+    };
+    return hoverTip(h('button', { class: 'badge note' + (stale ? ' stale' : ''), 'aria-label': `Notes on ${path}${stale ? ', may be out of date' : ''}`, onclick: edit }, stale ? 'note ⚠' : 'note'), lines);
+  };
   // Which spec endpoints the wildcard rules on a row decide, so "/repos/**"
   // isn't a guess. Only endpoints where this exact rule is the one that wins.
   const coverChip = (target) => {
@@ -1191,7 +1217,7 @@ function rulesPanel(tree) {
         h('span', { class: 'mono', title: n.path || '/' }, name),
         n.disc && mode !== 'folder' ? h('span', { class: 'badge', title: 'an agent tried this and was denied' }, `tried ×${n.hits}`) : null,
         n.sug && mode !== 'folder' ? h('span', { class: 'badge sug', title: 'an agent says this endpoint exists; review it in Suggested endpoints' }, 'suggested') : null,
-        whyChip(target), coverChip(target),
+        whyChip(target), coverChip(target), mode !== 'folder' ? noteChip(n.path) : null,
         summ && mode !== 'folder' ? h('span', { class: 'sum' }, summ.length > 90 ? summ.slice(0, 90) + '…' : summ) : null),
       ...COLS.map(([, ms]) => cell(ms, target, probe, n, isFolder)));
   };

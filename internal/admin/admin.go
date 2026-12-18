@@ -3,6 +3,7 @@
 package admin
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -251,6 +252,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/services/{id}/spec", s.importSpec)
 	api.HandleFunc("GET /api/services/{id}/tree", s.tree)
 	api.HandleFunc("PUT /api/services/{id}/rules", s.confirmed(s.putRules))
+	api.HandleFunc("PUT /api/services/{id}/notes", s.putNote)
 	api.HandleFunc("POST /api/services/{id}/check", s.check)
 	api.HandleFunc("DELETE /api/services/{id}/discovered", s.clearDiscovered)
 	api.HandleFunc("GET /api/services/{id}/probe-plan", s.probePlan)
@@ -750,7 +752,35 @@ func (s *Server) tree(w http.ResponseWriter, r *http.Request) {
 		sugs = append(sugs, it)
 	}
 	declined, _ := s.E.S.DeclinedList(v.ID)
-	writeJSON(w, 200, map[string]any{"service": v, "ops": ops, "rules": rs, "discovered": disc, "suggested": sugs, "declined": declined})
+	notes, _ := s.E.S.PathNotes(v.ID)
+	if notes == nil {
+		notes = []store.PathNote{}
+	}
+	writeJSON(w, 200, map[string]any{"service": v, "ops": ops, "rules": rs, "discovered": disc, "suggested": sugs, "declined": declined, "notes": notes})
+}
+
+// putNote writes, replaces or (blank) clears a path note as the user. A note
+// never changes access, so it needs no confirmation.
+func (s *Server) putNote(w http.ResponseWriter, r *http.Request) {
+	v := s.svc(w, r)
+	if v == nil {
+		return
+	}
+	var in struct{ Method, Path, Note string }
+	if err := readJSON(r, &in); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	m, err := rules.NormMethod(strings.ToUpper(strings.TrimSpace(in.Method)))
+	if err != nil || !strings.HasPrefix(in.Path, "/") {
+		fail(w, 400, errors.New("method and path required"))
+		return
+	}
+	if err := s.E.S.SetPathNote(v.ID, m, in.Path, core.CleanPathNote(in.Note), ""); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
 // cleanRules checks and de-duplicates a rule set sent by the UI.
@@ -1399,6 +1429,13 @@ func (s *Server) approveSuggested(w http.ResponseWriter, r *http.Request) {
 		}
 		if !replaced {
 			rs = append(rs, rules.Rule{Method: x.Method, Pattern: x.Path, Effect: effect(x.Method), Purpose: why, PurposeBy: by})
+		}
+		// The agent's note on how to call it becomes the path note, unless
+		// one is there already.
+		if p.Note != "" {
+			if old, _ := s.E.S.PathNote(v.ID, p.Method, p.Path); old == nil {
+				s.E.S.SetPathNote(v.ID, p.Method, p.Path, p.Note, cmp.Or(p.Agent, "an agent"))
+			}
 		}
 		// A key with its own allow list on this service would still be
 		// blocked, so the path goes on its list too.

@@ -4,6 +4,11 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+**Upgrading:** back up `/data` first. This release moves the database to schema 13; older releases can't open it.
+
+### Added
+- Path notes for APIs without a spec. An agent sends a short `note` on a path it can already call with `suggest_paths` (params, content type, example body). It is saved at once with no review, since it changes no access, and replaces the old note. Search shows it, marked as the agent's. After 3 calls in a row fail with 400, 415 or 422, it shows as maybe out of date; a working call or a new note clears that. In Rules, hover **note** to read it and click to edit or clear. An approved suggestion's note becomes the path note.
+
 ### Changed
 - One `upload_url` link takes a batch: up to 50 files in 15 minutes, each sent on its own or several in one multipart request (`curl -F f=@a.stl -F f=@b.stl <url>`). Before, every file needed a new link.
 - An empty reply to a write (200, 201, 202 or 204) is plain success: no more `empty_body` problem. Only a GET that should carry data is still flagged.

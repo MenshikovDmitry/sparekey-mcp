@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net"
@@ -22,7 +23,7 @@ const MaxSuggestPerCall = 50
 type SuggestItem struct {
 	Method  string `json:"method" jsonschema:"GET, POST, PUT, PATCH or DELETE"`
 	Path    string `json:"path" jsonschema:"path below the service base URL, e.g. /repos/{owner}/{repo}/issues; use {name} for variable segments. For APIs that pick the operation by query parameter, add those after ?, e.g. /webapi/entry.cgi?api=SYNO.FileStation.List&method=list (* = any value)"`
-	Note    string `json:"note,omitempty" jsonschema:"what the endpoint does, in a few words (max 200 characters)"`
+	Note    string `json:"note,omitempty" jsonschema:"what the endpoint does, plus anything not obvious for calling it (params, content type, example body), max 400 characters. Leave out when obvious. On a path you can already call it replaces that path's note, no review needed"`
 	Purpose string `json:"purpose,omitempty" jsonschema:"what you need it for, in plain words for the person reviewing it, e.g. 'read open issues to write the weekly summary' (max 200 characters)"`
 }
 
@@ -40,7 +41,8 @@ type SuggestSkip struct {
 type SuggestResult struct {
 	Service   string        `json:"service"`
 	Added     int           `json:"added"`
-	Pending   int           `json:"-"` // added now or already waiting: worth a review link
+	Noted     int           `json:"notes_saved,omitempty"` // notes on paths already allowed
+	Pending   int           `json:"-"`                     // added now or already waiting: worth a review link
 	ReviewURL string        `json:"review_url,omitempty"`
 	Skipped   []SuggestSkip `json:"skipped,omitempty"`
 	Message   string        `json:"message"`
@@ -50,7 +52,12 @@ type SuggestResult struct {
 // single spaces, at most 200 characters.
 func CleanNote(s string) string { return cleanNote(s) }
 
-func cleanNote(s string) string {
+func cleanNote(s string) string { return cleanText(s, 200) }
+
+// CleanPathNote tidies a path note the same way, up to store.MaxNoteLen.
+func CleanPathNote(s string) string { return cleanText(s, store.MaxNoteLen) }
+
+func cleanText(s string, max int) string {
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return ' '
@@ -58,8 +65,8 @@ func cleanNote(s string) string {
 		return r
 	}, s)
 	s = strings.Join(strings.Fields(s), " ")
-	if r := []rune(s); len(r) > 200 {
-		s = string(r[:200])
+	if r := []rune(s); len(r) > max {
+		s = string(r[:max])
 	}
 	return s
 }
@@ -152,11 +159,22 @@ func (e *Engine) Suggest(ctx context.Context, agent string, in SuggestInput) (*S
 			res.Skipped = append(res.Skipped, SuggestSkip{m, p, loginPathWhy})
 			continue
 		}
-		if r, byKey := dc.decide(m, p); r != nil && r.Effect == rules.Ask {
-			res.Skipped = append(res.Skipped, SuggestSkip{m, p, "already allowed with the user's approval for each call; just call it"})
-			continue
-		} else if r != nil && r.Effect == rules.Allow {
-			res.Skipped = append(res.Skipped, SuggestSkip{m, p, "already allowed"})
+		if r, byKey := dc.decide(m, p); r != nil && (r.Effect == rules.Ask || r.Effect == rules.Allow) {
+			// A note on a path the caller may use already needs no review:
+			// it changes nothing about what is allowed.
+			if note := CleanPathNote(x.Note); note != "" {
+				if err := e.S.SetPathNote(svc.ID, m, p, note, cmp.Or(agent, "an agent")); err != nil {
+					res.Skipped = append(res.Skipped, SuggestSkip{m, p, "note not saved: " + err.Error()})
+				} else {
+					res.Noted++
+				}
+				continue
+			}
+			why := "already allowed"
+			if r.Effect == rules.Ask {
+				why = "already allowed with the user's approval for each call; just call it"
+			}
+			res.Skipped = append(res.Skipped, SuggestSkip{m, p, why})
 			continue
 		} else if ExplicitDeny(r) {
 			why := "the user explicitly denied this; ask them directly if you really need it"
@@ -170,7 +188,7 @@ func (e *Engine) Suggest(ctx context.Context, agent string, in SuggestInput) (*S
 			res.Skipped = append(res.Skipped, SuggestSkip{m, p, "the user declined this recently; if you really need it, ask them: they can press Allow again under Declined recently on the service's page"})
 			continue
 		}
-		ok = append(ok, store.Suggested{Method: m, Path: p, Note: cleanNote(x.Note), Purpose: cleanNote(x.Purpose)})
+		ok = append(ok, store.Suggested{Method: m, Path: p, Note: CleanPathNote(x.Note), Purpose: cleanNote(x.Purpose)})
 	}
 	added, full, err := e.S.AddSuggested(svc.ID, agent, KeyID(ctx), ok)
 	if err != nil {
@@ -190,6 +208,12 @@ func (e *Engine) Suggest(ctx context.Context, agent string, in SuggestInput) (*S
 	if full {
 		res.Skipped = append(res.Skipped, SuggestSkip{"", "", fmt.Sprintf("review queue for this service is full (%d); the user needs to review it first", store.MaxSuggested)})
 	}
+	if res.Noted > 0 && len(ok) == 0 {
+		res.Message = "Notes saved; search shows them. Nothing needed review."
+		a.Rule = fmt.Sprintf("notes %d", res.Noted)
+		e.S.AddAudit(a)
+		return res, nil
+	}
 	res.Message = "Suggestions are not permissions. The user allows or declines each path in the sparekey UI. search shows what is still pending_user_review and what was declined_by_user; search with wait=25 waits for the review. Do not call a path until search lists it."
 	if res.Pending > 0 {
 		res.Message = "Suggestions are not permissions. Send the user review_url: they allow or decline each path there (writes are allowed as ask: each call then needs their OK). " + strings.TrimPrefix(res.Message, "Suggestions are not permissions. The user allows or declines each path in the sparekey UI. ")
@@ -200,6 +224,9 @@ func (e *Engine) Suggest(ctx context.Context, agent string, in SuggestInput) (*S
 	}
 	a.Path = first
 	a.Rule = fmt.Sprintf("added %d of %d", added, len(in.Paths))
+	if res.Noted > 0 {
+		a.Rule += fmt.Sprintf(", notes %d", res.Noted)
+	}
 	e.S.AddAudit(a)
 	return res, nil
 }
@@ -324,7 +351,7 @@ func (e *Engine) SuggestService(ctx context.Context, agent string, in ServiceSug
 		}
 		if !seen[m+" "+path] {
 			seen[m+" "+path] = true
-			x.Paths = append(x.Paths, store.Suggested{Method: m, Path: path, Note: cleanNote(p.Note), Purpose: cleanNote(p.Purpose), Agent: agent, KeyID: KeyID(ctx)})
+			x.Paths = append(x.Paths, store.Suggested{Method: m, Path: path, Note: CleanPathNote(p.Note), Purpose: cleanNote(p.Purpose), Agent: agent, KeyID: KeyID(ctx)})
 		}
 	}
 	res.Status, err = e.S.AddSuggestedService(x)

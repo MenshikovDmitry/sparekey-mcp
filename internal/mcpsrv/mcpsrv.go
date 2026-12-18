@@ -356,7 +356,7 @@ func newServer(e *core.Engine, o Options, readOnly bool) *mcp.Server {
 		safe(func(ctx context.Context, req *mcp.CallToolRequest, in checkIn) (*mcp.CallToolResult, any, error) {
 			return checkApproval(ctx, e, in), nil, nil
 		}))
-	mcp.AddTool(s, &mcp.Tool{Name: "suggest_paths", Title: "Propose endpoints", Description: "Propose endpoints the API has (from its docs, source or what you know) that are not allowed yet. This only adds them to the user's review list; each stays blocked until the user approves it (paths are reviewed one by one; check search for pending_user_review and declined_by_user). Give each a purpose: what you need it for, in plain words, so the user can decide quickly.",
+	mcp.AddTool(s, &mcp.Tool{Name: "suggest_paths", Title: "Propose endpoints", Description: "Propose endpoints the API has (from its docs, source or what you know) that are not allowed yet. This only adds them to the user's review list; each stays blocked until the user approves it (paths are reviewed one by one; check search for pending_user_review and declined_by_user). Give each a purpose: what you need it for, in plain words, so the user can decide quickly. On a path you can already call, a note (how to call it, only when not obvious) is saved at once, no review; it replaces that path's note.",
 		Annotations: &mcp.ToolAnnotations{IdempotentHint: true}},
 		safe(func(ctx context.Context, req *mcp.CallToolRequest, in core.SuggestInput) (*mcp.CallToolResult, any, error) {
 			res, err := e.Suggest(ctx, agentName(req), in)
