@@ -31,19 +31,28 @@ self.addEventListener('push', (e) => {
     opts.actions = n.whole === true
       ? [{ action: 'allow', title: 'Allow' }, { action: 'deny', title: 'Deny' }]
       : [{ action: 'open', title: 'Review' }, { action: 'deny', title: 'Deny' }];
+  } else if (opts.tag === 'test') {
+    // The test shows a button too, so the user can see whether this
+    // browser draws them (Android shows them once the notification is
+    // expanded).
+    opts.actions = [{ action: 'open', title: 'Open sparekey' }];
   }
   e.waitUntil(self.registration.showNotification(String(n.title || 'sparekey').slice(0, 120), opts));
 });
 
+// openPage shows url in a sparekey window. It reuses a window this worker
+// controls (navigate only works on those), and otherwise opens a new one:
+// on Android an old tab can be uncontrolled or discarded, and focusing or
+// navigating it fails, which used to leave the user on the old page.
 async function openPage(url) {
   const href = new URL(url || '/', self.registration.scope).href;
-  const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  const wins = await self.clients.matchAll({ type: 'window' });
   for (const w of wins) {
-    if (new URL(w.url).origin === self.location.origin) {
-      await w.focus();
-      if ('navigate' in w) await w.navigate(href).catch(() => {});
-      return;
-    }
+    if (new URL(w.url).origin !== self.location.origin) continue;
+    try {
+      const nw = w.url === href ? w : await w.navigate(href);
+      if (nw) { await nw.focus(); return; }
+    } catch { /* try the next window, then a new one */ }
   }
   await self.clients.openWindow(href);
 }
