@@ -294,10 +294,33 @@ body.signin #main{max-width:none;padding:0}
 .navbadge{display:inline-block;min-width:18px;padding:0 5px;margin-left:4px;border-radius:999px;background:var(--orange);color:#1a1205;font-size:var(--fs-xs);font-weight:700;text-align:center;line-height:18px}
 .appr{border-left:3px solid var(--orange)}
 .appr.focus{box-shadow:0 0 0 2px var(--cyan)}
-.appr .what{font-family:var(--mono,ui-monospace,monospace);font-size:1.05em;word-break:break-all}
+.appr .top{display:flex;align-items:center;gap:8px;font-size:var(--fs-sm)}
+.appr .svc{font-weight:600;color:var(--fg)}.appr .top .sp{flex:1}
+.appr .eyebrow{margin-top:10px;color:var(--mut);font-size:var(--fs-sm)}
+.appr .headline{margin:2px 0 6px;font-size:22px;line-height:1.25;font-weight:650;overflow-wrap:anywhere}
+.appr .said{margin:0 0 12px;color:var(--mut);font-size:var(--fs-sm)}
+.appr .said b{color:var(--fg);font-weight:600}
+.appr .said .chip{margin-right:4px}
+.appr .call{display:flex;gap:10px;align-items:baseline;background:var(--well);box-shadow:var(--sink);border-radius:12px;padding:10px 12px;margin:0 0 10px}
+.appr .call code{font-size:var(--fs-md);overflow-wrap:anywhere;word-break:break-all}
+.appr .call .chip.m{flex:none;font-weight:700;letter-spacing:.3px;box-shadow:none;background:rgba(255,255,255,.04)}
 .appr pre{max-height:220px;overflow:auto;white-space:pre-wrap;word-break:break-all;background:var(--well);border-radius:8px;padding:8px 10px;margin:8px 0;font-size:var(--fs-xs)}
-.appr dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;margin:8px 0;font-size:var(--fs-sm,.9em)}
-.appr dt{color:var(--mut)}.appr dd{margin:0;word-break:break-all}
+.appr details{margin:4px 0}
+.appr details.body>summary{display:flex;gap:6px;align-items:baseline;font-weight:500;padding:6px 0}
+.appr details.body>summary::before{flex:none}
+.appr details.body>summary .peek{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dim);font-size:var(--fs-xs)}
+.appr details.body[open]>summary .peek{display:none}
+.appr details.reason>summary{padding:6px 0}
+.appr details.reason p{margin:4px 0 6px 16px;font-size:var(--fs-sm)}
+.appr .acts-appr{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.appr .acts-appr button{height:auto;min-height:40px;min-width:96px}
+.mono.sm{font-size:var(--fs-xs)}
+@media (max-width:700px){
+  .appr .headline{font-size:19px}
+  .appr .acts-appr{display:grid;grid-template-columns:1fr 1fr}
+  .appr .acts-appr button{min-height:44px;width:100%}
+  .appr .acts-appr .always{grid-column:1/-1}
+}
 .expiry{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
 .expiry input[type=date]{color-scheme:dark;padding:3px 8px}
 .appicon{display:inline-block;width:18px;height:18px;margin-right:8px;vertical-align:-4px;border-radius:5px}

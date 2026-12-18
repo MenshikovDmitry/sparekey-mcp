@@ -396,7 +396,7 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 		if in.Service == "" || in.Method == "" || in.Path == "" {
 			return errResult("service, method and path are required (or a handle from an earlier result)")
 		}
-		ci := core.CallInput{Service: in.Service, Method: in.Method, Path: in.Path, Query: in.Query, Headers: in.Headers, Body: in.Body}
+		ci := core.CallInput{Service: in.Service, Method: in.Method, Path: in.Path, Query: in.Query, Headers: in.Headers, Body: in.Body, Summary: in.Summary}
 		if in.BodyFile != "" || len(in.Form) > 0 || len(in.FormFiles) > 0 {
 			release, r := fileBody(ctx, e, req, in, &ci)
 			defer release()
@@ -683,7 +683,7 @@ func checkApproval(ctx context.Context, e *core.Engine, in checkIn) *mcp.CallToo
 	if err != nil {
 		return errorResult("not_found", "No such approval for this connection. It may have expired (after "+fmt.Sprint(int(core.AskTimeout/time.Minute))+" minutes) or sparekey restarted; send the call again to ask again.", false)
 	}
-	res := obj{{"approval_id", x.ID}, {"state", x.State}, {"call", x.Method + " " + x.Path + " on " + x.Service}}
+	res := obj{{"approval_id", x.ID}, {"state", x.State}, {"what", x.Headline()}, {"call", x.Method + " " + x.Path + " on " + x.Service}}
 	switch x.State {
 	case core.Pending:
 		res = append(res, kv{"hint", "Still waiting for the user. Check again (with wait) or tell the user it is waiting in the sparekey UI under Approvals."})

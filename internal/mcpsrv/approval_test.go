@@ -47,8 +47,14 @@ func TestAskOverMCP(t *testing.T) {
 		}
 		return r.IsError, r.Content[0].(*mcp.TextContent).Text
 	}
-	write := map[string]any{"service": "api", "method": "POST", "path": "/upload", "body": map[string]any{"a": 1}}
+	write := map[string]any{"service": "api", "method": "POST", "path": "/upload", "body": map[string]any{"a": 1}, "summary": "Upload the file \"cube.stl\""}
 	isErr, out := call("http_write", write)
+	if strings.Contains(out, "add summary") {
+		t.Fatalf("summary given, still nagged: %s", out)
+	}
+	if l := e.Approvals(u.ID); len(l) != 1 || l[0].Summary != `Upload the file "cube.stl"` {
+		t.Fatalf("summary not kept: %+v", l)
+	}
 	id := regexp.MustCompile(`ap_[0-9a-z]+`).FindString(out)
 	if !isErr || !strings.Contains(out, "approval_pending") || id == "" || g.body != nil || !strings.Contains(out, "https://sparekey.example.com/#/approvals/"+id) {
 		t.Fatalf("held: %s", out)
@@ -56,7 +62,7 @@ func TestAskOverMCP(t *testing.T) {
 	if _, out := call("list_services", nil); !strings.Contains(out, "/upload (asks the user)") {
 		t.Fatalf("list_services: %s", out)
 	}
-	if _, out := call("check_approval", map[string]any{"approval_id": id}); !strings.Contains(out, "pending") {
+	if _, out := call("check_approval", map[string]any{"approval_id": id}); !strings.Contains(out, "pending") || !strings.Contains(out, `Upload the file`) {
 		t.Fatalf("check: %s", out)
 	}
 	go func() {

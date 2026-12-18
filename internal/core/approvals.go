@@ -50,6 +50,14 @@ type Approval struct {
 	Method  string `json:"method"`
 	Path    string `json:"path"`
 	Query   string `json:"query,omitempty"`
+	// Summary is the agent's own description of the call (untrusted, shown
+	// as the agent's words). Action is sparekey's: from the API spec
+	// (ActionFrom "api_docs") or the method and path ("path").
+	Summary    string `json:"summary,omitempty"`
+	Action     string `json:"action"`
+	ActionFrom string `json:"action_from"`
+	// Purpose is what the matching rule is for, as written when it was added.
+	Purpose string `json:"purpose,omitempty"`
 	Body    string `json:"body,omitempty"` // a short preview, secrets masked
 	// Truncated says Body is cut short. BodyFull then holds more of it
 	// (secrets masked too), and FullCut says even that is only the start.
@@ -402,4 +410,48 @@ func bodyPreview(body []byte, file bool, scrub func(string) string) string {
 		s = string(r[:previewLen]) + "…"
 	}
 	return s
+}
+
+// Headline is what the call does, in the words the user sees first: the
+// agent's summary if it gave one, else sparekey's own description.
+func (x *Approval) Headline() string {
+	if x.Summary != "" {
+		return x.Summary
+	}
+	return x.Action
+}
+
+// noteTitleMax keeps notification titles to what phones show on one or two lines.
+const noteTitleMax = 100
+
+// approvalNote is the notification for a held call. The title says what it
+// does; the body says who asks where, and always carries the real method
+// and path, so an agent's summary can't hide the actual call. A query or
+// body the note can't show is named, and then the note offers no Allow.
+func approvalNote(x *Approval, query, reqBody bool) Note {
+	more := query || reqBody
+	title := x.Headline()
+	if x.Summary == "" {
+		title += " on " + x.Service
+	}
+	if r := []rune(title); len(r) > noteTitleMax-1 {
+		title = strings.TrimSpace(string(r[:noteTitleMax-2])) + "…"
+	}
+	title += "?"
+	who := x.Agent + " · " + x.Service
+	if x.Summary != "" {
+		who = "Described by " + x.Agent + " · " + x.Service
+	}
+	call := x.Method + " " + x.Path
+	body := who + "\n" + call
+	switch {
+	case query && reqBody:
+		body += "\n+ query and body: open to review"
+	case query:
+		body += "\n+ query: open to review"
+	case reqBody:
+		body += "\n+ request body: open to review"
+	}
+	return Note{Kind: "approval", Title: title, Body: body, Tag: x.ID, URL: "/#/approvals/" + x.ID, Approval: x.ID,
+		Whole: !more && len([]rune(body)) <= NoteBodyMax}
 }

@@ -4,6 +4,12 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Added
+- `http_write` takes an optional `summary`: what the call does in plain words, naming the thing (Delete the 3D model "Rabbit"). If the call needs approval, it leads the card and the notification, labelled as the agent's words. It is not part of the approval, so it can't change what you allow. Without one, sparekey's pending message asks the agent to add it next time.
+
+### Changed
+- Approval cards and notifications lead with what the call does, not `DELETE /models/jsu37djso`: the agent's summary, else sparekey's reading from the API docs or the path ("Delete a model"). The exact method, path and query stay on screen; long bodies fold; **Why am I asked?** shows the rule. On a phone the buttons are full-size. After Allow or Deny on a notification, the follow-up names the call.
+
 ## [0.8.0] - 2026-12-18
 
 **Upgrading:** back up `/data` first. This release moves the database to schema 12 (a service can be switched off; passkeys), and 0.7.0 can't open it, so a rollback means restoring that backup.
