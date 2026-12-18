@@ -82,7 +82,7 @@ Ask: *"List my sparekey services."* None yet. That's expected.
 Ask: *"Set up my Gitea at https://gitea.example.com and list my repositories."*
 
 1. The agent calls `suggest_service`, filled in from the API's docs.
-2. **Services** > review it > paste the token > **Save and check** (sparekey saves it and tests the connection).
+2. **Services** > review it > paste the token > **Approve as suggested** (saves it, allows the endpoints the agent listed with changes on ask, and tests the connection), or **Save and check** to go through the endpoints first.
 3. The agent never sends or sees the token.
 
 Or add it yourself: **Services** > add, with the values from the app's [recipe](../../services/).

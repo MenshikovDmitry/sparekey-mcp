@@ -56,14 +56,28 @@ func TestServiceSuggestions(t *testing.T) {
 	if ok, _ := r.s.E.S.KeySees(kid, sid); ok {
 		t.Fatal("limited key sees the new service before accept")
 	}
-	if st, out := r.do(boss, "POST", "/api/service-suggestions/"+list[0].ID+"/accept", `{"service_id":"`+sid+`","grant_key":true}`); st != 200 || out["paths"].(float64) != 1 {
+	st, out := r.do(boss, "POST", "/api/service-suggestions/"+list[0].ID+"/accept", `{"service_id":"`+sid+`","grant_key":true}`)
+	if st != 200 || out["paths"].(float64) != 1 {
 		t.Fatalf("accept: %d %v", st, out)
+	}
+	// queued is what "Approve as suggested" sends back to approve: the
+	// login path is not in it.
+	q, _ := out["queued"].([]any)
+	if len(q) != 1 || q[0].(map[string]any)["path"] != "/repos/search" {
+		t.Fatalf("queued: %v", out["queued"])
 	}
 	if p, _ := r.s.E.S.SuggestedList(sid); len(p) != 1 || p[0].KeyID != kid {
 		t.Fatalf("paths not moved: %+v", p)
 	}
 	if ok, _ := r.s.E.S.KeySees(kid, sid); !ok {
 		t.Fatal("key not granted")
+	}
+	qb, _ := json.Marshal(map[string]any{"items": q})
+	if st, _ := r.do(boss, "POST", "/api/services/"+sid+"/suggested/approve", string(qb)); st != 200 {
+		t.Fatal("approve as suggested", st)
+	}
+	if rs, _ := r.s.E.S.Rules(sid); len(rs) != 1 || rs[0].Effect != "allow" {
+		t.Fatalf("rules after approve as suggested: %+v", rs)
 	}
 	if st, _ := r.do(boss, "POST", "/api/service-suggestions/"+list[1].ID+"/decline", `{}`); st != 200 {
 		t.Fatal("decline", st)

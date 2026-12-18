@@ -1031,7 +1031,12 @@ func (s *Server) acceptServiceSuggestion(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	s.E.S.DeleteSuggestedService(s.owner(r), x.ID)
-	writeJSON(w, 200, map[string]any{"ok": true, "paths": len(paths)})
+	// queued lets the UI's "Approve as suggested" allow exactly these.
+	queued := make([]map[string]string, 0, len(paths))
+	for _, p := range paths {
+		queued = append(queued, map[string]string{"method": p.Method, "path": p.Path})
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "paths": len(paths), "queued": queued})
 }
 
 func (s *Server) declineServiceSuggestion(w http.ResponseWriter, r *http.Request) {

@@ -5,6 +5,8 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 ## [Unreleased]
 
 ### Added
+- **Approve as suggested** on a service an agent proposed with endpoints: saves it and allows those endpoints in one go, reads allowed and changes on ask. **Save and check** still lets you review them first.
+- Enter in the **Check with GET** box runs the connection check.
 - The test notification has a button, so you can check whether this browser shows them. Notify me says when a browser shows none.
 - Security docs: **Browser agents**, the risk of an agent clicking Allow in a signed-in admin tab, what to do now, and the planned passkey check on approvals.
 
