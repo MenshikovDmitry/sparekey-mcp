@@ -6,10 +6,12 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ### Added
 - The test notification has a button, so you can check whether this browser shows them. Notify me says when a browser shows none.
+- Security docs: **Browser agents**, the risk of an agent clicking Allow in a signed-in admin tab, what to do now, and the planned passkey check on approvals.
 
 ### Fixed
 - Tapping a notification on Android could leave you on an old sparekey tab instead of the request: an old tab the notification worker can't steer now gets a fresh window.
 - The notification worker updates whenever sparekey opens, not only when the notification settings are opened.
+- **Who can use it** on a service proposed by a connected app (claude.ai, ChatGPT) now ticks that app. It only ticked agent keys.
 - The admin UI fits a phone: on narrow screens the menu shows Services, Approvals, Access and Usage, with Audit log, Users and Log out under **More**; the page no longer scrolls sideways; suggested endpoints, rules, access and recent approvals show as stacked cards; the Approvals count stays beside its label and is hidden at 0.
 
 ## [0.7.0] - 2026-12-17
