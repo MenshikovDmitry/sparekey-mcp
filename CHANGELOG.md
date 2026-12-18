@@ -4,6 +4,9 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Changed
+- An empty reply to a write (200, 201, 202 or 204) is plain success: no more `empty_body` problem. Only a GET that should carry data is still flagged.
+
 ## [0.8.1] - 2026-12-18
 
 ### Added

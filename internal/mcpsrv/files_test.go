@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -66,6 +67,14 @@ func fileRig(t *testing.T) (*core.Engine, *store.Service, *got) {
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Location", "/things/1")
 			w.WriteHeader(201)
+		case "/empty":
+			// Empty JSON reply with the status the client asks for.
+			w.Header().Set("Content-Type", "application/json")
+			code := 200
+			if c := r.URL.Query().Get("code"); c != "" {
+				code = atoi(c)
+			}
+			w.WriteHeader(code)
 		case "/missing.bin":
 			w.Header().Set("Content-Type", "application/octet-stream")
 			w.WriteHeader(404)
@@ -99,6 +108,7 @@ func fileRig(t *testing.T) (*core.Engine, *store.Service, *got) {
 }
 
 func itoa(n int) string { b, _ := json.Marshal(n); return string(b) }
+func atoi(s string) int { n, _ := strconv.Atoi(s); return n }
 
 func reqFor(key string) *mcp.CallToolRequest {
 	return &mcp.CallToolRequest{Extra: &mcp.RequestExtra{TokenInfo: &auth.TokenInfo{UserID: key, Extra: map[string]any{"key_id": key}}}}
@@ -274,5 +284,30 @@ func TestHTMLOKWarns(t *testing.T) {
 	}
 	if txt := resultText(httpRequest(ctx, e, reqFor("k1"), httpIn{Service: "api", Method: "GET", Path: "/created"})); strings.Contains(txt, "warning:") {
 		t.Fatalf("warning on JSON: %s", txt)
+	}
+}
+
+// An empty body after a write is success (201, 202, 204, and 200 too);
+// only a read that should carry data is flagged.
+func TestEmptyReplies(t *testing.T) {
+	e, svc, _ := fileRig(t)
+	ctx := context.Background()
+	if err := e.S.ReplaceRules(ctx, svc.ID, []rules.Rule{{Method: "*", Pattern: "/empty", Effect: rules.Allow}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		method string
+		code   string
+		flag   bool
+	}{
+		{"POST", "201", false}, {"POST", "202", false}, {"DELETE", "204", false},
+		{"PUT", "200", false}, {"PATCH", "200", false},
+		{"GET", "204", false}, {"GET", "200", true},
+	} {
+		r := httpRequest(ctx, e, reqFor("k1"), httpIn{Service: "api", Method: c.method, Path: "/empty", Query: map[string]any{"code": c.code}})
+		txt := resultText(r)
+		if r.IsError || strings.Contains(txt, "empty_body") != c.flag {
+			t.Errorf("%s %s: flagged=%v want %v: %s", c.method, c.code, strings.Contains(txt, "empty_body"), c.flag, txt)
+		}
 	}
 }
