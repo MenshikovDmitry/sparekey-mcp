@@ -344,9 +344,8 @@ func newServer(e *core.Engine, o Options, readOnly bool) *mcp.Server {
 				return httpRequest(ctx, e, req, httpIn{Service: in.Service, Method: in.Method, Path: in.Path, Query: in.Query, Headers: in.Headers,
 					Body: in.Body, Summary: in.Summary, BodyFile: in.BodyFile, Form: in.Form, FormFiles: in.FormFiles, Pick: in.Pick, Tidy: in.Tidy, MaxChars: in.MaxChars}), nil, nil
 			}))
-		// Deprecated: kept for one release so existing setups keep working.
 		mcp.AddTool(s, &mcp.Tool{Name: "upload_url", Title: "Get a file upload URL",
-			Description: "Agents with a shell only: get a one-time URL to send a local file to sparekey. Gives a file id for http_write body_file or form_files.",
+			Description: "Agents with a shell only: get a URL to send local files to sparekey (one URL for a batch). Gives file ids for http_write body_file or form_files.",
 			Annotations: &mcp.ToolAnnotations{OpenWorldHint: ptr(false)}},
 			safe(func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
 				return uploadURL(e, req, o), nil, nil
