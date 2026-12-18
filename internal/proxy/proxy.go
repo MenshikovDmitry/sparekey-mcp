@@ -416,7 +416,7 @@ func (p *Proxy) Fetch(ctx context.Context, svc *store.Service, raw string, max i
 // statuses the login lists) to a token that is not brand new, it renews the
 // token and sends the request once more.
 func (p *Proxy) Do(ctx context.Context, svc *store.Service, sec Secrets, r Request) (*Response, error) {
-	if svc.AuthType != "oauth2" && svc.AuthType != "session" {
+	if svc.AuthType != "oauth2" && svc.AuthType != "session" && svc.AuthType != "github_app" {
 		return p.do(ctx, svc, sec, r)
 	}
 	t, err := p.accessToken(ctx, svc, sec, "")
@@ -523,7 +523,7 @@ func (p *Proxy) do(ctx context.Context, svc *store.Service, sec Secrets, r Reque
 	}
 	req.Header.Set("User-Agent", "sparekey-mcp/0.1")
 	switch svc.AuthType {
-	case "bearer", "oauth2":
+	case "bearer", "oauth2", "github_app":
 		req.Header.Set("Authorization", "Bearer "+sec["token"])
 	case "header":
 		req.Header.Set(svc.AuthName, svc.AuthPrefix+sec["token"])

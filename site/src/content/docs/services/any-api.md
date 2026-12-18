@@ -19,6 +19,7 @@ No recipe or spec needed.
 | `?api_key=<key>` | **API key in the URL** |
 | username + password, or key as password | **Username and password (HTTP basic)** |
 | client ID + secret | **OAuth2 client ID and secret** |
+| a GitHub App | **GitHub App (installation token)** ([recipe](../github-app/)) |
 | only a login form | **Log in with username and password** ([examples](../session-login-apps/)) |
 
 - **Base URL:** the common prefix. Rules are relative to it.

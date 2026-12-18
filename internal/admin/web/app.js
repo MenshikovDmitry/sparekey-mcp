@@ -389,9 +389,9 @@ function privateHost(h) {
 }
 
 // ---------- one service ----------
-const AUTH = { bearer: ['token'], header: ['token'], query: ['token'], basic: ['username', 'password'], oauth2: ['client_id', 'client_secret'], session: ['username', 'password'], none: [] };
-const AUTH_LABEL = { bearer: 'Bearer token', header: 'API key in a header', query: 'API key in the URL', basic: 'Username and password (HTTP basic)', oauth2: 'OAuth2 client ID and secret', session: 'Log in with username and password', none: 'No credential' };
-const FIELD_LABEL = { token: 'Token', username: 'Username', password: 'Password', client_id: 'Client ID', client_secret: 'Client secret' };
+const AUTH = { bearer: ['token'], header: ['token'], query: ['token'], basic: ['username', 'password'], oauth2: ['client_id', 'client_secret'], github_app: ['app_id', 'installation_id', 'private_key'], session: ['username', 'password'], none: [] };
+const AUTH_LABEL = { bearer: 'Bearer token', header: 'API key in a header', query: 'API key in the URL', basic: 'Username and password (HTTP basic)', oauth2: 'OAuth2 client ID and secret', github_app: 'GitHub App (installation token)', session: 'Log in with username and password', none: 'No credential' };
+const FIELD_LABEL = { token: 'Token', username: 'Username', password: 'Password', client_id: 'Client ID', client_secret: 'Client secret', app_id: 'App ID', installation_id: 'Installation ID', private_key: 'Private key (.pem)' };
 const OPTIONAL = { session: ['username'] };
 const LOGIN_DEFAULT = { method: 'POST', path: '', body_type: 'json', body: '{"username":"{{username}}","password":"{{password}}"}', headers: [], token_from: 'json', token_key: 'token', send_as: 'header', send_name: 'Authorization', send_value: 'Bearer {{token}}', renew_on: [401], renew_after_s: 0 };
 const credOK = (s) => (AUTH[s.auth_type] || []).every((x) => (OPTIONAL[s.auth_type] || []).includes(x) || s.secrets_set.includes(x));
@@ -403,9 +403,11 @@ const lockLine = () => h('p', { class: 'lockline' }, SECURE ? '🔒 Encrypted in
 function credInputs(type, stored = []) {
   const ins = {};
   const rows = (AUTH[type] || []).map((fld) => {
-    const plain = fld === 'username' || fld === 'client_id';
+    const plain = fld === 'username' || fld === 'client_id' || fld === 'app_id' || fld === 'installation_id';
     const has = stored.includes(fld);
-    ins[fld] = h('input', { type: plain ? 'text' : 'password', autocomplete: plain ? 'off' : 'new-password', 'aria-label': FIELD_LABEL[fld], style: 'width:100%;max-width:420px',
+    // A PEM key keeps its line breaks only in a textarea.
+    ins[fld] = fld === 'private_key' ? h('textarea', { class: 'mono', autocomplete: 'off', spellcheck: 'false', 'aria-label': FIELD_LABEL[fld],
+      placeholder: has ? '•••••• stored, paste to replace' : '-----BEGIN RSA PRIVATE KEY-----' }) : h('input', { type: plain ? 'text' : 'password', autocomplete: plain ? 'off' : 'new-password', 'aria-label': FIELD_LABEL[fld], style: 'width:100%;max-width:420px',
       placeholder: has ? '•••••• stored, type to replace' : (OPTIONAL[type] || []).includes(fld) ? 'optional' : '' });
     return [h('label', {}, FIELD_LABEL[fld]), ins[fld]];
   });

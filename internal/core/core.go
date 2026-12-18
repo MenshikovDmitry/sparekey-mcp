@@ -264,6 +264,7 @@ func New(s *store.Store, kek *seal.KEK) (*Engine, error) {
 var SecretFields = map[string][]string{
 	"bearer": {"token"}, "header": {"token"}, "query": {"token"}, "basic": {"username", "password"},
 	"oauth2": {"client_id", "client_secret"}, "session": {"password"}, "none": {},
+	"github_app": {"app_id", "installation_id", "private_key"},
 }
 
 // OptionalSecretFields may be set but aren't required.

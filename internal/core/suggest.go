@@ -209,7 +209,7 @@ func (e *Engine) Suggest(ctx context.Context, agent string, in SuggestInput) (*S
 type ServiceSuggestInput struct {
 	Name           string        `json:"name" jsonschema:"short service name: lowercase a-z, 0-9, - or _ (max 40)"`
 	BaseURL        string        `json:"base_url,omitempty" jsonschema:"the API's base URL, e.g. https://git.example.com/api/v1 (needed to propose; leave out to check on an earlier proposal)"`
-	AuthType       string        `json:"auth_type,omitempty" jsonschema:"how the API authenticates: bearer (Authorization: Bearer <token>), header (a custom header such as X-API-Key: <token>; give auth_name and auth_prefix), query (?<auth_name>=<token>), basic (username and password), oauth2 (client credentials: client ID and secret swapped for a token at token_url), session (username and password posted to a login endpoint; give login) or none"`
+	AuthType       string        `json:"auth_type,omitempty" jsonschema:"how the API authenticates: bearer (Authorization: Bearer <token>), header (a custom header such as X-API-Key: <token>; give auth_name and auth_prefix), query (?<auth_name>=<token>), basic (username and password), oauth2 (client credentials: client ID and secret swapped for a token at token_url), github_app (a GitHub App: app ID, installation ID and private key, swapped for an installation token at the base URL), session (username and password posted to a login endpoint; give login) or none"`
 	AuthName       string        `json:"auth_name,omitempty" jsonschema:"header: the header name (e.g. X-API-Key, PRIVATE-TOKEN); query: the parameter name (e.g. api_key)"`
 	AuthPrefix     string        `json:"auth_prefix,omitempty" jsonschema:"header: text before the token in the header value, e.g. 'Token ' (often empty)"`
 	TokenURL       string        `json:"token_url,omitempty" jsonschema:"oauth2: the token endpoint, e.g. https://git.example.com/oauth/token (on the base URL's host where possible)"`
@@ -238,7 +238,7 @@ type ServiceSuggestResult struct {
 	Message   string        `json:"message"`
 }
 
-var suggestAuth = map[string]bool{"": true, "bearer": true, "header": true, "query": true, "basic": true, "oauth2": true, "session": true, "none": true}
+var suggestAuth = map[string]bool{"": true, "bearer": true, "header": true, "query": true, "basic": true, "oauth2": true, "github_app": true, "session": true, "none": true}
 
 // suggestURL checks a proposed http(s) URL: absolute, no credentials, no
 // fragment. It is shown to the user and used only once they accept it.
@@ -298,7 +298,7 @@ func (e *Engine) SuggestService(ctx context.Context, agent string, in ServiceSug
 	}
 	at := strings.ToLower(strings.TrimSpace(in.AuthType))
 	if !suggestAuth[at] {
-		return nil, &Denied{"auth_type must be bearer, header, query, basic, oauth2, session or none (or left out)"}
+		return nil, &Denied{"auth_type must be bearer, header, query, basic, oauth2, github_app, session or none (or left out)"}
 	}
 	settings, err := suggestSettings(in, base, at)
 	if err != nil {
