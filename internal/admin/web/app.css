@@ -343,3 +343,5 @@ label.who{display:flex;gap:6px;align-items:baseline;margin:0}
 .card.off{opacity:.6}.card.off:hover,.card.off:focus-visible{opacity:1}
 .off-note{border-left:3px solid var(--rose)}
 .off-note .sp{flex:1}
+.badge.note{border:0;cursor:pointer;font-family:inherit;color:var(--cyan);background:rgba(34,211,238,.12)}
+.badge.note.stale{color:var(--orange);background:rgba(251,146,60,.16)}

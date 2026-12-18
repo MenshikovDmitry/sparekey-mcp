@@ -555,7 +555,39 @@ func (e *Engine) Call(ctx context.Context, agent string, in CallInput) (*proxy.R
 	if e.S.AddAudit(a) == nil {
 		resp.AuditID = a.ID
 	}
+	resp.Note = e.trackNote(svc, m, pq, resp.Status)
 	return resp, nil
+}
+
+// trackNote finds the path note covering a call and records whether the
+// call worked, so search can say when a note may be out of date: 400, 415
+// and 422 are the answers a wrong recipe (params, type, body) gives.
+func (e *Engine) trackNote(svc *store.Service, method, pq string, status int) *store.PathNote {
+	worked := status >= 200 && status < 300
+	if !worked && status != 400 && status != 415 && status != 422 {
+		return nil
+	}
+	notes, err := e.S.PathNotes(svc.ID)
+	if err != nil || len(notes) == 0 {
+		return nil
+	}
+	rs := make([]rules.Rule, len(notes))
+	for i, n := range notes {
+		rs[i] = rules.Rule{Method: n.Method, Pattern: n.Path, Effect: rules.Allow}
+	}
+	r := rules.Decide(rs, method, pq, svc.CaseInsensitive)
+	if r == nil {
+		return nil
+	}
+	n := notes[slices.IndexFunc(rs, func(x rules.Rule) bool { return x.Method == r.Method && x.Pattern == r.Pattern })]
+	if worked {
+		e.S.NoteWorked(svc.ID, n.Method, n.Path, n)
+		n.Fails = 0
+	} else {
+		e.S.NoteFailed(svc.ID, n.Method, n.Path)
+		n.Fails++
+	}
+	return &n
 }
 
 // FetchFile gets a file from a URL for use as a request body, with an audit

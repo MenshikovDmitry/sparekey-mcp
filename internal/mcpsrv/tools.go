@@ -40,6 +40,26 @@ func glob(p string, anchored bool) (*regexp.Regexp, error) {
 type searchRow struct {
 	Service string `json:"service"`
 	core.AllowedOp
+	Note      string `json:"note,omitempty"`       // the user's
+	AgentNote string `json:"agent_note,omitempty"` // an agent's, unchecked
+	Stale     bool   `json:"note_may_be_outdated,omitempty"`
+}
+
+// noteKey labels a note by who wrote it: agents' notes are unchecked.
+func noteKey(n *store.PathNote) string {
+	if n.By != "" {
+		return "agent_note"
+	}
+	return "note"
+}
+
+func withNote(r *searchRow, n store.PathNote) {
+	if n.By != "" {
+		r.AgentNote = n.Note
+	} else {
+		r.Note = n.Note
+	}
+	r.Stale = n.Stale()
 }
 
 func search(ctx context.Context, e *core.Engine, in searchIn) (any, error) {
@@ -156,7 +176,7 @@ func search(ctx context.Context, e *core.Engine, in searchIn) (any, error) {
 			}
 		}
 		if len(h.svc.Ops) == 0 {
-			res = append(res, kv{"no_api_spec", "This service has no API spec, so search only shows allowed paths. If the API publishes an OpenAPI spec, ask the user to import it in the sparekey UI: search then shows every endpoint with its parameters."})
+			res = append(res, kv{"no_api_spec", "This service has no API spec, so search only shows allowed paths. If the API publishes an OpenAPI spec, ask the user to import it in the sparekey UI: search then shows every endpoint with its parameters. If calling a path took something not obvious, save a short note on it with suggest_paths."})
 		}
 		if len(pend) > 0 {
 			list := []string{}
@@ -201,10 +221,45 @@ func search(ctx context.Context, e *core.Engine, in searchIn) (any, error) {
 			kv{"hint", "Many matches: add service, path or keyword."}), nil
 	}
 	var rows []searchRow
+	var loose []string // notes on paths no listed operation names exactly
+	stale := false
 	for _, h := range hits {
-		for _, op := range h.ops {
-			rows = append(rows, searchRow{h.svc.Name, op})
+		notes, _ := e.S.PathNotes(h.svc.ID)
+		byKey := map[string]store.PathNote{}
+		for _, n := range notes {
+			byKey[n.Method+" "+n.Path] = n
 		}
+		for _, op := range h.ops {
+			row := searchRow{Service: h.svc.Name, AllowedOp: op}
+			if n, ok := byKey[op.Method+" "+op.Path]; ok {
+				withNote(&row, n)
+				stale = stale || n.Stale()
+				delete(byKey, op.Method+" "+op.Path)
+			}
+			rows = append(rows, row)
+		}
+		if len(hits) == 1 && len(h.ops) > 0 {
+			for _, n := range notes {
+				if _, left := byKey[n.Method+" "+n.Path]; !left || !methodCovers(n.Method, method) || !under(n.Path) {
+					continue
+				}
+				who := "agent's note"
+				if n.By == "" {
+					who = "note"
+				}
+				if n.Stale() {
+					who += ", may be out of date"
+					stale = true
+				}
+				loose = append(loose, fmt.Sprintf("%s %s (%s): %s", n.Method, n.Path, who, n.Note))
+			}
+		}
+	}
+	if len(loose) > 0 {
+		res = append(res, kv{"path_notes", loose})
+	}
+	if stale {
+		res = append(res, kv{"note_hint", "A note marked out of date covers calls that worked before and now keep failing (400, 415 or 422). If you find what changed, send the corrected note with suggest_paths."})
 	}
 	res = append(res, kv{"matches", len(rows)})
 	if len(rows) == 0 {
@@ -450,6 +505,10 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 			// Many APIs answer a missing Accept with their web UI: a 200 that
 			// is no data, easy to misread as an empty or odd result.
 			res = append(res, kv{"warning", "The API sent a web page (HTML), not data. It may need an Accept header such as application/json; the user can set a default Accept header on the service in sparekey, or send Accept yourself."})
+		}
+		if n := resp.Note; n != nil && resp.Status >= 400 {
+			// The note may be why the request is wrong, or out of date.
+			res = append(res, kv{noteKey(n), n.Note}, kv{"note_hint", "That is the note on " + n.Method + " " + n.Path + ". If it is wrong, send the corrected note with suggest_paths (same method and path)."})
 		}
 		if resp.Raw != nil {
 			return binaryResult(e, kid, in, resp, res, errAt)

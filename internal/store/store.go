@@ -151,6 +151,14 @@ CREATE TABLE IF NOT EXISTS passkeys (
   sign_count INTEGER NOT NULL DEFAULT 0, name TEXT NOT NULL DEFAULT '',
   created INTEGER NOT NULL, last_used INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS passkeys_owner ON passkeys(owner_id);`,
+	// 13: short notes on endpoints (what to send), written by agents or the
+	// user; last_ok and fails track whether calls they cover still work
+	`
+CREATE TABLE IF NOT EXISTS path_notes (
+  service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE, method TEXT NOT NULL, path TEXT NOT NULL,
+  note TEXT NOT NULL, author TEXT NOT NULL DEFAULT '', edited INTEGER NOT NULL,
+  last_ok INTEGER NOT NULL DEFAULT 0, fails INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(service_id, method, path));`,
 }
 
 // SchemaVersion is the schema this build writes.

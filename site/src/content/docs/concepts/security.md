@@ -29,7 +29,7 @@ Plan your rules and tokens around these.
 - **Transformed tokens.** Hashed, split or double-encoded tokens aren't redacted.
 - **Very short secrets.** Under 6 characters, a secret is redacted only next to its label (`Bearer ab12`, `api_key=ab12`), not on its own. The admin UI warns when you save one.
 - **Loops.** No per-key rate limit yet.
-- **Agent notes.** `suggest_paths` and `suggest_service` notes and purposes are written by the agent. The UI marks them unverified, also on a rule once allowed (until you edit the text). Don't feed them to another AI as instructions.
+- **Agent notes.** `suggest_paths` and `suggest_service` notes and purposes are written by the agent. The UI marks them unverified, also on a rule once allowed (until you edit the text). Path notes on callable paths are saved without review and also marked as the agent's. Don't feed them to another AI as instructions.
 
 ## Browser agents
 
