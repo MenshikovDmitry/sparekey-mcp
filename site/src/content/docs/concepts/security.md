@@ -25,10 +25,33 @@ Plan your rules and tokens around these.
 - **Your data.** sparekey hides the token, not what the agent reads.
 - **A compromised host.** Server control, or database + master key, reveals tokens.
 - **A compromised browser.** XSS or a bad extension in the admin UI.
+- **A browser agent on your admin UI.** An agent that drives your browser (Claude in Chrome, computer use) can click **Allow** on a signed-in sparekey tab, like you. See [Browser agents](#browser-agents).
 - **Transformed tokens.** Hashed, split or double-encoded tokens aren't redacted.
 - **Very short secrets.** Under 6 characters, a secret is redacted only next to its label (`Bearer ab12`, `api_key=ab12`), not on its own. The admin UI warns when you save one.
 - **Loops.** No per-key rate limit yet.
 - **Agent notes.** `suggest_paths` and `suggest_service` notes and purposes are written by the agent. The UI marks them unverified, also on a rule once allowed (until you edit the text). Don't feed them to another AI as instructions.
+
+## Browser agents
+
+An approval only means something if a human gave it. Today sparekey checks *who is signed in*, not *who clicked*.
+
+**The risk**
+
+- An agent that controls your browser can open a signed-in sparekey tab and press **Allow**, **Always allow** or approve a proposed service.
+- With your password manager unlocked in that browser, it could even sign in, add a service and paste a token.
+- Notification buttons too: a computer-use agent can click them.
+- The agent never sees the token, but it can approve its own calls.
+
+**Until it's fixed**
+
+- Don't let an agent drive a browser that's signed in to sparekey. Use a separate browser profile for the agent, or for sparekey.
+- Keep the password manager locked in the agent's profile.
+- Shorter sign-in: `SPAREKEY_SESSION_DAYS=1`.
+
+**Planned**
+
+- A passkey check (WebAuthn, with user verification) on every **Allow**, **Always allow** and service approval. A fingerprint or device PIN proves a human pressed it; a browser agent can't supply one.
+- Notification **Allow** then opens the request to confirm with the passkey; **Deny** stays one tap.
 
 ## Network trust
 
