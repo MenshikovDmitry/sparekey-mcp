@@ -4,6 +4,9 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Changed
+- One `upload_url` link takes a batch: up to 50 files in 15 minutes, each sent on its own or several in one multipart request (`curl -F f=@a.stl -F f=@b.stl <url>`). Before, every file needed a new link.
+
 ## [0.8.1] - 2026-12-18
 
 ### Added

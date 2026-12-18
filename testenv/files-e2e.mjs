@@ -78,13 +78,19 @@ check('URL to the metadata address refused', r.err && /blocked address|refused/.
 // Upload URL: the "shell" PUTs a local file, then the agent sends it on.
 r = await tool('upload_url', {});
 const url = (r.text.match(/http:\/\/\S+\/upload\/u_[A-Za-z0-9_-]+\//) || [])[0];
-check('upload_url gives a one-time URL', !r.err && !!url, r.text);
+check('upload_url gives a URL', !r.err && !!url, r.text);
 const local = Buffer.concat([Buffer.from('solid local\n'), Buffer.alloc(3 << 20, 7)]); // 3 MB, over the MCP body cap
 let res = await fetch(url + 'local.stl', { method: 'PUT', body: local });
 const upj = await res.json();
 check('upload accepted (3 MB)', res.status === 200 && !!fileId(upj.file || '') && upj.name === 'local.stl' && upj.bytes === local.length, JSON.stringify(upj));
-res = await fetch(url + 'again.stl', { method: 'PUT', body: 'x' });
-check('upload URL works once', res.status === 404);
+{
+  const fd = new FormData();
+  fd.append('f', new Blob(['solid a']), 'a.stl');
+  fd.append('f', new Blob(['solid b']), 'b.stl');
+  res = await fetch(url, { method: 'POST', body: fd });
+  const j = await res.json();
+  check('same URL takes a multipart batch', res.status === 200 && j.files?.length === 2 && j.files[1].name === 'b.stl' && j.uses_left === 47, JSON.stringify(j));
+}
 r = await http({ method: 'POST', path: '/files', form_files: { file: upj.file } });
 const up5 = body(r.text).id;
 const got5 = up5 && await info(up5);

@@ -55,7 +55,7 @@ Use `GET /models/**`, not `GET /models/{id}/raw/{filename}`: files often sit in 
 
 Upload flow:
 
-1. `upload_url` > `curl -T file.stl <url>` > file id `f_...`. The link works once.
+1. `upload_url` > `curl -T file.stl <url>` > file id `f_...`. One link takes up to 50 files.
 2. `POST /upload` with headers `Tus-Resumable: 1.0.0`, `Upload-Length: <bytes>`, `Upload-Metadata: filename <base64>,filetype <base64>` > `201` and a `Location`.
 3. `PATCH /upload/{id}` with headers `Tus-Resumable: 1.0.0`, `Upload-Offset: 0`, `Content-Type: application/offset+octet-stream` and `body_file: f_...` > `204`.
 4. New model: `POST /models` with `{"name": "...", "files": [{"id": "<Location>", "name": "x.stl", "type": "model/stl", "size": 441}]}` > `201` and the model's `Location`.
