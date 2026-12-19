@@ -4,6 +4,11 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+**Upgrading:** back up `/data` first. This release moves the database to schema 14; 0.9.x can't open it.
+
+### Changed
+- Admin UI sign-ins are kept in the database (only a hash of each cookie), so a restart or upgrade no longer signs everyone out. Sign-ins made before this release end once, at the upgrade.
+
 ## [0.9.0] - 2026-12-18
 
 **Upgrading:** back up `/data` first. This release moves the database to schema 13; 0.8.x can't open it.
