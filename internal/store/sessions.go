@@ -42,6 +42,12 @@ func (s *Store) UISession(hash string) (*UISession, error) {
 	return &u, nil
 }
 
+// TouchUISession records use and moves the expiry forward.
+func (s *Store) TouchUISession(hash string, lastUsed, expires int64) error {
+	_, err := s.DB.Exec(`UPDATE ui_sessions SET last_used=?, expires=? WHERE hash=?`, lastUsed, expires, hash)
+	return err
+}
+
 func (s *Store) DeleteUISession(hash string) error {
 	_, err := s.DB.Exec(`DELETE FROM ui_sessions WHERE hash=?`, hash)
 	return err

@@ -64,12 +64,12 @@ func me(t *testing.T, srv *httptest.Server, c *http.Cookie) (int, []*http.Cookie
 	return resp.StatusCode, resp.Cookies()
 }
 
-// A sign-in lasts 30 days by default, or SessionTTL when set, in the cookie
+// A sign-in lasts 14 days by default, or SessionTTL when set, in the cookie
 // and in the database.
 func TestSessionLifetime(t *testing.T) {
 	for _, c := range []struct {
 		set, want time.Duration
-	}{{0, 30 * 24 * time.Hour}, {2 * 24 * time.Hour, 2 * 24 * time.Hour}} {
+	}{{0, 14 * 24 * time.Hour}, {2 * 24 * time.Hour, 2 * 24 * time.Hour}} {
 		s, srv := sessServer(t, filepath.Join(t.TempDir(), "s.db"), c.set)
 		ck := signIn(t, srv)
 		if ck.MaxAge != int(c.want.Seconds()) {
@@ -158,5 +158,48 @@ func TestSessionDroppedOnDisable(t *testing.T) {
 		if st, _ := me(t, srv, c); st != 401 {
 			t.Fatalf("after drop: %d", st)
 		}
+	}
+}
+
+// Using the UI renews the sign-in (database and cookie), but at most once per
+// renewEvery; a sign-in left unused for the whole TTL ends.
+func TestSessionSlidingExpiry(t *testing.T) {
+	ttl := 14 * 24 * time.Hour
+	s, srv := sessServer(t, filepath.Join(t.TempDir(), "s.db"), ttl)
+	ck := signIn(t, srv)
+	h := sessionHash(ck.Value)
+	stored := func() *store.UISession {
+		ss, err := s.E.S.UISession(h)
+		if err != nil || ss == nil {
+			t.Fatalf("no session (%v)", err)
+		}
+		return ss
+	}
+
+	// Just signed in: no renewal write, no new cookie.
+	before := stored()
+	if st, cks := me(t, srv, ck); st != 200 || len(cks) != 0 {
+		t.Fatalf("fresh use: %d, cookies %v", st, cks)
+	}
+	if after := stored(); after.LastUsed != before.LastUsed || after.Expires != before.Expires {
+		t.Fatal("renewed within renewEvery")
+	}
+
+	// Last used 10 days ago, ending in 4: use moves the end to 14 days out.
+	old := time.Now().Add(-10 * 24 * time.Hour)
+	s.E.S.TouchUISession(h, old.UnixMilli(), old.Add(ttl).UnixMilli())
+	st, cks := me(t, srv, ck)
+	if st != 200 || len(cks) != 1 || cks[0].Value != ck.Value || cks[0].MaxAge != int(ttl.Seconds()) {
+		t.Fatalf("renewal: %d, cookies %v", st, cks)
+	}
+	if d := time.Until(time.UnixMilli(stored().Expires)); d < ttl-time.Minute || d > ttl {
+		t.Fatalf("renewed expiry in %v", d)
+	}
+
+	// Unused for the whole TTL: refused.
+	old = time.Now().Add(-ttl - time.Minute)
+	s.E.S.TouchUISession(h, old.UnixMilli(), old.Add(ttl).UnixMilli())
+	if st, _ := me(t, srv, ck); st != 401 {
+		t.Fatalf("idle past ttl: %d", st)
 	}
 }

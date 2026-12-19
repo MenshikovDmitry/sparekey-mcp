@@ -64,7 +64,7 @@ type Server struct {
 	Setup      http.Handler
 	Push       *push.Notifier   // browser notifications; nil when off
 	Proxies    clientip.Trusted // reverse proxies whose X-Forwarded-For is believed
-	SessionTTL time.Duration    // how long a sign-in lasts; 0 = DefaultSessionTTL
+	SessionTTL time.Duration    // how long an unused sign-in lasts; 0 = DefaultSessionTTL
 
 	mu        sync.Mutex
 	fails     map[string][]time.Time // per client address, attempts in flight included
@@ -80,9 +80,14 @@ func (s *Server) me(r *http.Request) *store.User {
 	return u
 }
 
-// DefaultSessionTTL is how long a browser stays signed in (SPAREKEY_SESSION_DAYS).
-// Sign-ins are in the database, so restarts and upgrades keep them.
-const DefaultSessionTTL = 30 * 24 * time.Hour
+// DefaultSessionTTL is how long a browser stays signed in without being used
+// (SPAREKEY_SESSION_DAYS). Each use moves the end forward; sign-ins are in the
+// database, so restarts and upgrades keep them.
+const DefaultSessionTTL = 14 * 24 * time.Hour
+
+// renewEvery limits how often a busy session is written back: at most once
+// an hour (or a 24th of a shorter TTL), not on every request.
+func (s *Server) renewEvery() time.Duration { return min(time.Hour, s.sessionTTL()/24) }
 
 func sessionHash(tok string) string {
 	h := sha256.Sum256([]byte(tok))
@@ -158,8 +163,9 @@ func readJSON(r *http.Request, v any) error {
 }
 
 // authed returns the signed-in user, or nil. A disabled or deleted user's
-// sessions stop working at once.
-func (s *Server) authed(r *http.Request) *store.User {
+// sessions stop working at once. Use renews the sign-in (see renewEvery),
+// in the database and in the browser's cookie.
+func (s *Server) authed(w http.ResponseWriter, r *http.Request) *store.User {
 	c, err := r.Cookie("kh_session")
 	if err != nil || c.Value == "" {
 		return nil
@@ -172,6 +178,12 @@ func (s *Server) authed(r *http.Request) *store.User {
 	u, err := s.E.S.UserByID(ss.UserID)
 	if err != nil || u == nil || u.Disabled {
 		return nil
+	}
+	now := time.Now()
+	if now.Sub(time.UnixMilli(ss.LastUsed)) >= s.renewEvery() {
+		if s.E.S.TouchUISession(h, now.UnixMilli(), now.Add(s.sessionTTL()).UnixMilli()) == nil {
+			s.setSessionCookie(w, r, c.Value)
+		}
 	}
 	return u
 }
@@ -291,7 +303,7 @@ func (s *Server) Handler() http.Handler {
 			api.ServeHTTP(w, r)
 			return
 		}
-		u := s.authed(r)
+		u := s.authed(w, r)
 		if u == nil {
 			fail(w, 401, errors.New("login required"))
 			return
