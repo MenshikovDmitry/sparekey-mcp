@@ -64,6 +64,9 @@ func fileRig(t *testing.T) (*core.Engine, *store.Service, *got) {
 		case "/page.html":
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Write([]byte("<!doctype html><html><head><title>Manyfold</title></head><body>app</body></html>"))
+		case "/rows":
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"total":4,"data":[{"id":1,"status":"ok","size":"5.500","tags":["a"]},{"id":2,"status":"FAULT","size":"12.000","tags":["b","hot"]},{"id":3,"status":"fault","size":"3.000"},{"id":4,"status":"ok","size":"40.000","tags":["hot"]}]}`))
 		case "/created":
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Location", "/things/1")

@@ -4,6 +4,14 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Added
+- `http_get` takes `where`: keep the list rows that match before shaping the answer, e.g. `data.*.status=fault AND data.*.size>10`. Operators `=`, `!=` (both case-insensitive), `contains`, `>` and `<` (numbers, or text such as ISO dates). Works on a `handle` too, so a big answer can be filtered without calling the API again. The reply says how many rows matched (`matched: 18 of 300 rows`) and, when none did, which values the field has.
+
+### Changed
+- `pick` is now `select`. `pick` still works and is marked deprecated; it will be removed in a later release.
+- `tidy` is on by default; send `tidy: false` for values exactly as the API sent them.
+- Shorter `http_get` description. The full `select`/`where` syntax comes in the reply only when a path fails. Agents see the new tools after the connector is reconnected and a new session starts.
+
 ## [0.9.0] - 2026-12-18
 
 **Upgrading:** back up `/data` first. This release moves the database to schema 13; 0.8.x can't open it.
