@@ -6,9 +6,11 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -65,15 +67,9 @@ type Server struct {
 	SessionTTL time.Duration    // how long a sign-in lasts; 0 = DefaultSessionTTL
 
 	mu        sync.Mutex
-	sessions  map[string]session
 	fails     map[string][]time.Time // per client address, attempts in flight included
 	lastProbe map[string]time.Time   // per service, for probeGap
 	pkChal    map[string]pkChallenge // passkey challenges in flight
-}
-
-type session struct {
-	user string
-	exp  time.Time
 }
 
 type userKey struct{}
@@ -85,8 +81,18 @@ func (s *Server) me(r *http.Request) *store.User {
 }
 
 // DefaultSessionTTL is how long a browser stays signed in (SPAREKEY_SESSION_DAYS).
-// Sessions live in memory, so a restart still signs everyone out.
+// Sign-ins are in the database, so restarts and upgrades keep them.
 const DefaultSessionTTL = 30 * 24 * time.Hour
+
+func sessionHash(tok string) string {
+	h := sha256.Sum256([]byte(tok))
+	return hex.EncodeToString(h[:])
+}
+
+func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request, tok string) {
+	http.SetCookie(w, &http.Cookie{Name: "kh_session", Value: tok, Path: "/", HttpOnly: true, Secure: s.secure(r),
+		SameSite: http.SameSiteStrictMode, MaxAge: int(s.sessionTTL().Seconds())})
+}
 
 func (s *Server) sessionTTL() time.Duration {
 	if s.SessionTTL > 0 {
@@ -155,20 +161,15 @@ func readJSON(r *http.Request, v any) error {
 // sessions stop working at once.
 func (s *Server) authed(r *http.Request) *store.User {
 	c, err := r.Cookie("kh_session")
-	if err != nil {
+	if err != nil || c.Value == "" {
 		return nil
 	}
-	s.mu.Lock()
-	ss, ok := s.sessions[c.Value]
-	if ok && time.Now().After(ss.exp) {
-		delete(s.sessions, c.Value)
-		ok = false
-	}
-	s.mu.Unlock()
-	if !ok {
+	h := sessionHash(c.Value)
+	ss, err := s.E.S.UISession(h)
+	if err != nil || ss == nil {
 		return nil
 	}
-	u, err := s.E.S.UserByID(ss.user)
+	u, err := s.E.S.UserByID(ss.UserID)
 	if err != nil || u == nil || u.Disabled {
 		return nil
 	}
@@ -176,19 +177,13 @@ func (s *Server) authed(r *http.Request) *store.User {
 }
 
 // startSession signs user id in on this browser.
-func (s *Server) startSession(w http.ResponseWriter, r *http.Request, id string) {
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request, id string) error {
 	tok := rnd()
-	now := time.Now()
-	s.mu.Lock()
-	for k, x := range s.sessions {
-		if now.After(x.exp) {
-			delete(s.sessions, k)
-		}
+	if err := s.E.S.AddUISession(sessionHash(tok), id, time.Now().Add(s.sessionTTL()).UnixMilli()); err != nil {
+		return err
 	}
-	s.sessions[tok] = session{user: id, exp: now.Add(s.sessionTTL())}
-	s.mu.Unlock()
-	http.SetCookie(w, &http.Cookie{Name: "kh_session", Value: tok, Path: "/", HttpOnly: true, Secure: s.secure(r),
-		SameSite: http.SameSiteStrictMode, MaxAge: int(s.sessionTTL().Seconds())})
+	s.setSessionCookie(w, r, tok)
+	return nil
 }
 
 func rnd() string {
@@ -210,7 +205,6 @@ func (s *Server) secure(r *http.Request) bool {
 // ---- handler ----
 
 func (s *Server) Handler() http.Handler {
-	s.sessions = map[string]session{}
 	api := http.NewServeMux()
 	api.HandleFunc("POST /api/login", s.login)
 	api.HandleFunc("POST /api/logout", s.logout)
@@ -406,15 +400,16 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	undo()
 	s.E.S.TouchLogin(u.ID)
-	s.startSession(w, r, u.ID)
+	if err := s.startSession(w, r, u.ID); err != nil {
+		fail(w, 500, errors.New("could not sign in"))
+		return
+	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
-	if c, err := r.Cookie("kh_session"); err == nil {
-		s.mu.Lock()
-		delete(s.sessions, c.Value)
-		s.mu.Unlock()
+	if c, err := r.Cookie("kh_session"); err == nil && c.Value != "" {
+		s.E.S.DeleteUISession(sessionHash(c.Value))
 	}
 	http.SetCookie(w, &http.Cookie{Name: "kh_session", Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
 	writeJSON(w, 200, map[string]bool{"ok": true})
