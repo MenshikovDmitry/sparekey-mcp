@@ -58,8 +58,8 @@ PUT /v1/transactions/{id}
 - `{id}` is the **group** id. The split's `transaction_journal_id` goes in the body.
 - A group can hold several splits. `transactions.0` reads only the first.
 - `apply_rules: false` stops Firefly's own rules overwriting the change.
-- Paging: sparekey reads Firefly's `meta.pagination` and tells the agent the next `page`. Pick the fields you need: `data.{id,attributes.transactions.0.description,attributes.transactions.0.amount}`.
-- Amounts come as strings with 12 decimals (`"40.450000000000"`). Pass `tidy: true` to shorten them.
+- Paging: sparekey reads Firefly's `meta.pagination` and tells the agent the next `page`. Select the fields you need: `data.{id,attributes.transactions.0.description,attributes.transactions.0.amount}`.
+- Amounts come as strings with 12 decimals (`"40.450000000000"`); sparekey shortens them (`tidy`, on by default).
 - Your token reaches real money data. To try writes, create a throwaway asset account first and only touch that; `POST /v1/accounts` and `POST /v1/transactions` set to **ask** keep it in your hands.
 
 ## Known limitations

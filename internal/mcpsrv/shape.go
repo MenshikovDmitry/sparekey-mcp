@@ -162,16 +162,16 @@ func splitPick(path string) ([]string, error) {
 			}
 		}
 		if depth < 0 || depth > 1 {
-			return nil, errors.New("pick: unbalanced or nested braces")
+			return nil, errors.New("select: unbalanced or nested braces")
 		}
 	}
 	if depth != 0 {
-		return nil, errors.New("pick: unbalanced braces")
+		return nil, errors.New("select: unbalanced braces")
 	}
 	segs = append(segs, path[start:])
 	for i, s := range segs {
 		if strings.HasPrefix(s, "{") && i != len(segs)-1 {
-			return nil, errors.New("pick: a {field,...} list must come last")
+			return nil, errors.New("select: a {field,...} list must come last")
 		}
 	}
 	return segs, nil
@@ -574,7 +574,7 @@ func writeTable(b *strings.Builder, items []any, ind string) {
 	}
 	extra := ""
 	if len(cols) > maxCols {
-		extra = fmt.Sprintf(" (+%d more columns; pick the ones you need)", len(cols)-maxCols)
+		extra = fmt.Sprintf(" (+%d more columns; select the ones you need)", len(cols)-maxCols)
 		cols = cols[:maxCols]
 	}
 	head := make([]string, len(cols))

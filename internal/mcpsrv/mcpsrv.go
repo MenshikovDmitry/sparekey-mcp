@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -151,8 +152,9 @@ type httpIn struct {
 	Summary   string            `json:"-"`
 	Body      any               `json:"body,omitempty" jsonschema:"request body: a JSON value, or a string sent as-is"`
 	Handle    string            `json:"handle,omitempty" jsonschema:"read more of an earlier oversized result; other request fields are then ignored"`
-	Pick      string            `json:"pick,omitempty" jsonschema:"JSON only: return just this part. Dotted path: key, index (0, -1), slice (0:20); a key after a list maps over it (data.0:10.attributes.name); {a,b.c} at the end picks several fields and gives a table with short column names (data.{id,attributes.name}). After a mapped list, an index applies inside each element: items.lines.0.{sku,qty} is the first line of every item. * maps and flattens: items.*.lines.*.{sku,qty} gives one row per line"`
-	Tidy      bool              `json:"tidy,omitempty" jsonschema:"JSON only: shorten values: decimal strings become numbers without trailing zeros (\"5.500\" -> 5.5), midnight datetimes become dates"`
+	Pick      string
+	Where     string
+	Tidy      bool
 	MaxChars  int               `json:"max_chars,omitempty" jsonschema:"body budget in characters (default 6000)"`
 	Offset    int               `json:"offset,omitempty" jsonschema:"non-JSON bodies: start reading here"`
 	BodyFile  string            `json:"body_file,omitempty" jsonschema:"send a file as the raw body: a file id (f_...), or an https URL where the service allows file URLs. Content-Type is the file's type unless headers set one"`
@@ -165,9 +167,11 @@ type getIn struct {
 	Path     string            `json:"path,omitempty" jsonschema:"path relative to the service base URL, starting with /; no query string"`
 	Query    map[string]any    `json:"query,omitempty" jsonschema:"query parameters"`
 	Headers  map[string]string `json:"headers,omitempty" jsonschema:"optional headers such as Accept; auth headers are ignored"`
-	Handle   string            `json:"handle,omitempty" jsonschema:"read more of an earlier long result (from http_get or http_write); other request fields are then ignored"`
-	Pick     string            `json:"pick,omitempty" jsonschema:"JSON only: return just this part. Dotted path: key, index (0, -1), slice (0:20); a key after a list maps over it (data.0:10.attributes.name); {a,b.c} at the end picks several fields and gives a table with short column names (data.{id,attributes.name}). After a mapped list, an index applies inside each element: items.lines.0.{sku,qty} is the first line of every item. * maps and flattens: items.*.lines.*.{sku,qty} gives one row per line"`
-	Tidy     bool              `json:"tidy,omitempty" jsonschema:"JSON only: shorten values: decimal strings become numbers without trailing zeros, midnight datetimes become dates"`
+	Handle   string            `json:"handle,omitempty" jsonschema:"reshape or read more of an earlier long result (no new API call); other fields are then ignored"`
+	Select   string            `json:"select,omitempty" jsonschema:"JSON only: return part of it. Dotted path; a slice limits rows; {a,b} at the end gives a table: data.0:20.{id,attributes.name}"`
+	Pick     string            `json:"pick,omitempty"` // deprecated name of select
+	Where    string            `json:"where,omitempty" jsonschema:"JSON only: keep list rows that match, before select: data.*.status=fault AND data.*.size>10 (ops = != > < contains)"`
+	Tidy     *bool             `json:"tidy,omitempty" jsonschema:"JSON only: shorten decimals and midnight dates (default true)"`
 	MaxChars int               `json:"max_chars,omitempty" jsonschema:"body budget in characters (default 6000)"`
 	Offset   int               `json:"offset,omitempty" jsonschema:"non-JSON bodies: start reading here"`
 }
@@ -183,12 +187,40 @@ type writeIn struct {
 	BodyFile  string            `json:"body_file,omitempty" jsonschema:"send a file as the raw body: a file id (f_...), or an https URL where the service allows file URLs"`
 	Form      map[string]string `json:"form,omitempty" jsonschema:"send multipart/form-data: text fields"`
 	FormFiles map[string]string `json:"form_files,omitempty" jsonschema:"multipart/form-data file fields: field name to file id (or https URL where allowed)"`
-	Pick      string            `json:"pick,omitempty" jsonschema:"JSON only: return just this part of the answer (same syntax as http_get)"`
-	Tidy      bool              `json:"tidy,omitempty" jsonschema:"JSON only: shorten values"`
+	Select    string            `json:"select,omitempty" jsonschema:"JSON only: same as http_get select"`
+	Pick      string            `json:"pick,omitempty"` // deprecated name of select
+	Tidy      *bool             `json:"tidy,omitempty" jsonschema:"JSON only: shorten values (default true)"`
 	MaxChars  int               `json:"max_chars,omitempty" jsonschema:"body budget in characters (default 6000)"`
 }
 
 func ptr[T any](v T) *T { return &v }
+
+func or(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+// on reads an optional flag that defaults to true.
+func on(b *bool) bool { return b == nil || *b }
+
+// schemaWithPick is T's input schema with pick, the old name of select, kept
+// but marked deprecated and undescribed: clients with a cached tool list keep
+// working, new ones only learn select. Remove pick in a later major version.
+func schemaWithPick[T any]() *jsonschema.Schema {
+	s, err := jsonschema.For[T](nil)
+	if err != nil {
+		panic(err)
+	}
+	if p := s.Properties["pick"]; p != nil {
+		s.Properties["pick"] = &jsonschema.Schema{Type: "string", Deprecated: true}
+	}
+	if t := s.Properties["tidy"]; t != nil { // *bool: plain boolean, not ["null","boolean"]
+		t.Type, t.Types = "boolean", nil
+	}
+	return s
+}
 
 type searchIn struct {
 	Service string `json:"service,omitempty" jsonschema:"service name; * wildcards allowed (git*); omit for all services"`
@@ -330,22 +362,24 @@ func newServer(e *core.Engine, o Options, readOnly bool) *mcp.Server {
 			return text(res), nil, nil
 		}))
 	mcp.AddTool(s, &mcp.Tool{Name: "http_get", Title: "Read from an API",
-		Description: "GET an allowed endpoint; sparekey adds the credential. A long answer is cut or outlined and comes with a handle: call again with handle plus pick (JSON) or offset (text) to read more without calling the API again. Binary answers come back as a file id.",
+		Description: "GET an allowed endpoint; sparekey adds the credential. A long answer comes with a handle: call again with handle plus select/where (JSON) or offset (text) to read more without calling the API again. Binary answers come back as a file id.",
+		InputSchema: schemaWithPick[getIn](),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: ptr(true)}},
 		safe(func(ctx context.Context, req *mcp.CallToolRequest, in getIn) (*mcp.CallToolResult, any, error) {
 			return httpRequest(ctx, e, req, httpIn{Service: in.Service, Method: "GET", Path: in.Path, Query: in.Query, Headers: in.Headers,
-				Handle: in.Handle, Pick: in.Pick, Tidy: in.Tidy, MaxChars: in.MaxChars, Offset: in.Offset}), nil, nil
+				Handle: in.Handle, Pick: or(in.Select, in.Pick), Where: in.Where, Tidy: on(in.Tidy), MaxChars: in.MaxChars, Offset: in.Offset}), nil, nil
 		}))
 	if !readOnly {
 		mcp.AddTool(s, &mcp.Tool{Name: "http_write", Title: "Change data through an API",
 			Description: "POST, PUT, PATCH or DELETE on an allowed endpoint; sparekey adds the credential. Read more of a long answer with http_get and the handle it gives. Send files with body_file or form_files.",
+			InputSchema: schemaWithPick[writeIn](),
 			Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(true), OpenWorldHint: ptr(true)}},
 			safe(func(ctx context.Context, req *mcp.CallToolRequest, in writeIn) (*mcp.CallToolResult, any, error) {
 				if core.ReadMethod(in.Method) {
 					return errorResult("bad_request", "use http_get for "+strings.ToUpper(in.Method)+"; http_write is for POST, PUT, PATCH and DELETE", false), nil, nil
 				}
 				return httpRequest(ctx, e, req, httpIn{Service: in.Service, Method: in.Method, Path: in.Path, Query: in.Query, Headers: in.Headers,
-					Body: in.Body, Summary: in.Summary, BodyFile: in.BodyFile, Form: in.Form, FormFiles: in.FormFiles, Pick: in.Pick, Tidy: in.Tidy, MaxChars: in.MaxChars}), nil, nil
+					Body: in.Body, Summary: in.Summary, BodyFile: in.BodyFile, Form: in.Form, FormFiles: in.FormFiles, Pick: or(in.Select, in.Pick), Tidy: on(in.Tidy), MaxChars: in.MaxChars}), nil, nil
 			}))
 		mcp.AddTool(s, &mcp.Tool{Name: "upload_url", Title: "Get a file upload URL",
 			Description: "Agents with a shell only: get a URL to send local files to sparekey (one URL for a batch). Gives file ids for http_write body_file or form_files.",

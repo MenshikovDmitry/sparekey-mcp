@@ -61,7 +61,7 @@ Give them the steps for the app they are talking to you in, one at a time:
 - On every `http_write`, pass `summary`: what it does in plain words, naming the thing (Delete the 3D model "Rabbit"). The user sees it if the call needs their OK.
 - Every error has a hint. Follow it.
 - Wrong base URL on a service you proposed? A proposal can't change it. Another host needs a new service under a new name; only the path can be edited in the service's settings.
-- Keep answers small with `pick`, e.g. `data.{id,name}`.
+- Keep answers small with `select` (`data.{id,name}`) and `where` (`data.*.status=fault`).
 
 ## Helping run the server
 

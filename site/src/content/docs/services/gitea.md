@@ -52,7 +52,7 @@ Keep `/admin/**`, `POST /user/repos` and all `DELETE` denied.
 - No `token ` prefix → every call `401`.
 - Paths are relative to `/api/v1`: write `GET /repos/**`, not `/api/v1/repos/**`.
 - A non-admin user for the agent (as in our test) keeps `/admin/**` closed by Gitea itself, whatever the rules say.
-- Long lists, such as commits, come back as an outline with a handle. Read on with `pick` (`0:20`) rather than raising `max_chars`. The total count is in the paging line.
+- Long lists, such as commits, come back as an outline with a handle. Read on with `select` (`0:20`) rather than raising `max_chars`. The total count is in the paging line.
 - No spec, no rules? Fine. In our test a fresh agent found every endpoint it needed with `suggest_paths`.
 
 ## Known limitations
