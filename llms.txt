@@ -10,7 +10,7 @@
 ## Tools an agent gets
 
 - `list_services`, `search`: what the agent may use.
-- `http_get` (read), `http_write` (POST, PUT, PATCH, DELETE). Give `http_write` a `summary` naming the thing (Delete the 3D model "Rabbit"): the user sees it if the call needs approval.
+- `http_get` (read; `where` keeps matching rows, `select` keeps the fields you need, both also on a `handle`), `http_write` (POST, PUT, PATCH, DELETE). Give `http_write` a `summary` naming the thing (Delete the 3D model "Rabbit"): the user sees it if the call needs approval.
 - `suggest_paths`, `suggest_service`: propose endpoints or a service for the user to approve. A `note` on a path you can already call is saved without review.
 - `upload_url`: short-lived link to send local files (up to 50 per link).
 - `check_approval`: after a call held by an ask rule, wait for the user's answer, then resend the identical call.

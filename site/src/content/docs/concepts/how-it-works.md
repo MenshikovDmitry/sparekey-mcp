@@ -65,7 +65,8 @@ All agent tools: `list_services`, `search`, `http_get`, `http_write`, `suggest_p
 
 - **Compact:** lists as tables, 25 to 60% the size of minified JSON.
 - **Budgets:** big answers are cut, with a handle to read the rest for 10 minutes.
-- **`pick`:** select fields, e.g. `data.{id,attributes.name}`.
+- **`select`:** pick fields, e.g. `data.{id,attributes.name}`.
+- **`where`:** keep matching rows, e.g. `data.*.status=fault`; the reply says how many matched.
 - **Errors:** a kind, a hint, and whether to retry.
 - **Files:** images come back viewable; other files stay in sparekey and move by id.
 
