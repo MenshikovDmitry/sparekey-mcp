@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -311,6 +312,29 @@ func (s *Store) Service(owner, idOrName string) (*Service, error) {
 	return v, err
 }
 
+// ErrOriginLocked: a saved service's scheme, host and port never change.
+var ErrOriginLocked = errors.New("the base URL's scheme, host and port can't change after the service is created; only the path can. A new address needs a new service")
+
+// Origin is scheme://host[:port] in lower case, without a default port, so
+// https://API.example.com:443/v1 and https://api.example.com/v2 match.
+func Origin(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return strings.ToLower(strings.TrimSpace(raw))
+	}
+	scheme, host, port := strings.ToLower(u.Scheme), strings.ToLower(u.Hostname()), u.Port()
+	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
+		port = ""
+	}
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	if port != "" {
+		host += ":" + port
+	}
+	return scheme + "://" + host
+}
+
 func (s *Store) SaveService(v *Service) error {
 	eh, _ := json.Marshal(nonNil(v.ExtraHeaders))
 	dh, _ := json.Marshal(nonNil(v.DefaultHeaders))
@@ -326,6 +350,19 @@ func (s *Store) SaveService(v *Service) error {
 			v.ID, v.OwnerID, v.Name, v.Description, v.BaseURL, v.AuthType, v.AuthName, v.AuthPrefix, v.CaseInsensitive,
 			v.AllowPrivate, v.AllowHTTP, v.CAPEM, string(eh), string(ops), v.MaxRespKB, v.TimeoutS, v.FileURLs, v.FileTypes, v.TokenURL, v.TokenScope, v.TokenAuth, login, string(dh), max(v.CredExpires, 0), 0, now(), now())
 		return err
+	}
+	// The origin is fixed at creation, so nobody (a typo, a stolen session)
+	// can point a stored credential at another server. Checked here so
+	// every caller gets it.
+	var oldBase string
+	if err := s.DB.QueryRow(`SELECT base_url FROM services WHERE id=? AND owner_id=?`, v.ID, v.OwnerID).Scan(&oldBase); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return errors.New("no such service")
+		}
+		return err
+	}
+	if Origin(oldBase) != Origin(v.BaseURL) {
+		return ErrOriginLocked
 	}
 	// The credential's expiry changes only through SetCredExpires, the
 	// switch only through SetServiceOff.

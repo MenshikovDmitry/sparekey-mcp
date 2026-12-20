@@ -286,6 +286,9 @@ func (p *Proxy) client(svc *store.Service) (*http.Client, error) {
 	if timeout <= 0 {
 		timeout = 30 * time.Second
 	}
+	// Redirects are never followed: the credential must not travel to
+	// another origin, and a same-origin hop would skip the rule check for
+	// the new path. The agent gets the 3xx and can call the path itself.
 	c := &http.Client{
 		Transport:     tr,
 		Timeout:       timeout,

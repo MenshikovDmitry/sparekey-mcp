@@ -216,8 +216,10 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/logout", s.logout)
 	api.HandleFunc("GET /api/auth-config", s.authConfig)
 	api.HandleFunc("GET /api/me", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, map[string]any{"ok": true, "user": s.me(r), "oauth": s.OAuthEnabled, "mcp_url": s.MCPURL, "pending_approvals": s.E.PendingCount(s.owner(r))})
+		hidden, _ := s.E.S.TrustNoteHidden(s.owner(r))
+		writeJSON(w, 200, map[string]any{"ok": true, "user": s.me(r), "oauth": s.OAuthEnabled, "mcp_url": s.MCPURL, "pending_approvals": s.E.PendingCount(s.owner(r)), "trust_note_hidden": hidden})
 	})
+	api.HandleFunc("PUT /api/me/trust-note", s.setTrustNote)
 	api.HandleFunc("GET /api/approvals", s.listApprovals)
 	api.HandleFunc("POST /api/approvals/{id}/approve", s.confirmed(s.decideApproval(true)))
 	api.HandleFunc("POST /api/approvals/{id}/deny", s.decideApproval(false))
@@ -505,13 +507,16 @@ func (s *Server) saveService(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		in.ID, in.Ops = old.ID, old.Ops
-		// Anything that changes where or how the token travels invalidates
-		// stored secrets, so a typo or a misused session cannot send the
-		// token somewhere new: auth type or header/param name, scheme or
-		// host (which covers moving to plain http), the custom CA, or for
-		// oauth2 where the client secret goes (the token URL's origin).
+		// The base URL's origin never changes (store.SaveService refuses
+		// it). Anything else that changes where or how the token travels
+		// invalidates stored secrets: auth type or header/param name, the
+		// custom CA, or for oauth2 where the client secret goes (the token
+		// URL's origin).
+		if originOf(old.BaseURL) != originOf(strings.TrimRight(strings.TrimSpace(in.BaseURL), "/")) {
+			fail(w, 400, store.ErrOriginLocked)
+			return
+		}
 		wipe = old.AuthType != in.AuthType || !strings.EqualFold(old.AuthName, in.AuthName) ||
-			originOf(old.BaseURL) != originOf(strings.TrimRight(strings.TrimSpace(in.BaseURL), "/")) ||
 			strings.TrimSpace(old.CAPEM) != strings.TrimSpace(in.CAPEM) ||
 			(in.AuthType == "oauth2" && originOf(old.TokenURL) != originOf(strings.TrimSpace(in.TokenURL)))
 	} else {
@@ -594,6 +599,23 @@ func (s *Server) saveService(w http.ResponseWriter, r *http.Request) {
 	s.E.P.Forget(v.ID)
 	out, _ := s.E.S.Service(s.owner(r), v.ID)
 	writeJSON(w, 200, out)
+}
+
+// setTrustNote hides (or shows again) the "only add APIs you trust" note
+// on the new service screen, for this user.
+func (s *Server) setTrustNote(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Hidden bool `json:"hidden"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	if err := s.E.S.SetTrustNoteHidden(s.owner(r), in.Hidden); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"trust_note_hidden": in.Hidden})
 }
 
 func (s *Server) deleteService(w http.ResponseWriter, r *http.Request) {
@@ -1586,10 +1608,4 @@ func (s *Server) probe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, s.E.ProbeStepAt(r.Context(), v, in.Path, in.Step))
 }
 
-func originOf(u string) string {
-	p, err := url.Parse(strings.TrimSpace(u))
-	if err != nil {
-		return u
-	}
-	return strings.ToLower(p.Scheme + "://" + p.Host)
-}
+func originOf(u string) string { return store.Origin(u) }
