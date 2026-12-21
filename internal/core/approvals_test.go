@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -126,12 +127,29 @@ func TestKeyAskNarrows(t *testing.T) {
 func TestAskCap(t *testing.T) {
 	e, a, _ := keyRig(t)
 	e.S.ReplaceRules(context.Background(), a.ID, []rules.Rule{{Method: "DELETE", Pattern: "/items/*", Effect: rules.Ask}})
-	for i := range MaxPendingPerUser {
+	for i := range MaxPendingPerAgent {
 		askCall(e, "k1", i)
 	}
 	var d *Denied
-	if err := askCall(e, "k1", "one more"); !errors.As(err, &d) {
-		t.Fatalf("cap: %v", err)
+	if err := askCall(e, "k1", "one more"); !errors.As(err, &d) || !strings.Contains(err.Error(), "your calls") {
+		t.Fatalf("agent cap: %v", err)
+	}
+	// One looping agent doesn't block the user's other agents.
+	var pa *PendingApproval
+	if err := askCall(e, "k2", "other agent"); !errors.As(err, &pa) {
+		t.Fatalf("other agent blocked: %v", err)
+	}
+	// The user-wide cap still holds across agents (connected apps here).
+	n := MaxPendingPerAgent + 1
+	for i := 0; n < MaxPendingPerUser; i++ {
+		ctx := WithCaller(context.Background(), fmt.Sprintf("app%d", i/MaxPendingPerAgent))
+		if _, err := e.Call(ctx, "app", CallInput{Service: "api", Method: "DELETE", Path: "/items/1", Body: i}); errors.As(err, &pa) {
+			n++
+		}
+	}
+	ctx := WithCaller(context.Background(), "app-last")
+	if _, err := e.Call(ctx, "app", CallInput{Service: "api", Method: "DELETE", Path: "/items/1", Body: "x"}); !errors.As(err, &d) || !strings.Contains(err.Error(), "already waiting") {
+		t.Fatalf("user cap: %v", err)
 	}
 }
 

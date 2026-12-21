@@ -30,6 +30,9 @@ const (
 	AskUseWithin = 10 * time.Minute
 	// MaxPendingPerUser caps calls waiting for one user.
 	MaxPendingPerUser = 50
+	// MaxPendingPerAgent caps one agent's waiting calls, so a looping agent
+	// can't take every place and hold up the user's other agents.
+	MaxPendingPerAgent = 20
 )
 
 // Approval states.
@@ -72,8 +75,22 @@ type Approval struct {
 	Created       int64  `json:"created"`
 	Expires       int64  `json:"expires"` // when it stops waiting, or when an approval lapses
 	Decided       int64  `json:"decided,omitempty"`
+	// Like counts this agent's other waiting calls that "Allow like this"
+	// would also cover.
+	Like int `json:"like,omitempty"`
 
 	owner, caller, fp, svcID string
+	// The ask rule that held it, the key it came on ("" for a connected
+	// app) and the rules that decided it, for timed allows and for checking
+	// that the rules haven't changed when the user answers.
+	ruleMethod, rulePattern, keyID, digest string
+	fromKey                                bool
+	busy                                   bool // a rule is being written for it: no other answer meanwhile
+}
+
+func (x *Approval) sameKind(y *Approval) bool {
+	return x.owner == y.owner && x.caller == y.caller && x.svcID == y.svcID && x.Method == y.Method &&
+		x.ruleMethod == y.ruleMethod && x.rulePattern == y.rulePattern && x.fromKey == y.fromKey && x.digest == y.digest
 }
 
 // PendingApproval is the error an agent gets when its call waits for the user.
@@ -105,8 +122,9 @@ type Note struct {
 }
 
 type approvals struct {
-	mu   sync.Mutex
-	byID map[string]*Approval
+	mu    sync.Mutex
+	byID  map[string]*Approval
+	timed map[string]*Timed
 	// hinted records callers already told about summary, so an agent whose
 	// client has an older tool list (no summary field) isn't asked each time.
 	hinted map[string]bool
@@ -212,10 +230,13 @@ func (e *Engine) ask(owner, cl, fp string, mk func() *Approval) askResult {
 	now := time.Now()
 	a.sweep(now)
 	var waiting *Approval
-	n := 0
+	n, mine := 0, 0
 	for _, x := range a.byID {
 		if x.owner == owner && x.State == Pending {
 			n++
+			if x.caller == cl {
+				mine++
+			}
 		}
 		if x.fp != fp {
 			continue
@@ -238,6 +259,9 @@ func (e *Engine) ask(owner, cl, fp string, mk func() *Approval) askResult {
 	if n >= MaxPendingPerUser {
 		return askResult{err: &Denied{fmt.Sprintf("sparekey: %d calls are already waiting for the user's approval. Wait for the user before sending more.", n)}}
 	}
+	if mine >= MaxPendingPerAgent {
+		return askResult{err: &Denied{fmt.Sprintf("sparekey: %d of your calls are already waiting for the user's approval. Wait for the user before sending more.", mine)}}
+	}
 	x := mk()
 	x.ID = "ap_" + strings.ToLower(store.NewID())
 	x.State, x.owner, x.caller, x.fp = Pending, owner, cl, fp
@@ -255,9 +279,18 @@ func (e *Engine) Approvals(owner string) []Approval {
 	a.sweep(time.Now())
 	out := []Approval{}
 	for _, x := range a.byID {
-		if x.owner == owner {
-			out = append(out, *x)
+		if x.owner != owner {
+			continue
 		}
+		c := *x
+		if x.State == Pending {
+			for _, y := range a.byID {
+				if y != x && y.State == Pending && x.sameKind(y) {
+					c.Like++
+				}
+			}
+		}
+		out = append(out, c)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Created > out[j].Created })
 	return out
@@ -277,8 +310,35 @@ func (e *Engine) PendingCount(owner string) int {
 var errNoApproval = errors.New("no such call waiting for approval")
 
 // Decide approves or denies a held call of owner's. by names who decided,
-// for the audit log.
+// for the audit log. Denying a call also ends that agent's timed allows.
 func (e *Engine) Decide(owner, id string, approve bool, by string) (*Approval, error) {
+	return e.decide(owner, id, approve, by, false)
+}
+
+// claim marks a pending call as being answered, so no other answer lands
+// while a rule is written for it.
+func (e *Engine) claim(owner, id string) (*Approval, error) {
+	a := &e.appr
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.sweep(time.Now())
+	x := a.byID[id]
+	if x == nil || x.owner != owner {
+		return nil, errNoApproval
+	}
+	if x.State != Pending {
+		return nil, fmt.Errorf("this call is already %s", x.State)
+	}
+	if x.busy {
+		return nil, errors.New("this call is being answered already")
+	}
+	x.busy = true
+	return x, nil
+}
+
+// decide answers a held call. claimed says the caller holds it through
+// claim, and the claim ends here.
+func (e *Engine) decide(owner, id string, approve bool, by string, claimed bool) (*Approval, error) {
 	a := &e.appr
 	a.mu.Lock()
 	now := time.Now()
@@ -288,9 +348,16 @@ func (e *Engine) Decide(owner, id string, approve bool, by string) (*Approval, e
 		a.mu.Unlock()
 		return nil, errNoApproval
 	}
+	if claimed {
+		x.busy = false
+	}
 	if x.State != Pending {
 		a.mu.Unlock()
 		return nil, fmt.Errorf("this call is already %s", x.State)
+	}
+	if x.busy {
+		a.mu.Unlock()
+		return nil, errors.New("this call is being answered already")
 	}
 	x.Decided = now.UnixMilli()
 	dec := "reject"
@@ -298,6 +365,7 @@ func (e *Engine) Decide(owner, id string, approve bool, by string) (*Approval, e
 		x.State, x.Expires, dec = Approved, now.Add(AskUseWithin).UnixMilli(), "approve"
 	} else {
 		x.State = Rejected
+		a.endTimedFor(owner, x.caller, "you denied one of its calls", now.UnixMilli())
 	}
 	c := *x
 	a.mu.Unlock()
@@ -311,32 +379,38 @@ func (e *Engine) Decide(owner, id string, approve bool, by string) (*Approval, e
 // through without asking. The rule is written first: if it can't be, the
 // call stays pending.
 func (e *Engine) AlwaysAllow(ctx context.Context, owner, id, by string) (*Approval, error) {
-	e.appr.mu.Lock()
-	e.appr.sweep(time.Now())
-	x := e.appr.byID[id]
-	var c Approval
-	if x != nil {
-		c = *x
-	}
-	e.appr.mu.Unlock()
-	if x == nil || c.owner != owner {
-		return nil, errNoApproval
-	}
-	if c.State != Pending {
-		return nil, fmt.Errorf("this call is already %s", c.State)
-	}
-	if !c.CanAlways {
-		return nil, errors.New("this call can't become a standing rule here (an agent key's own rule asks for it, or the path has wildcard characters); allow it once, or change the rules on the service's page")
-	}
-	svc, err := e.S.Service(owner, c.svcID)
+	x, err := e.claim(owner, id)
 	if err != nil {
 		return nil, err
 	}
-	if svc == nil {
-		return nil, errors.New("the service is gone")
+	e.appr.mu.Lock()
+	c := *x
+	e.appr.mu.Unlock()
+	release := func() { e.appr.mu.Lock(); x.busy = false; e.appr.mu.Unlock() }
+	if !c.CanAlways {
+		release()
+		return nil, errors.New("this call can't become a standing rule here (an agent key's own rule asks for it, or the path has wildcard characters); allow it once, or change the rules on the service's page")
+	}
+	// The rule is written as the call was seen. If the rules changed since
+	// (a deny added, say), writing it could quietly undo that change.
+	if now, err := e.currentDigest(c.svcID, c.keyID); err != nil || now != c.digest {
+		release()
+		if err != nil {
+			return nil, err
+		}
+		return nil, errRulesChanged
+	}
+	svc, err := e.S.Service(owner, c.svcID)
+	if err == nil && svc == nil {
+		err = errors.New("the service is gone")
+	}
+	if err != nil {
+		release()
+		return nil, err
 	}
 	rs, err := e.S.Rules(svc.ID)
 	if err != nil {
+		release()
 		return nil, err
 	}
 	replaced := false
@@ -349,10 +423,11 @@ func (e *Engine) AlwaysAllow(ctx context.Context, owner, id, by string) (*Approv
 		rs = append(rs, rules.Rule{Method: c.Method, Pattern: c.alwaysPattern, Effect: rules.Allow})
 	}
 	if err := e.S.ReplaceRules(ctx, svc.ID, rs); err != nil {
+		release()
 		return nil, err
 	}
 	// The audit row says the rule was added: "(ap_..., by NAME; now always allowed)".
-	return e.Decide(owner, id, true, by+"; now always allowed")
+	return e.decide(owner, id, true, by+"; now always allowed", true)
 }
 
 // CheckApproval reports on a held call the agent on ctx asked for. With

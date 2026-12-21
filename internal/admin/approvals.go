@@ -6,7 +6,10 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
+
+	"sparekey-mcp/internal/core"
 )
 
 // ---- calls waiting for approval ----
@@ -19,7 +22,7 @@ func (s *Server) listApprovals(w http.ResponseWriter, r *http.Request) {
 			n++
 		}
 	}
-	writeJSON(w, 200, map[string]any{"approvals": list, "pending": n})
+	writeJSON(w, 200, map[string]any{"approvals": list, "pending": n, "timed": s.E.TimedList(s.owner(r)), "timed_max": core.TimedMaxCalls})
 }
 
 func (s *Server) decideApproval(approve bool) http.HandlerFunc {
@@ -50,6 +53,40 @@ func (s *Server) alwaysAllow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, x)
+}
+
+// allowFor approves a waiting call and lets the same agent's calls under
+// the same ask rule through for a while. The minutes are in the path, so a
+// passkey confirmation covers them.
+func (s *Server) allowFor(w http.ResponseWriter, r *http.Request) {
+	by := "user"
+	if u := s.me(r); u != nil {
+		by = u.Name
+	}
+	min, err := strconv.Atoi(r.PathValue("minutes"))
+	if err != nil {
+		fail(w, 400, errors.New("minutes must be a number"))
+		return
+	}
+	x, g, err := s.E.AllowFor(r.Context(), s.owner(r), r.PathValue("id"), time.Duration(min)*time.Minute, by)
+	if err != nil {
+		fail(w, 409, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"approval": x, "timed": g})
+}
+
+// endTimed ends a timed allow now. Narrowing, so no passkey.
+func (s *Server) endTimed(w http.ResponseWriter, r *http.Request) {
+	by := "user"
+	if u := s.me(r); u != nil {
+		by = u.Name
+	}
+	if err := s.E.EndTimed(s.owner(r), r.PathValue("id"), by); err != nil {
+		fail(w, 404, err)
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
 // ---- expiry ----

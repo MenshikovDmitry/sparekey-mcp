@@ -5,6 +5,7 @@ import (
 	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	"testing"
@@ -96,6 +97,42 @@ func TestExpiryApprovalsPushAPI(t *testing.T) {
 		t.Fatalf("rules after always allow: %+v", rs)
 	}
 
+	// Allow for a while: minutes in the path, owner only, end now.
+	r.s.E.Call(ctx, "agent", core.CallInput{Service: "api", Method: "DELETE", Path: "/items/3"})
+	_, list = r.do(boss, "GET", "/api/approvals", "")
+	var id3 string
+	for _, x := range list["approvals"].([]any) {
+		if m := x.(map[string]any); m["state"] == "pending" {
+			id3 = m["id"].(string)
+		}
+	}
+	if st, _ := r.do(boss, "POST", "/api/approvals/"+id3+"/for/7", `{}`); st != 409 {
+		t.Fatalf("odd minutes: %d", st)
+	}
+	if st, _ := r.do(friend, "POST", "/api/approvals/"+id3+"/for/10", `{}`); st != 409 {
+		t.Fatalf("friend allowed for a while: %d", st)
+	}
+	st, out := r.do(boss, "POST", "/api/approvals/"+id3+"/for/10", `{}`)
+	tm, _ := out["timed"].(map[string]any)
+	if st != 200 || tm == nil || tm["rule"] != "DELETE /items/*" {
+		t.Fatalf("allow for: %d %v", st, out)
+	}
+	if _, err := r.s.E.Call(ctx, "agent", core.CallInput{Service: "api", Method: "DELETE", Path: "/items/4"}); err != nil && !isUpstream(err) {
+		t.Fatalf("covered call asked: %v", err)
+	}
+	if _, fl := r.do(friend, "GET", "/api/approvals", ""); len(fl["timed"].([]any)) != 0 {
+		t.Fatalf("friend sees timed allows: %v", fl)
+	}
+	if st, _ := r.do(friend, "POST", "/api/timed/"+tm["id"].(string)+"/end", `{}`); st != 404 {
+		t.Fatalf("friend ended it: %d", st)
+	}
+	if st, _ := r.do(boss, "POST", "/api/timed/"+tm["id"].(string)+"/end", `{}`); st != 200 {
+		t.Fatalf("end: %d", st)
+	}
+	if _, list = r.do(boss, "GET", "/api/approvals", ""); list["timed"].([]any)[0].(map[string]any)["ended"] == nil {
+		t.Fatalf("not ended: %v", list["timed"])
+	}
+
 	// Push: off by default, then subscribe per user.
 	if _, ps := r.do(boss, "GET", "/api/push", ""); ps["enabled"] != false {
 		t.Fatalf("push state %v", ps)
@@ -138,4 +175,12 @@ func TestExpiryApprovalsPushAPI(t *testing.T) {
 	if _, ps := r.do(boss, "GET", "/api/push", ""); len(ps["subs"].([]any)) != 0 {
 		t.Fatalf("still subscribed: %v", ps)
 	}
+}
+
+// isUpstream reports an error from the (unreachable) upstream API, not from
+// sparekey's rules: the call was let through.
+func isUpstream(err error) bool {
+	var pa *core.PendingApproval
+	var d *core.Denied
+	return !errors.As(err, &pa) && !errors.As(err, &d)
 }

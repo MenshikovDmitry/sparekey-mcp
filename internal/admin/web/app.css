@@ -314,12 +314,18 @@ body.signin #main{max-width:none;padding:0}
 .appr details.reason p{margin:4px 0 6px 16px;font-size:var(--fs-sm)}
 .appr .acts-appr{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 .appr .acts-appr button{height:auto;min-height:40px;min-width:96px}
+.appr .acts-appr .like{display:inline-flex;gap:4px;align-items:stretch}
+.appr .acts-appr .like select{min-height:40px;padding:0 8px}
+.timed .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)}
+.timed .row:first-of-type{border-top:0}
+.timed .grow{flex:1;min-width:200px}
 .mono.sm{font-size:var(--fs-xs)}
 @media (max-width:700px){
   .appr .headline{font-size:19px}
   .appr .acts-appr{display:grid;grid-template-columns:1fr 1fr}
   .appr .acts-appr button{min-height:44px;width:100%}
-  .appr .acts-appr .always{grid-column:1/-1}
+  .appr .acts-appr .always,.appr .acts-appr .like{grid-column:1/-1}
+  .appr .acts-appr .like button{flex:1}
 }
 .expiry{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
 .expiry input[type=date]{color-scheme:dark;padding:3px 8px}

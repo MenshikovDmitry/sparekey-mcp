@@ -477,18 +477,28 @@ func (e *Engine) Call(ctx context.Context, agent string, in CallInput) (*proxy.R
 		full, fullCut := bodyView(body, in.RawBody != nil, scrub)
 		preview := bodyPreview(body, in.RawBody != nil, scrub)
 		fromKey := dc.isKeyRule(r)
-		res := e.ask(owner, cl, fingerprint(owner, cl, svc.ID, m, p, q, in.Headers, body), func() *Approval {
-			x := &Approval{Agent: agent, Service: svc.Name, Method: m, Path: p, Query: a.Query, Body: preview, Rule: r.Method + " " + r.Pattern,
-				Summary: CleanSummary(in.Summary), Purpose: r.Purpose,
-				Truncated: fullCut || preview != full, FullCut: fullCut, svcID: svc.ID}
-			x.Action, x.ActionFrom = describe(svc, m, p)
-			x.alwaysPattern, x.CanAlways = alwaysPattern(p, q, r)
-			x.CanAlways = x.CanAlways && !fromKey
-			if preview != full {
-				x.BodyFull = full
-			}
-			return x
-		})
+		digest := dc.digest()
+		fp := fingerprint(owner, cl, svc.ID, m, p, q, in.Headers, body)
+		tid := ""
+		if !e.held(fp) {
+			tid = e.useTimed(owner, cl, svc.ID, m, r, fromKey, digest)
+		}
+		res := askResult{run: tid != ""}
+		if tid == "" {
+			res = e.ask(owner, cl, fp, func() *Approval {
+				x := &Approval{Agent: agent, Service: svc.Name, Method: m, Path: p, Query: a.Query, Body: preview, Rule: r.Method + " " + r.Pattern,
+					Summary: CleanSummary(in.Summary), Purpose: r.Purpose,
+					Truncated: fullCut || preview != full, FullCut: fullCut, svcID: svc.ID}
+				x.Action, x.ActionFrom = describe(svc, m, p)
+				x.alwaysPattern, x.CanAlways = alwaysPattern(p, q, r)
+				x.CanAlways = x.CanAlways && !fromKey
+				x.ruleMethod, x.rulePattern, x.fromKey, x.keyID, x.digest = r.Method, r.Pattern, fromKey, KeyID(ctx), digest
+				if preview != full {
+					x.BodyFull = full
+				}
+				return x
+			})
+		}
 		switch {
 		case res.err != nil:
 			return fail("deny", res.err)
@@ -508,7 +518,11 @@ func (e *Engine) Call(ctx context.Context, agent string, in CallInput) (*proxy.R
 			return fail("ask", pa)
 		}
 		approved = true
-		a.Rule += " (approved)"
+		if tid != "" {
+			a.Rule += " (allowed for a while: " + tid + ")"
+		} else {
+			a.Rule += " (approved)"
+		}
 	}
 	if !approved && (r == nil || r.Effect != rules.Allow) {
 		e.S.Discover(svc.ID, m, p)
