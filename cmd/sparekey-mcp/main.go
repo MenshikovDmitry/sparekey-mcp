@@ -145,6 +145,7 @@ func main() {
 	adm := &admin.Server{E: e, RequireEncrypted: os.Getenv("SPAREKEY_REQUIRE_ENCRYPTED_SECRETS") == "1",
 		CookieSecure: env("SPAREKEY_COOKIE_SECURE", "auto"), LocalLogin: cfg.local, SSOName: cfg.ssoName, SSOIcon: cfg.ssoIcon, BootstrapUser: adminUser, PublicURL: cfg.publicURL,
 		Proxies: proxies}
+	// SPAREKEY_SESSION_DAYS: days without use before a sign-in ends.
 	if v, err := strconv.Atoi(os.Getenv("SPAREKEY_SESSION_DAYS")); err == nil && v > 0 && v <= 365 {
 		adm.SessionTTL = time.Duration(v) * 24 * time.Hour
 	}

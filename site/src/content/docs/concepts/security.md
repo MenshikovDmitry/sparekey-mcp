@@ -65,7 +65,7 @@ An approval only means something if a human gave it. Without a passkey, sparekey
 **Also**
 
 - Keep the agent in a separate browser profile, with the password manager locked.
-- Shorter sign-in: `SPAREKEY_SESSION_DAYS=1`.
+- Shorter sign-in: `SPAREKEY_SESSION_DAYS=1` (signs out after a day without use).
 
 ## Network trust
 

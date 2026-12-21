@@ -15,6 +15,7 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ### Changed
 - Admin UI sign-ins are kept in the database (only a hash of each cookie), so a restart or upgrade no longer signs everyone out. Sign-ins made before this release end once, at the upgrade.
+- A sign-in now ends after 14 days without use, not 30 days after signing in. Using the UI renews it (written at most once an hour). `SPAREKEY_SESSION_DAYS` sets the idle days.
 
 ### Fixed
 - **Always allow** on a card whose rules changed after the call was held now refuses, instead of writing an allow that could undo the new rule (a deny added meanwhile, say). An answer pressed at the same moment can no longer land halfway through.
