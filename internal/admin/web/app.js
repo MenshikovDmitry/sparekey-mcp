@@ -589,7 +589,8 @@ async function viewService(id) {
   const autoFill = () => {
     let u; try { u = new URL(f.base_url.value); } catch { hostLine.textContent = ''; return; }
     const host = u.hostname.replace(/^\[|\]$/g, '');
-    hostLine.replaceChildren('The credential will be sent to ', h('b', {}, u.host), '.');
+    hostLine.replaceChildren(...(isNew ? ['The credential will be sent to ', h('b', {}, u.host), '.']
+      : ['The credential goes to ', h('b', {}, u.host), '. Only the path can change: another host needs a new service.']));
     if (!touched.has('name')) f.name.value = (host.split('.')[0] || '').toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 40);
     if (!touched.has('allow_http')) f.allow_http.checked = u.protocol === 'http:';
     if (!touched.has('allow_private')) f.allow_private.checked = privateHost(host);
@@ -667,6 +668,17 @@ async function viewService(id) {
   };
 
   const who = isNew ? accessPicker(sug?.key_id || sug?.grant_id) : null;
+  // sparekey can't vet an API, so say so once where the user approves an address.
+  const trustNote = isNew && !me?.trust_note_hidden ? (() => {
+    const off = h('input', { type: 'checkbox' });
+    const el = h('div', { class: 'panel inset trust' },
+      h('div', {}, 'sparekey sends your token to the address you approve. Only add APIs you trust; sparekey can\'t check what a service does with it.'),
+      h('label', { class: 'mut' }, off, ' Don\'t show again'));
+    off.addEventListener('change', async () => {
+      try { await api('PUT', '/api/me/trust-note', { hidden: off.checked }); if (me) me.trust_note_hidden = off.checked; } catch (e) { toast(e.message, 5000); }
+    });
+    return el;
+  })() : null;
   const sugBox = sug ? h('div', { class: 'panel inset' },
     h('div', { class: 'row', style: 'margin:0' }, h('b', {}, `Proposed by ${sug.agent}`),
       sug.paths.length ? h('span', { class: 'chip sug' }, `${sug.paths.length} ${sug.paths.length === 1 ? 'path' : 'paths'} to review after`) : null,
@@ -684,7 +696,7 @@ async function viewService(id) {
     $('#main').replaceChildren(
       h('div', { class: 'row' }, h('a', { href: '#/services' }, '← Services')),
       h('h2', {}, sug ? `Add ${sug.name}` : 'Add a service'),
-      h('div', { class: 'panel' }, sugBox, basics, Object.keys(cred.ins).length ? lockLine() : null, who.el, advanced,
+      h('div', { class: 'panel' }, sugBox, trustNote, basics, Object.keys(cred.ins).length ? lockLine() : null, who.el, advanced,
         h('div', { class: 'row', style: 'margin-top:16px' },
           sug?.paths.length ? h('button', { class: 'pri', onclick: () => create(true), title: 'Save the service and allow every proposed path: reads are allowed, changes (POST, PUT, PATCH, DELETE) ask you each time' }, 'Approve as suggested') : null,
           h('button', { class: sug?.paths.length ? null : 'pri', onclick: () => create(false) }, 'Save and check'),

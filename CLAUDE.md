@@ -76,7 +76,8 @@ browser ─▶ admin (API + embedded web UI) ─▶ core / store
    `proxy.CheckContent` refuses bytes that contradict the declared type.
 5. **The agent controls only method, path, query, allowlisted headers and the
    body.** Scheme, host, port, auth and the dial target come from the service
-   config; `Authorization`, `Cookie`, `Host`, forwarding and method-override
+   config, and the origin never changes after creation (`store.SaveService`
+   refuses it); redirects are never followed; `Authorization`, `Cookie`, `Host`, forwarding and method-override
    headers are never passed, and `_method` (any spelling PHP or Rack folds to
    it) is refused in query, JSON, form and multipart bodies.
 6. **Users are isolated.** Every store query for services, keys, rules,

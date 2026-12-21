@@ -197,7 +197,27 @@ func (s *Store) DeleteUser(id string) error {
 			return err
 		}
 	}
+	if _, err := tx.Exec(`DELETE FROM meta WHERE k=?`, trustNoteKey(id)); err != nil {
+		return err
+	}
 	return tx.Commit()
+}
+
+// The "only add APIs you trust" note is a per-user setting kept in meta, so
+// it needs no schema change.
+func trustNoteKey(user string) string { return "trust_note_hidden:" + user }
+
+func (s *Store) TrustNoteHidden(user string) (bool, error) {
+	v, err := s.GetMeta(trustNoteKey(user))
+	return v == "1", err
+}
+
+func (s *Store) SetTrustNoteHidden(user string, hidden bool) error {
+	if !hidden {
+		_, err := s.DB.Exec(`DELETE FROM meta WHERE k=?`, trustNoteKey(user))
+		return err
+	}
+	return s.SetMeta(trustNoteKey(user), "1")
 }
 
 // ActiveUser says whether id is a user who may still act: it exists and is

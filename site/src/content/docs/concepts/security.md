@@ -10,7 +10,7 @@ sparekey keeps the credential away from the agent and limits what it can call. I
 - **Token leaks.** The agent never gets it. Echoes are redacted (raw, URL, JSON, hex, base64).
 - **Calls you didn't allow.** Default deny. Proposals do nothing until approved.
 - **Signed URLs.** `sig`, `token`, `X-Amz-Signature` and similar are redacted from answers.
-- **Being pointed elsewhere.** Cloud metadata always blocked. LAN and plain http need a per-service switch. No redirects followed.
+- **Being pointed elsewhere.** A service's host is fixed when it is created. Cloud metadata always blocked. LAN and plain http need a per-service switch. No redirects followed, so the token never goes with one.
 - **Stolen database.** Tokens encrypted; master key stored separately.
 - **Header tricks.** Agents can't set `Authorization`, `Cookie`, `Host`, forwarding or method-override headers.
 
