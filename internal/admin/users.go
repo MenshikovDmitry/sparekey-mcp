@@ -72,7 +72,11 @@ func (s *Server) ssoCallback(w http.ResponseWriter, r *http.Request) {
 		page(w, 500, "Sign-in failed", "sparekey could not save your account; see the server log.")
 		return
 	}
-	s.startSession(w, r, u.ID)
+	if err := s.startSession(w, r, u.ID); err != nil {
+		log.Printf("sso: %v", err)
+		page(w, 500, "Sign-in failed", "sparekey could not save your sign-in; see the server log.")
+		return
+	}
 	// The session cookie is SameSite=Strict, and browsers don't send it on
 	// a redirect chain that began on the provider's site. A page that moves
 	// on by itself starts a same-site navigation instead.
@@ -164,13 +168,9 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) dropSessions(user string) {
-	s.mu.Lock()
-	for k, x := range s.sessions {
-		if x.user == user {
-			delete(s.sessions, k)
-		}
+	if err := s.E.S.DeleteUserUISessions(user); err != nil {
+		log.Printf("sessions: %v", err)
 	}
-	s.mu.Unlock()
 }
 
 // listGrants shows the MCP clients the user connected with OAuth.

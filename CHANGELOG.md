@@ -4,6 +4,8 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+**Upgrading:** back up `/data` first. This release moves the database to schema 14; 0.9.x can't open it.
+
 ### Added
 - **Allow like this** on an approval card: allows this call and this agent's other calls with the same method under the same ask rule, for 10 minutes or 1 hour, up to 50 calls. It also answers that agent's matching calls already waiting (**+N waiting**). The timer never extends; changing the rules, denying one of that agent's calls, **End now** or a restart ends it early. Active ones are listed on Approvals. No schema change.
 - The new service screen says that sparekey sends the token to the address you approve and can't vet the API, with **Don't show again** (saved per user).
@@ -14,6 +16,10 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 - `pick` is now `select`. `pick` still works and is marked deprecated; it will be removed in a later release.
 - `tidy` is on by default; send `tidy: false` for values exactly as the API sent them.
 - Shorter `http_get` description. The full `select`/`where` syntax comes in the reply only when a path fails. Agents see the new tools after the connector is reconnected and a new session starts.
+
+### Changed
+- Admin UI sign-ins are kept in the database (only a hash of each cookie), so a restart or upgrade no longer signs everyone out. Sign-ins made before this release end once, at the upgrade.
+- A sign-in now ends after 14 days without use, not 30 days after signing in. Using the UI renews it (written at most once an hour). `SPAREKEY_SESSION_DAYS` sets the idle days.
 
 ### Fixed
 - **Always allow** on a card whose rules changed after the call was held now refuses, instead of writing an allow that could undo the new rule (a deny added meanwhile, say). An answer pressed at the same moment can no longer land halfway through.

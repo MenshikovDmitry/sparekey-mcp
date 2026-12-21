@@ -160,6 +160,14 @@ CREATE TABLE IF NOT EXISTS path_notes (
   note TEXT NOT NULL, author TEXT NOT NULL DEFAULT '', edited INTEGER NOT NULL,
   last_ok INTEGER NOT NULL DEFAULT 0, fails INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(service_id, method, path));`,
+	// 14: admin UI sign-ins, so they survive a restart. Only the SHA-256 of
+	// the cookie is kept; expires moves forward on use (idle timeout).
+	`
+CREATE TABLE IF NOT EXISTS ui_sessions (
+  hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created INTEGER NOT NULL, last_used INTEGER NOT NULL, expires INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS ui_sessions_user ON ui_sessions(user_id);
+CREATE INDEX IF NOT EXISTS ui_sessions_expires ON ui_sessions(expires);`,
 }
 
 // SchemaVersion is the schema this build writes.

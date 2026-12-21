@@ -23,7 +23,7 @@ browser ─▶ admin (API + embedded web UI) ─▶ core / store
 |---|---|
 | `cmd/sparekey-mcp/main.go` | startup, env config, listeners, `genkey`, audit pruning |
 | `internal/seal` | envelope encryption: master key (KEK), data keys, AES-256-GCM bound to row and field; browser-to-server ECDH envelopes |
-| `internal/store` | SQLite schema and queries: services, credentials, rules (service and per-key), suggestions, declined, discovered (tried) paths, audit, agent keys and their service lists, users, OAuth clients, grants and tokens, expiry, browser push subscriptions (`push.go`) |
+| `internal/store` | SQLite schema and queries: services, credentials, rules (service and per-key), suggestions, declined, discovered (tried) paths, audit, agent keys and their service lists, users, OAuth clients, grants and tokens, admin UI sign-ins (`sessions.go`, cookie stored as SHA-256), expiry, browser push subscriptions (`push.go`) |
 | `internal/rules` | `Canonical` (path check), `NormMethod`, `ValidatePattern`, `Decide` (most specific rule wins, default deny; effects allow, ask, deny; a tie goes to the stricter); `Spans`, `LiteralPrefix` explain near misses |
 | `internal/spec` | OpenAPI 3 / Swagger 2 import into operations with param and body summaries |
 | `internal/proxy` | the upstream call: URL building, header allowlists, `_method` refusal, address guard (dial-time IP check), size cap, `Redactor`, error classification (`UpstreamError`, `RequestError`); `files.go`: binary bodies, file URL fetch, multipart building; `memory.go`: the file memory budget; `content.go`: content checks and allowed types; `token.go`: OAuth2 client credentials (fetch, cache, renew once on 401); `session.go`: session login (template, token extraction, renewal, `LoginPath`) |

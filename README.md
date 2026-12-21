@@ -274,7 +274,7 @@ Give clients `<SPAREKEY_MCP_PUBLIC_URL>/mcp`. claude.ai and ChatGPT need https a
 | `SPAREKEY_TRUSTED_PROXIES` | – | IPs or CIDRs of your reverse proxies, comma-separated (e.g. `10.42.0.0/16`). `X-Forwarded-For` is read only from these, so login and OAuth registration limits count real clients. List only proxies: a whole subnet is fine only if nothing else on it can reach sparekey (NetworkPolicy, dedicated network). Unset: the connecting address is the client. See [Trusted proxies](https://github.com/MenshikovDmitry/sparekey-mcp/blob/main/site/src/content/docs/concepts/security.md#trusted-proxies). |
 | `SPAREKEY_TLS_CERT_FILE` / `SPAREKEY_TLS_KEY_FILE` | – | serve both listeners over HTTPS with this PEM pair, to encrypt the hop from the proxy too; renewed files are picked up without a restart. Point health checks at `https://`. |
 | `SPAREKEY_MAX_OUTPUT_CHARS` | `60000` | the most characters one tool answer may carry when the agent raises `max_chars` (default answer budget is 6000) |
-| `SPAREKEY_SESSION_DAYS` | `30` | how long a browser stays signed in to the admin UI (1 to 365; a restart signs everyone out) |
+| `SPAREKEY_SESSION_DAYS` | `14` | days without use before an admin UI sign-in ends (1 to 365; each use renews it) |
 | `SPAREKEY_AUDIT_DAYS` | `90` | audit log entries older than this are deleted daily |
 | `SPAREKEY_DEV_ALLOW_LOOPBACK` | off | `1` = allow upstreams on 127.0.0.0/8 (tests only) |
 | `SPAREKEY_MAX_FILE_MB` | `50` | largest file sparekey downloads, uploads or sends |

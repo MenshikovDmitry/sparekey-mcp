@@ -6,9 +6,11 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -62,18 +64,12 @@ type Server struct {
 	Setup      http.Handler
 	Push       *push.Notifier   // browser notifications; nil when off
 	Proxies    clientip.Trusted // reverse proxies whose X-Forwarded-For is believed
-	SessionTTL time.Duration    // how long a sign-in lasts; 0 = DefaultSessionTTL
+	SessionTTL time.Duration    // how long an unused sign-in lasts; 0 = DefaultSessionTTL
 
 	mu        sync.Mutex
-	sessions  map[string]session
 	fails     map[string][]time.Time // per client address, attempts in flight included
 	lastProbe map[string]time.Time   // per service, for probeGap
 	pkChal    map[string]pkChallenge // passkey challenges in flight
-}
-
-type session struct {
-	user string
-	exp  time.Time
 }
 
 type userKey struct{}
@@ -84,9 +80,24 @@ func (s *Server) me(r *http.Request) *store.User {
 	return u
 }
 
-// DefaultSessionTTL is how long a browser stays signed in (SPAREKEY_SESSION_DAYS).
-// Sessions live in memory, so a restart still signs everyone out.
-const DefaultSessionTTL = 30 * 24 * time.Hour
+// DefaultSessionTTL is how long a browser stays signed in without being used
+// (SPAREKEY_SESSION_DAYS). Each use moves the end forward; sign-ins are in the
+// database, so restarts and upgrades keep them.
+const DefaultSessionTTL = 14 * 24 * time.Hour
+
+// renewEvery limits how often a busy session is written back: at most once
+// an hour (or a 24th of a shorter TTL), not on every request.
+func (s *Server) renewEvery() time.Duration { return min(time.Hour, s.sessionTTL()/24) }
+
+func sessionHash(tok string) string {
+	h := sha256.Sum256([]byte(tok))
+	return hex.EncodeToString(h[:])
+}
+
+func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request, tok string) {
+	http.SetCookie(w, &http.Cookie{Name: "kh_session", Value: tok, Path: "/", HttpOnly: true, Secure: s.secure(r),
+		SameSite: http.SameSiteStrictMode, MaxAge: int(s.sessionTTL().Seconds())})
+}
 
 func (s *Server) sessionTTL() time.Duration {
 	if s.SessionTTL > 0 {
@@ -152,43 +163,39 @@ func readJSON(r *http.Request, v any) error {
 }
 
 // authed returns the signed-in user, or nil. A disabled or deleted user's
-// sessions stop working at once.
-func (s *Server) authed(r *http.Request) *store.User {
+// sessions stop working at once. Use renews the sign-in (see renewEvery),
+// in the database and in the browser's cookie.
+func (s *Server) authed(w http.ResponseWriter, r *http.Request) *store.User {
 	c, err := r.Cookie("kh_session")
-	if err != nil {
+	if err != nil || c.Value == "" {
 		return nil
 	}
-	s.mu.Lock()
-	ss, ok := s.sessions[c.Value]
-	if ok && time.Now().After(ss.exp) {
-		delete(s.sessions, c.Value)
-		ok = false
-	}
-	s.mu.Unlock()
-	if !ok {
+	h := sessionHash(c.Value)
+	ss, err := s.E.S.UISession(h)
+	if err != nil || ss == nil {
 		return nil
 	}
-	u, err := s.E.S.UserByID(ss.user)
+	u, err := s.E.S.UserByID(ss.UserID)
 	if err != nil || u == nil || u.Disabled {
 		return nil
+	}
+	now := time.Now()
+	if now.Sub(time.UnixMilli(ss.LastUsed)) >= s.renewEvery() {
+		if s.E.S.TouchUISession(h, now.UnixMilli(), now.Add(s.sessionTTL()).UnixMilli()) == nil {
+			s.setSessionCookie(w, r, c.Value)
+		}
 	}
 	return u
 }
 
 // startSession signs user id in on this browser.
-func (s *Server) startSession(w http.ResponseWriter, r *http.Request, id string) {
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request, id string) error {
 	tok := rnd()
-	now := time.Now()
-	s.mu.Lock()
-	for k, x := range s.sessions {
-		if now.After(x.exp) {
-			delete(s.sessions, k)
-		}
+	if err := s.E.S.AddUISession(sessionHash(tok), id, time.Now().Add(s.sessionTTL()).UnixMilli()); err != nil {
+		return err
 	}
-	s.sessions[tok] = session{user: id, exp: now.Add(s.sessionTTL())}
-	s.mu.Unlock()
-	http.SetCookie(w, &http.Cookie{Name: "kh_session", Value: tok, Path: "/", HttpOnly: true, Secure: s.secure(r),
-		SameSite: http.SameSiteStrictMode, MaxAge: int(s.sessionTTL().Seconds())})
+	s.setSessionCookie(w, r, tok)
+	return nil
 }
 
 func rnd() string {
@@ -210,7 +217,6 @@ func (s *Server) secure(r *http.Request) bool {
 // ---- handler ----
 
 func (s *Server) Handler() http.Handler {
-	s.sessions = map[string]session{}
 	api := http.NewServeMux()
 	api.HandleFunc("POST /api/login", s.login)
 	api.HandleFunc("POST /api/logout", s.logout)
@@ -301,7 +307,7 @@ func (s *Server) Handler() http.Handler {
 			api.ServeHTTP(w, r)
 			return
 		}
-		u := s.authed(r)
+		u := s.authed(w, r)
 		if u == nil {
 			fail(w, 401, errors.New("login required"))
 			return
@@ -410,15 +416,16 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	undo()
 	s.E.S.TouchLogin(u.ID)
-	s.startSession(w, r, u.ID)
+	if err := s.startSession(w, r, u.ID); err != nil {
+		fail(w, 500, errors.New("could not sign in"))
+		return
+	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
-	if c, err := r.Cookie("kh_session"); err == nil {
-		s.mu.Lock()
-		delete(s.sessions, c.Value)
-		s.mu.Unlock()
+	if c, err := r.Cookie("kh_session"); err == nil && c.Value != "" {
+		s.E.S.DeleteUISession(sessionHash(c.Value))
 	}
 	http.SetCookie(w, &http.Cookie{Name: "kh_session", Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
 	writeJSON(w, 200, map[string]bool{"ok": true})
