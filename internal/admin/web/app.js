@@ -1632,14 +1632,15 @@ async function viewAudit() {
 const until = (at) => { const s = Math.round((at - Date.now()) / 1000); return s <= 0 ? 'now' : s < 90 ? `${s} s` : `${Math.round(s / 60)} min`; };
 
 async function viewApprovals(focus) {
-  const { approvals: list, pending } = await api('GET', '/api/approvals');
+  const { approvals: list, pending, timed = [], timed_max: tmax = 50 } = await api('GET', '/api/approvals');
   showPending(pending); lastPending = pending;
   const said = { approve: 'Allowed: the agent can send that exact call once.', deny: 'Denied', always: 'Allowed, and from now on this call needs no approval.' };
-  const decide = async (x, what, btns) => {
+  const mins = (m) => m >= 60 ? `${m / 60} h` : `${m} min`;
+  const decide = async (x, what, btns, m) => {
     btns.forEach((b) => { b.disabled = true; });
     try {
       await api('POST', `/api/approvals/${x.id}/${what}`, {});
-      toast(said[what]);
+      toast(m ? `Allowed: ${x.agent}'s ${x.method} calls under ${x.rule.split(' ').slice(1).join(' ')} go through for ${mins(m)}.` : said[what]);
     } catch (e) { toast(e.message, 5000); }
     if (focus) history.replaceState(null, '', '#/approvals');
     route();
@@ -1681,10 +1682,17 @@ async function viewApprovals(focus) {
   const card = (x) => {
     const yes = h('button', { class: 'pri' }, 'Allow');
     const no = h('button', { class: 'danger' }, 'Deny');
-    const always = x.can_always ? h('button', { class: 'always', title: `Allow and add a rule: ${x.method} ${x.path} goes through without asking from now on` }, 'Always allow') : null;
-    const btns = [yes, no, always].filter(Boolean);
+    const always = x.can_always ? h('button', { class: 'always', title: `Allow and add a rule: ${x.method} ${x.path} goes through without asking from now on, for every agent` }, 'Always allow') : null;
+    // Allow like this: this agent, this method, the rule that asked, for a while.
+    const pat = x.rule.split(' ').slice(1).join(' ');
+    const tmin = h('select', { 'aria-label': 'For how long' }, h('option', { value: '10' }, '10 min'), h('option', { value: '60' }, '1 h'));
+    const like = h('button', { class: x.like ? 'pri' : '', title: `Allow this call, and ${x.agent}'s other ${x.method} calls under ${pat} on ${x.service}, for the time you pick (up to ${tmax} calls). Other agents still ask.` },
+      x.like ? `Allow like this (+${x.like} waiting)` : 'Allow like this');
+    if (x.like) yes.className = '';
+    const btns = [yes, no, like, always].filter(Boolean);
     yes.addEventListener('click', () => decide(x, 'approve', btns));
     no.addEventListener('click', () => decide(x, 'deny', btns));
+    like.addEventListener('click', () => decide(x, 'for/' + tmin.value, btns, +tmin.value));
     always?.addEventListener('click', () => decide(x, 'always', btns));
     return h('div', { class: 'panel appr' + (x.id === focus ? ' focus' : ''), id: 'appr-' + x.id, role: 'group', 'aria-label': x.summary || x.action },
       h('div', { class: 'top' }, h('span', { class: 'svc' }, x.service), h('span', { class: 'sp' }),
@@ -1694,20 +1702,40 @@ async function viewApprovals(focus) {
       bodyView(x),
       h('details', { class: 'reason' }, h('summary', { class: 'mut' }, 'Why am I asked?'),
         h('p', {}, 'The rule ', h('code', { class: 'mono' }, x.rule), ' asks you each time.', x.purpose ? ` It was added for: ${x.purpose}` : ''),
-        h('p', { class: 'mut' }, 'Allow lets this exact call through once; the agent sends it again within 10 minutes.' + (always ? ` Always allow also adds a rule, so ${x.method} ${x.path} stops asking.` : ''))),
-      h('div', { class: 'acts-appr' }, ...btns));
+        h('p', { class: 'mut' }, 'Allow lets this exact call through once; the agent sends it again within 10 minutes.' +
+          ` Allow like this lets ${x.agent}'s ${x.method} calls under ${pat} through for the time you pick, up to ${tmax} calls; it ends early if you change the rules or deny one of its calls.` +
+          (always ? ` Always allow also adds a rule, so ${x.method} ${x.path} stops asking, for every agent.` : ''))),
+      h('div', { class: 'acts-appr' }, yes, no, h('span', { class: 'like' }, like, tmin), always));
   };
   // A link to one request (from a notification or an agent) puts it first.
   const open = list.filter((x) => x.state === 'pending').sort((a, b) => (b.id === focus) - (a.id === focus));
   const done = list.filter((x) => x.state !== 'pending');
   const stateCls = { approved: 'ok', used: 'ok', denied: 'bad', expired: 'mut' };
   const gone = focus && !open.some((x) => x.id === focus) ? list.find((x) => x.id === focus) : null;
+  const live = timed.filter((g) => !g.ended && g.expires > Date.now() && g.used < g.max);
+  const endNow = async (g) => { try { await api('POST', `/api/timed/${g.id}/end`, {}); toast('Ended: those calls ask you again'); } catch (e) { toast(e.message, 5000); } route(); };
+  clearInterval(window._cdTick);
+  const cds = [];
+  const timedPanel = live.length ? h('div', { class: 'panel timed' }, h('h3', {}, 'Allowed for a while'),
+    ...live.map((g) => {
+      const cd = h('span', { class: 'chip' }, until(g.expires) + ' left');
+      cds.push([cd, g.expires]);
+      return h('div', { class: 'row' },
+        h('div', { class: 'grow' }, h('div', {}, h('b', {}, g.agent), ` · ${g.service} · `, h('code', { class: 'mono' }, g.rule)),
+          h('div', { class: 'mut sm' }, `${g.used} of ${g.max} calls used`)),
+        cd, h('button', { class: 'sm danger', onclick: () => endNow(g) }, 'End now'));
+    })) : null;
+  if (cds.length) window._cdTick = setInterval(() => {
+    if (!document.body.contains(cds[0][0])) return clearInterval(window._cdTick);
+    for (const [el, at] of cds) { el.textContent = until(at) + ' left'; if (at <= Date.now()) { clearInterval(window._cdTick); route(); return; } }
+  }, 1000);
   const goneSaid = { approved: 'was already allowed', used: 'was already allowed and sent', denied: 'was already denied', expired: 'expired before anyone answered' };
   $('#main').replaceChildren(...[
     h('div', { class: 'head' }, h('h2', {}, 'Approvals'), h('span', { class: 'sp' }), h('button', { onclick: route }, 'Refresh')),
     h('p', { class: 'help' }, 'Calls that match an "ask" rule wait here for you. Nothing is sent until you approve, and a call nobody answers expires after 15 minutes.'),
     focus && !open.some((x) => x.id === focus) ? h('div', { class: 'panel' }, h('p', { class: 'mut', style: 'margin:0' },
       gone ? `That request (${gone.summary || gone.action}: ${gone.method} ${gone.path}) ${goneSaid[gone.state] || gone.state}.` : 'That request is no longer here: it was answered or it expired.')) : null,
+    timedPanel,
     ...(open.length ? open.map(card) : [h('div', { class: 'panel' }, h('p', { class: 'mut', style: 'margin:0' }, 'Nothing is waiting for you.'))]),
     await pushPanel(),
     await passkeyPanel(),

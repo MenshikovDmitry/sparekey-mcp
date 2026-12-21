@@ -307,6 +307,26 @@ with sync_playwright() as p:
     rs = pg.request.get(B + f"/api/services/{sid}/tree").json()["rules"]
     ok("Always allow added a rule for that call", any(r["method"] == "DELETE" and r["pattern"] == "/notes/2" and r["effect"] == "allow" for r in rs), rs)
     pg.locator(".appr", has_text="POST").locator("button:text-is('Deny')").click(); pg.wait_for_timeout(800)
+    # Allow like this: one tap covers the waiting calls and the next ones from this agent under the same rule
+    for n in (3, 4):
+        suggest(None, None, tool="http_write", args={"service": "notes-ui", "method": "DELETE", "path": f"/notes/{n}"})
+    pg.goto(B + "/#/approvals"); pg.wait_for_selector(".appr")
+    ok("waiting calls of the same kind are counted", pg.locator(".appr button:has-text('Allow like this (+1 waiting)')").count() == 2)
+    shot("8c-approvals-like", False)
+    pg.set_viewport_size({"width": 390, "height": 844}); pg.wait_for_timeout(300); shot("8d-approvals-like-phone", False)
+    pg.set_viewport_size({"width": 1280, "height": 900})
+    pg.locator(".appr", has_text="/notes/3").locator("button:has-text('Allow like this')").click(); pg.wait_for_timeout(900)
+    ok("one tap answers both", pg.locator(".appr").count() == 0)
+    ok("active window listed with a countdown and End now", pg.locator(".timed .row").count() == 1 and "min left" in pg.inner_text(".timed")
+       and "2 of 50 calls used" in pg.inner_text(".timed") and pg.locator(".timed button:text-is('End now')").count() == 1, pg.inner_text("#main")[:300])
+    shot("8e-approvals-timed", False)
+    went = suggest(None, None, tool="http_write", args={"service": "notes-ui", "method": "DELETE", "path": "/notes/5"})
+    ok("a covered call goes through without asking", "approval_pending" not in went, went[:200])
+    pg.click(".timed button:text-is('End now')"); pg.wait_for_timeout(800)
+    ok("End now removes it", pg.locator(".timed").count() == 0)
+    again = suggest(None, None, tool="http_write", args={"service": "notes-ui", "method": "DELETE", "path": "/notes/6"})
+    ok("after End now the agent asks again", "approval_pending" in again, again[:200])
+    pg.goto(B + "/#/approvals"); pg.wait_for_selector(".appr"); pg.locator(".appr button:text-is('Deny')").click(); pg.wait_for_timeout(600)
     # admin: pause new app sign-ins and resume
     if pg.locator("summary:has-text('App sign-in')").count():
         pg.click("summary:has-text('App sign-in')")

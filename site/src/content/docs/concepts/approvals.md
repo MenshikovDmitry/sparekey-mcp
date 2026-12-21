@@ -13,18 +13,38 @@ An **ask** rule lets the agent make a call, but only after you say yes to that o
    - **Headline**: the agent's `summary` (labelled as its words), else sparekey's own reading from the API docs or the path, such as "Delete a model".
    - **The call**: method, path and query, always shown, plus the body with secrets masked (folded when long). A body over 600 characters is marked **truncated**; **Show all** shows up to 4000 bytes.
    - **Why am I asked?**: the rule, and what the rule is for.
-4. **Allow** (this call, once), **Deny**, or **Always allow** (this call, and a rule so the same method and path stop asking). All go to the audit log. With a [passkey](../security/#browser-agents), Allow and Always allow ask for it.
+4. Answer it. All answers go to the audit log. With a [passkey](../security/#browser-agents), every allow asks for it.
+
+| button | allows |
+|---|---|
+| **Allow** | this exact call, once |
+| **Allow like this** (10 min or 1 h) | this call, plus this agent's calls with the same method under the same rule (say `DELETE /models/*`), for the time you pick |
+| **Always allow** | this call, plus a rule so this method and path stop asking, for every agent |
+| **Deny** | nothing |
 5. The agent calls `check_approval` (it can wait up to 25 s per call), then sends the exact same call again.
 
 ## Rules of the hold
 
-- One approval = one call. The next call asks again.
+- One approval = one call. The next call asks again, unless you chose **Allow like this**.
+- The rules must still be the ones the call was held under. If you changed them, **Allow like this** and **Always allow** refuse; **Allow** still works.
+- At most 20 waiting per agent, so one busy agent can't hold up the rest.
 - Bound to the exact request (method, path, query, headers, body) and to the same key or app. A changed call asks again.
 - The summary is not part of the request: a resent call with other words is the same approval, and the card keeps the first summary. Trust the call line, not the words.
 - Unanswered after **15 min**: expires. Approved but not resent in **10 min**: lapses.
 - Pending calls live in memory. A restart drops them; the agent just asks again.
 - At most 50 waiting per user.
 - On a key's own rules, ask narrows: the service must still allow or ask for the path. A key rule never opens a service deny.
+
+## Allow like this
+
+For batches, like 20 uploads in a row: one press instead of 20.
+
+- **Covers:** one agent key or app, one service, one method, the ask rule that held the call. Other agents still ask.
+- **Waiting calls** it covers are allowed too: the button shows **+N waiting**.
+- **Ends** after the time you picked or 50 calls, whichever comes first. The timer starts when you press it; use doesn't extend it.
+- **Ends early** when you change that service's or key's rules, deny any call from that agent, press **End now**, or sparekey restarts.
+- **Active ones** are listed at the top of Approvals with time left and calls used.
+- Notifications don't offer it: press **Review**.
 
 ## Get notified
 
@@ -43,7 +63,7 @@ An **ask** rule lets the agent make a call, but only after you say yes to that o
 |---|---|
 | **Allow** | approves this call, using this browser's sign-in, then shows "Allowed: …" with what it was |
 | **Deny** | refuses this call, then shows "Denied: …" |
-| **Review** | opens this request: Allow, Deny or Always allow |
+| **Review** | opens this request, with every answer |
 
 - You get **Allow** and **Deny** when the notification shows the whole call: no query, no body, path not cut off. Otherwise **Review** and **Deny**, so you never allow what you haven't seen.
 - With a passkey: always **Review** and **Deny**. Allow on the page, with the passkey.
