@@ -4,10 +4,12 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-21
+
 **Upgrading:** back up `/data` first. This release moves the database to schema 14; 0.9.x can't open it.
 
 ### Added
-- **Allow like this** on an approval card: allows this call and this agent's other calls with the same method under the same ask rule, for 10 minutes or 1 hour, up to 50 calls. It also answers that agent's matching calls already waiting (**+N waiting**). The timer never extends; changing the rules, denying one of that agent's calls, **End now** or a restart ends it early. Active ones are listed on Approvals. No schema change.
+- **Allow like this** on an approval card: allows this call and this agent's other calls with the same method under the same ask rule, for 10 minutes or 1 hour, up to 50 calls. It also answers that agent's matching calls already waiting (**+N waiting**). The timer never extends; changing the rules, denying one of that agent's calls, **End now** or a restart ends it early. Active ones are listed on Approvals.
 - The new service screen says that sparekey sends the token to the address you approve and can't vet the API, with **Don't show again** (saved per user).
 - `http_get` takes `where`: keep the list rows that match before shaping the answer, e.g. `data.*.status=fault AND data.*.size>10`. Operators `=`, `!=` (both case-insensitive), `contains`, `>` and `<` (numbers, or text such as ISO dates). Works on a `handle` too, so a big answer can be filtered without calling the API again. The reply says how many rows matched (`matched: 18 of 300 rows`) and, when none did, which values the field has.
 
@@ -16,10 +18,8 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 - `pick` is now `select`. `pick` still works and is marked deprecated; it will be removed in a later release.
 - `tidy` is on by default; send `tidy: false` for values exactly as the API sent them.
 - Shorter `http_get` description. The full `select`/`where` syntax comes in the reply only when a path fails. Agents see the new tools after the connector is reconnected and a new session starts.
-
-### Changed
 - Admin UI sign-ins are kept in the database (only a hash of each cookie), so a restart or upgrade no longer signs everyone out. Sign-ins made before this release end once, at the upgrade.
-- A sign-in now ends after 14 days without use, not 30 days after signing in. Using the UI renews it (written at most once an hour). `SPAREKEY_SESSION_DAYS` sets the idle days.
+- A sign-in now ends after 14 days without use, not 30 days after signing in. Using the UI renews it (written at most once an hour). **Breaking:** `SPAREKEY_SESSION_DAYS` now sets the idle days (it was the total lifetime).
 
 ### Fixed
 - **Always allow** on a card whose rules changed after the call was held now refuses, instead of writing an allow that could undo the new rule (a deny added meanwhile, say). An answer pressed at the same moment can no longer land halfway through.
@@ -272,7 +272,8 @@ First release, licensed under AGPL-3.0-only. Single admin user, bearer agent key
 - Docker image (amd64, arm64) and an example Kubernetes manifest.
 - Numbered, forward-only database migrations; a release refuses a database written by a newer one.
 
-[Unreleased]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/MenshikovDmitry/sparekey-mcp/compare/v0.7.0...v0.8.0
