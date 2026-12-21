@@ -9,9 +9,13 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 ### Added
 - **Allow like this** on an approval card: allows this call and this agent's other calls with the same method under the same ask rule, for 10 minutes or 1 hour, up to 50 calls. It also answers that agent's matching calls already waiting (**+N waiting**). The timer never extends; changing the rules, denying one of that agent's calls, **End now** or a restart ends it early. Active ones are listed on Approvals. No schema change.
 - The new service screen says that sparekey sends the token to the address you approve and can't vet the API, with **Don't show again** (saved per user).
+- `http_get` takes `where`: keep the list rows that match before shaping the answer, e.g. `data.*.status=fault AND data.*.size>10`. Operators `=`, `!=` (both case-insensitive), `contains`, `>` and `<` (numbers, or text such as ISO dates). Works on a `handle` too, so a big answer can be filtered without calling the API again. The reply says how many rows matched (`matched: 18 of 300 rows`) and, when none did, which values the field has.
 
 ### Changed
 - A service's scheme, host and port are fixed once it is created; only the path can change. Another address needs a new service, so a typo or a stolen session can't point a stored token at another server. Existing services keep working as they are.
+- `pick` is now `select`. `pick` still works and is marked deprecated; it will be removed in a later release.
+- `tidy` is on by default; send `tidy: false` for values exactly as the API sent them.
+- Shorter `http_get` description. The full `select`/`where` syntax comes in the reply only when a path fails. Agents see the new tools after the connector is reconnected and a new session starts.
 
 ### Changed
 - Admin UI sign-ins are kept in the database (only a hash of each cookie), so a restart or upgrade no longer signs everyone out. Sign-ins made before this release end once, at the upgrade.

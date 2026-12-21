@@ -86,7 +86,7 @@ docker run -d --name sparekey \
 | **Suggestions** | `suggest_paths` and `suggest_service` let the agent propose endpoints and whole services. Nothing is allowed until you approve it. |
 | **Auth types** | Bearer, custom header, query parameter, basic, OAuth2 client credentials (auto-renewed), GitHub App installation tokens (auto-renewed), session login (username and password, kept in memory; [settings for qBittorrent, Pi-hole, Portainer, Jellyfin](https://menshikovdmitry.github.io/sparekey-mcp/services/session-login-apps/)). |
 | **Leak protection** | Token echoes redacted in every encoding (raw, URL, JSON, hex, base64), signed URLs masked, `Set-Cookie` dropped, redirects not followed, SSRF guards. |
-| **Output for agents** | Compact tables instead of pretty JSON (25–60% of the tokens), budgets and handles for big answers, `pick` to select fields, errors the agent can act on. |
+| **Output for agents** | Compact tables instead of pretty JSON (25–60% of the tokens), budgets and handles for big answers, `select` and `where` to shape and filter, errors the agent can act on. |
 | **Files and images** | Images shown to the agent; other files move between APIs by id without passing through the model; upload links for agents with a shell. |
 | **Access** | Agent keys and OAuth apps in one list; limit each to some services or to read-only. Single sign-on through any OpenID Connect provider; one vault per user. |
 | **Visibility** | Audit log of every call, usage charts, and connection checks that find the right base URL and an OpenAPI spec by themselves. |
@@ -157,7 +157,8 @@ MCP tools over Streamable HTTP (stateless, JSON responses):
 | `search` | the operations it is *allowed* to call. Optional `service`, `path` and `keyword` filters take `*` wildcards; a big service is browsed as a tree of path groups. Also shows what is waiting for your review and what you declined. `wait` (up to 25 s) waits for your review. |
 | `http_get` | reads: `service`, `path`, optional `query`, `headers` → status, safe headers, body. Marked read-only, so clients such as ChatGPT don't ask before each call. |
 | `http_write` | changes data: `service`, `method` (POST, PUT, PATCH, DELETE), `path`, optional `query`, `headers`, `body`, `summary` (what the call does in plain words, shown to you if it needs your OK). Marked as able to change data, so clients may ask you first. |
-| both | `pick` returns part of a JSON body (`data.0:10.name`, or several fields as a table: `data.{id,attributes.name}`; `*` flattens nested lists into one row each: `items.*.lines.*.{sku,qty}`). `tidy` shortens decimal strings and midnight datetimes. |
+| both | `select` returns part of a JSON body (`data.0:10.name`, or several fields as a table: `data.{id,attributes.name}`; `*` flattens nested lists into one row each: `items.*.lines.*.{sku,qty}`). `tidy` (on by default) shortens decimal strings and midnight datetimes. `pick` is the old name of `select`. |
+| `http_get` | `where` keeps the list rows that match, before `select`: `data.*.status=fault AND data.*.size>10` (`=`, `!=`, `contains`, `>`, `<`). The reply says how many matched. |
 | `suggest_paths` | proposes endpoints not allowed yet, each with a `purpose`. You press **Allow**, **Ask** (each call waits for your OK), **Decline** (blocked for 7 days) or **Ignore**. A `note` on a path the agent can already call (how to call it) is saved at once; search shows it. |
 | `suggest_service` | proposes an API you have not set up yet: name, base URL, auth type, the endpoints it needs, and where you get the key (`key_help`, `key_url`, shown next to the key box). You create it in the UI and add the credential there; the agent never sends or sees one. `wait` (up to 25 s) waits for you. |
 | `upload_url` | for agents with a shell: a URL to send local files to sparekey (`curl -T model.stl <url>`, or several with `-F`). Up to 50 files in 15 minutes. Gives file ids. |
@@ -205,7 +206,7 @@ Big responses can't flood the agent's context:
 
 1. **Upstream cap** per service (`max_resp_kb`, default 1 MB): sparekey reads no more than that.
 2. **Per-call budget** (default 6000 characters, the agent can raise it up to `SPAREKEY_MAX_OUTPUT_CHARS`): the largest list is cut to what fits, or an outline is shown. The answer says exactly what was shown and gives a **handle**.
-3. **Handles** keep the full response for 10 minutes, for the agent key that made the call. The agent reads more with `handle` plus `pick` or `offset`, without calling the API again. Rules are checked again on every read.
+3. **Handles** keep the full response for 10 minutes, for the agent key that made the call. The agent reads more with `handle` plus `select`/`where` or `offset`, without calling the API again. Rules are checked again on every read.
 4. **Paging hints** from the API's own paging (`Link`, `X-Total-Count`, Firefly-style `meta.pagination`, `next`/`next_cursor` fields) so the agent asks for the next page instead.
 
 </details>
