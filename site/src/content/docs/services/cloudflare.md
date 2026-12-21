@@ -42,8 +42,8 @@ Everything else stays denied.
 
 *"Which records on my zone point at the tunnel, and which are proxied?"*
 
-- `GET /zones` → zone ids. `pick: result.{id,name,status}`.
-- `GET /zones/{zone_id}/dns_records` → records. `pick: result.{id,type,name,content,proxied}`.
+- `GET /zones` → zone ids. `select: result.{id,name,status}`.
+- `GET /zones/{zone_id}/dns_records` → records. `select: result.{id,type,name,content,proxied}`.
 - `GET /user/tokens/verify` → is the token active.
 
 ## Writes

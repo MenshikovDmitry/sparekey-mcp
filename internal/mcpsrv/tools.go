@@ -544,7 +544,22 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 		if hint := pagingHint(h.headers, parsed); hint != "" && in.Handle == "" {
 			res = append(res, kv{"paging", hint})
 		}
-		v, err := pick(parsed, in.Pick)
+		doc := parsed
+		var werr error
+		if in.Where != "" {
+			var w whereResult
+			if doc, w, werr = applyWhere(parsed, in.Where); werr == nil {
+				res = append(res, kv{"matched", w.matched()})
+				if w.noMatch != "" {
+					res = append(res, kv{"note", w.noMatch})
+				}
+			}
+		}
+		var v any
+		err := werr
+		if err == nil {
+			v, err = pick(doc, in.Pick)
+		}
 		if err == nil && in.Tidy {
 			v = tidy(v)
 		}
@@ -552,30 +567,38 @@ func httpRequest(ctx context.Context, e *core.Engine, req *mcp.CallToolRequest, 
 		if err != nil {
 			base = ""
 			id := stash()
-			res = append(res, kv{"note", "pick failed: " + err.Error() + ". Try another pick with handle " + id + "."})
+			what := "select"
+			if werr != nil {
+				what = "where"
+			}
+			res = append(res, kv{"note", what + " failed: " + err.Error() + ". Try again with handle " + id + " (no new API call); this is the outline."}, kv{"syntax", syntaxGuide})
 			v = outline(parsed, 0, 2)
 		} else if miss := missingFields(v, in.Pick); len(miss) > 0 {
 			res = append(res, kv{"note", "missing or empty everywhere in the result: " + strings.Join(miss, ", ")})
 		}
 		f := fit(v, render, mc, base)
 		bodyText = f.Text
+		again := ""
+		if in.Where != "" {
+			again = " where=" + in.Where
+		}
 		switch {
 		case f.Shown != "":
 			overBudget = true
 			id := stash()
-			next := fmt.Sprintf("handle=%s pick=%s", id, f.More)
+			next := fmt.Sprintf("handle=%s%s select=%s", id, again, f.More)
 			if f.More == "" {
-				next = fmt.Sprintf("handle=%s with a higher max_chars (up to %d)", id, MaxOutputChars)
+				next = fmt.Sprintf("handle=%s%s with a higher max_chars (up to %d)", id, again, MaxOutputChars)
 			}
-			res = append(res, kv{"note", fmt.Sprintf("Result is %d chars, over the %d budget. Showing %s. Next: %s; or pick only the fields you need ({a,b}); or ask the API for smaller pages.", len(render(v)), mc, f.Shown, next)})
+			res = append(res, kv{"note", fmt.Sprintf("Result is %d chars, over the %d budget. Showing %s. Next: %s; or select only the fields you need ({a,b}); or ask the API for smaller pages.", len(render(v)), mc, f.Shown, next)})
 		case f.Outline:
 			overBudget = true
 			id := stash()
-			res = append(res, kv{"note", fmt.Sprintf("Result is %d chars, over the %d budget; this is its outline (first item of each list). Read parts with handle=%s and pick (e.g. a key, or a list slice like items.0:20), or raise max_chars (up to %d).", len(render(v)), mc, id, MaxOutputChars)})
+			res = append(res, kv{"note", fmt.Sprintf("Result is %d chars, over the %d budget; this is its outline (first item of each list). Read parts with handle=%s%s and select (e.g. a key, or a list slice like items.0:20), or raise max_chars (up to %d).", len(render(v)), mc, id, again, MaxOutputChars)})
 		}
 	} else {
-		if in.Pick != "" {
-			res = append(res, kv{"note", "pick only works on JSON bodies; use offset"})
+		if in.Pick != "" || in.Where != "" {
+			res = append(res, kv{"note", "select and where only work on JSON bodies; use offset"})
 		}
 		t, end := cutText(h.body, in.Offset, mc)
 		bodyText = t
