@@ -228,6 +228,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/approvals/{id}/approve", s.confirmed(s.decideApproval(true)))
 	api.HandleFunc("POST /api/approvals/{id}/deny", s.decideApproval(false))
 	api.HandleFunc("POST /api/approvals/{id}/always", s.confirmed(s.alwaysAllow))
+	api.HandleFunc("POST /api/approvals/{id}/for/{minutes}", s.confirmed(s.allowFor))
+	api.HandleFunc("POST /api/timed/{id}/end", s.endTimed)
 	api.HandleFunc("PUT /api/keys/{key}/expiry", s.setExpiry(s.E.S.SetKeyExpires, "key"))
 	api.HandleFunc("PUT /api/grants/{id}/expiry", s.setExpiry(s.E.S.SetGrantExpires, "id"))
 	api.HandleFunc("PUT /api/keys/{key}/name", s.renameKey)
