@@ -546,7 +546,7 @@ func (s *Server) saveService(w http.ResponseWriter, r *http.Request) {
 	}
 	if v.AuthType == "session" {
 		// The password only ever goes to the base URL's origin, which
-		// the wipe above already guards.
+		// the origin lock already guards.
 		if err := proxy.ValidateLogin(v); err != nil {
 			fail(w, 400, err)
 			return

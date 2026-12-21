@@ -122,6 +122,9 @@ func ValidateBaseURL(svc *store.Service) (*url.URL, error) {
 	if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return nil, errors.New("base_url must not contain credentials, query or fragment")
 	}
+	if !asciiHost(u) {
+		return nil, errors.New("base_url host must be ASCII; write an international domain in its xn-- form")
+	}
 	switch u.Scheme {
 	case "https":
 	case "http":
@@ -132,6 +135,18 @@ func ValidateBaseURL(svc *store.Service) (*url.URL, error) {
 		return nil, errors.New("base_url scheme must be https")
 	}
 	return u, nil
+}
+
+// asciiHost refuses non-ASCII hosts: the origin lock compares hosts in lower
+// case, but the transport dials their IDNA form, so "apİ.example.com" would
+// pass as api.example.com and reach xn--api-bec.example.com instead.
+func asciiHost(u *url.URL) bool {
+	for _, r := range u.Host {
+		if r > 0x7e || r < 0x21 {
+			return false
+		}
+	}
+	return true
 }
 
 type Request struct {

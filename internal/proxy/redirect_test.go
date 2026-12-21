@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"sparekey-mcp/internal/store"
 )
 
 // sparekey never follows a redirect on an API call, same host or not, so the
@@ -38,5 +40,21 @@ func TestRedirectNotFollowed(t *testing.T) {
 	}
 	if n := other.Load() + moved.Load(); n != 0 {
 		t.Fatalf("a redirect was followed %d times", n)
+	}
+}
+
+// A non-ASCII host lower-cases to a match for the locked origin but dials
+// its IDNA form, another domain, so it is refused outright.
+func TestNonASCIIHostRefused(t *testing.T) {
+	for _, u := range []string{"https://apİ.example.com/v1", "https://bücher.example/"} {
+		if _, err := ValidateBaseURL(&store.Service{BaseURL: u}); err == nil {
+			t.Errorf("base_url %q accepted", u)
+		}
+		if _, err := ValidateTokenURL(&store.Service{TokenURL: u}); err == nil {
+			t.Errorf("token_url %q accepted", u)
+		}
+	}
+	if _, err := ValidateBaseURL(&store.Service{BaseURL: "https://xn--bcher-kva.example/v1"}); err != nil {
+		t.Errorf("punycode refused: %v", err)
 	}
 }
