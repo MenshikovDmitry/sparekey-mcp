@@ -293,7 +293,11 @@ func (e *Engine) SuggestService(ctx context.Context, agent string, in ServiceSug
 		}
 		msg := "This service exists; use it as usual (search shows what is allowed). Propose more endpoints with suggest_paths."
 		if b := strings.TrimSpace(in.BaseURL); b != "" && strings.TrimRight(b, "/") != strings.TrimRight(svc.BaseURL, "/") {
-			msg = "This service exists with base URL " + svc.BaseURL + "; a proposal can't change it. Ask the user to change it in the service's settings, or propose a new service under another name."
+			if store.Origin(b) != store.Origin(svc.BaseURL) {
+				msg = "This service exists with base URL " + svc.BaseURL + ". Its host can't change: propose a new service under another name for the new address."
+			} else {
+				msg = "This service exists with base URL " + svc.BaseURL + "; a proposal can't change it. The user can change the path in the service's settings."
+			}
 		}
 		return &ServiceSuggestResult{Name: name, Status: "created", Message: msg}, nil
 	}

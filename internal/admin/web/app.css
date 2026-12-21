@@ -351,3 +351,4 @@ label.who{display:flex;gap:6px;align-items:baseline;margin:0}
 .off-note .sp{flex:1}
 .badge.note{border:0;cursor:pointer;font-family:inherit;color:var(--cyan);background:rgba(34,211,238,.12)}
 .badge.note.stale{color:var(--orange);background:rgba(251,146,60,.16)}
+.trust label{display:block;margin-top:6px}

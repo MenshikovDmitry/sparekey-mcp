@@ -32,6 +32,9 @@ func ValidateTokenURL(svc *store.Service) (*url.URL, error) {
 	if u.User != nil || u.Fragment != "" {
 		return nil, errors.New("token_url must not contain credentials or a fragment")
 	}
+	if !asciiHost(u) {
+		return nil, errors.New("token_url host must be ASCII; write an international domain in its xn-- form")
+	}
 	switch u.Scheme {
 	case "https":
 	case "http":

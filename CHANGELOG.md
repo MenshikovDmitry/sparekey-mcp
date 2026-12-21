@@ -6,6 +6,10 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ### Added
 - **Allow like this** on an approval card: allows this call and this agent's other calls with the same method under the same ask rule, for 10 minutes or 1 hour, up to 50 calls. It also answers that agent's matching calls already waiting (**+N waiting**). The timer never extends; changing the rules, denying one of that agent's calls, **End now** or a restart ends it early. Active ones are listed on Approvals. No schema change.
+- The new service screen says that sparekey sends the token to the address you approve and can't vet the API, with **Don't show again** (saved per user).
+
+### Changed
+- A service's scheme, host and port are fixed once it is created; only the path can change. Another address needs a new service, so a typo or a stolen session can't point a stored token at another server. Existing services keep working as they are.
 
 ### Fixed
 - **Always allow** on a card whose rules changed after the call was held now refuses, instead of writing an allow that could undo the new rule (a deny added meanwhile, say). An answer pressed at the same moment can no longer land halfway through.

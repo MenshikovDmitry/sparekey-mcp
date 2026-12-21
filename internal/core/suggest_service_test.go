@@ -75,13 +75,18 @@ func TestLoopbackHost(t *testing.T) {
 	}
 }
 
-// Proposing an existing name with another base URL says it can't change it.
+// Proposing an existing name with another base URL says it can't change it;
+// another host needs a new service.
 func TestSuggestServiceExistingOtherURL(t *testing.T) {
 	e := testEngine(t)
 	e.S.SaveService(&store.Service{Name: "notes", BaseURL: "http://192.168.1.5:9000", AuthType: "bearer"})
 	res, err := e.SuggestService(context.Background(), "agent", ServiceSuggestInput{Name: "notes", BaseURL: "http://192.168.1.6:9000"})
-	if err != nil || res.Status != "created" || !strings.Contains(res.Message, "can't change it") {
+	if err != nil || res.Status != "created" || !strings.Contains(res.Message, "new service") {
 		t.Fatalf("%+v %v", res, err)
+	}
+	res, _ = e.SuggestService(context.Background(), "agent", ServiceSuggestInput{Name: "notes", BaseURL: "http://192.168.1.5:9000/api"})
+	if !strings.Contains(res.Message, "can't change it") || strings.Contains(res.Message, "new service") {
+		t.Fatalf("same host, new path: %+v", res)
 	}
 	res, _ = e.SuggestService(context.Background(), "agent", ServiceSuggestInput{Name: "notes", BaseURL: "http://192.168.1.5:9000/"})
 	if strings.Contains(res.Message, "can't change it") {
