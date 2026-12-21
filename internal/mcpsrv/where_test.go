@@ -168,3 +168,22 @@ func FuzzWhere(f *testing.F) {
 		applyWhere(doc, expr) // must not panic
 	})
 }
+
+func TestWhereOrderingSkipsNonNumbers(t *testing.T) {
+	doc := `{"data":[{"id":1,"size":12},{"id":2,"size":null},{"id":3,"size":"n/a"},{"id":4,"size":true}]}`
+	v, _, err := applyWhere(dec(t, doc), "data.*.size>10")
+	if err != nil || ids(t, v) != `[1]` {
+		t.Fatalf("size>10: %s %v", ids(t, v), err)
+	}
+	v, _, err = applyWhere(dec(t, `{"data":[{"id":1,"d":"2026-02-01"},{"id":2,"d":null}]}`), "data.*.d>2026-01-01")
+	if err != nil || ids(t, v) != `[1]` {
+		t.Fatalf("date: %s %v", ids(t, v), err)
+	}
+}
+
+func TestWhereSkipsWrapper(t *testing.T) {
+	v, w, err := applyWhere(dec(t, rows), "*.status=fault")
+	if err != nil || ids(t, v) != `[2,3]` || w.total != 4 {
+		t.Fatalf("*.status: %s %+v %v", renderJSON(v), w, err)
+	}
+}

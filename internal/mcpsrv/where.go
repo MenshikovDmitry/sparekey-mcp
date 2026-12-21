@@ -227,6 +227,13 @@ func filterAt(v any, prefix []string, keep func(any) bool, kept, total *int) (an
 	if len(prefix) == 0 {
 		l, ok := v.([]any)
 		if !ok {
+			// "*.status" on {"meta":..,"data":[..]}: skip the wrapper when
+			// it holds exactly one list.
+			if o, isObj := v.(obj); isObj {
+				if k, one := onlyList(o); one {
+					return filterAt(v, []string{k}, keep, kept, total)
+				}
+			}
 			return nil, errors.New("this is not a list")
 		}
 		out := make([]any, 0, len(l))
@@ -344,6 +351,13 @@ func matchVal(val any, op, want string) bool {
 	a, errA := strconv.ParseFloat(s, 64)
 	b, errB := strconv.ParseFloat(want, 64)
 	num := errA == nil && errB == nil
+	if op == ">" || op == "<" || op == ">=" || op == "<=" {
+		// Ordering a null, or a non-number against a number, means nothing:
+		// text order would keep "n/a" or null for size>10.
+		if val == nil || (errB == nil && errA != nil) {
+			return false
+		}
+	}
 	switch op {
 	case "=":
 		return (num && a == b) || strings.EqualFold(s, want)
@@ -434,4 +448,15 @@ func explainNoMatch(rows []any, conds []cond, fields [][]string) string {
 		return fmt.Sprintf("no row matches %s; values in %s: %s%s", c.raw, strings.Join(fields[i], "."), strings.Join(vals, ", "), more)
 	}
 	return "no row matches all conditions together"
+}
+
+// onlyList returns the key of the one list in o, if there is exactly one.
+func onlyList(o obj) (string, bool) {
+	k, n := "", 0
+	for _, e := range o {
+		if _, ok := e.V.([]any); ok {
+			k, n = e.K, n+1
+		}
+	}
+	return k, n == 1
 }
