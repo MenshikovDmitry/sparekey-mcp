@@ -4,6 +4,8 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-23
+
 **Upgrading:** back up `/data` first. This release moves the database to schema 15; 0.10.x can't open it.
 
 ### Added
