@@ -1505,9 +1505,14 @@ async function connectPanel(fresh) {
 
 // ---------- users (admins only) ----------
 async function viewUsers() {
+  const cfg = await api('GET', '/api/auth-config').catch(() => ({}));
+  const invites = cfg.signup && cfg.signup !== 'groups';
   const list = h('tbody');
+  const invBox = h('div');
+  let names = {};
   const load = async () => {
     const us = await api('GET', '/api/users');
+    names = Object.fromEntries(us.map((u) => [u.id, u.name]));
     list.replaceChildren(...us.map((u) => {
       const self = u.id === me?.user?.id;
       const act = async (what) => {
@@ -1515,18 +1520,42 @@ async function viewUsers() {
         try { await api(what === 'delete' ? 'DELETE' : 'POST', `/api/users/${u.id}` + (what === 'delete' ? '' : '/' + what), what === 'delete' ? undefined : {}); load(); }
         catch (x) { toast(x.message, 5000); }
       };
+      const state = u.disabled ? 'disabled' : u.lost ? 'removed at provider' : 'active';
       return h('tr', {}, h('td', {}, u.name, self ? h('span', { class: 'mut' }, ' (you)') : null), h('td', { class: 'mut' }, u.email || ''),
         h('td', {}, u.role), h('td', { class: 'mut' }, u.sso ? 'single sign-on' : 'password'),
         h('td', { class: 'mut', title: fmtTime(u.last_login) }, u.last_login ? ago(u.last_login) : 'never'),
-        h('td', { class: u.disabled ? 'bad' : 'ok' }, u.disabled ? 'disabled' : 'active'),
+        h('td', { class: state === 'active' ? 'ok' : 'bad', title: u.lost ? 'The identity provider no longer lets them in. They get access back by signing in again once it does.' : null }, state),
         h('td', { class: 'acts' }, self ? null : [
           u.disabled ? h('button', { class: 'sm', onclick: () => act('enable') }, 'Enable') : h('button', { class: 'sm', onclick: () => act('disable') }, 'Disable'),
           h('button', { class: 'sm danger', onclick: () => act('delete') }, 'Delete')]));
     }));
+    if (invites) await loadInvites();
   };
+  const shown = h('div');
+  const loadInvites = async () => {
+    const xs = await api('GET', '/api/invites').catch(() => []);
+    const now = Date.now();
+    invBox.replaceChildren(...xs.map((x) => h('div', { class: 'row' },
+      h('span', {}, x.used_at ? `Used by ${names[x.used_by] || 'a removed user'} ${ago(x.used_at)}` : x.expires < now ? 'Expired' : `Open, works until ${fmtTime(x.expires)}`),
+      h('span', { class: 'mut' }, `made by ${x.created_by} ${ago(x.created)}`),
+      !x.used_at && x.expires > now ? h('button', { class: 'sm danger', onclick: async () => { await api('DELETE', `/api/invites/${x.id}`).catch((e) => toast(e.message)); loadInvites(); } }, 'Remove') : null)));
+  };
+  const make = async () => {
+    let r;
+    try { r = await api('POST', '/api/invites', {}); } catch (e) { return toast(e.message, 5000); }
+    const code = h('input', { value: r.url, readonly: true, class: 'mono', style: 'width:100%', 'aria-label': 'Invite link' });
+    shown.replaceChildren(h('div', { class: 'panel newkey' }, h('h3', {}, 'Send this link to the person you invite. It is not shown again.'), code,
+      h('div', { class: 'row' }, h('button', { class: 'pri', onclick: () => { navigator.clipboard?.writeText(r.url); toast('Copied'); } }, 'Copy'),
+        h('span', { class: 'mut' }, 'It works once, for 7 days.'))));
+    loadInvites();
+  };
+  const how = { groups: 'People join by signing in through your identity provider; its groups decide who gets in and who is an admin.',
+    invite: 'People join with an invite link from an admin, then sign in through your identity provider.',
+    open: 'Anyone who signs in through your identity provider gets their own space.' }[cfg.signup || 'groups'];
   $('#main').replaceChildren(h('div', { class: 'head' }, h('h2', {}, 'Users')),
-    h('p', { class: 'mut' }, 'People join by signing in through your identity provider. Each user has their own services, keys, rules and audit log; admins can\'t see them, only manage accounts here. Roles come from the provider\'s groups.'),
-    h('div', { class: 'panel scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ...['Name', 'Email', 'Role', 'Signs in with', 'Last sign-in', 'State', ''].map((x) => h('th', {}, x)))), list)));
+    h('p', { class: 'mut' }, how + ' Each user has their own services, keys, rules and audit log; admins can\'t see them, only manage accounts here.'),
+    h('div', { class: 'panel scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ...['Name', 'Email', 'Role', 'Signs in with', 'Last sign-in', 'State', ''].map((x) => h('th', {}, x)))), list)),
+    ...(invites ? [h('div', { class: 'panel' }, h('h3', {}, 'Invite links'), h('div', { class: 'row' }, h('button', { class: 'pri', onclick: make }, 'Make an invite link')), shown, invBox)] : []));
   await load();
 }
 

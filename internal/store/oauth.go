@@ -282,7 +282,7 @@ type OAuthTokenInfo struct {
 	Expires time.Time
 	Used    int64 // when a refresh token was rotated, 0 if not yet
 	Grant   OAuthGrant
-	UserOK  bool // user exists and is not disabled
+	UserOK  bool // user exists, is not disabled and not removed at the provider
 }
 
 func (s *Store) OAuthToken(hash string) (*OAuthTokenInfo, error) {
@@ -291,7 +291,7 @@ func (s *Store) OAuthToken(hash string) (*OAuthTokenInfo, error) {
 	var disabled bool
 	var svcs, ru string
 	g := &t.Grant
-	err := s.DB.QueryRow(`SELECT t.kind,t.expires,t.used,`+grantCols+`,u.disabled FROM oauth_tokens t
+	err := s.DB.QueryRow(`SELECT t.kind,t.expires,t.used,`+grantCols+`,u.disabled OR u.lost FROM oauth_tokens t
 		JOIN oauth_grants g ON g.id=t.grant_id JOIN oauth_clients c ON c.id=g.client_id JOIN users u ON u.id=g.user_id
 		WHERE t.hash=?`, hash).
 		Scan(&t.Kind, &exp, &t.Used, &g.ID, &g.UserID, &g.ClientID, &g.ClientName, &g.Name, &ru, &g.Resource, &g.Scope, &g.Created, &g.LastUsed, &g.Revoked, &svcs, &g.ReadOnly, &g.Expires, &disabled)
@@ -304,6 +304,14 @@ func (s *Store) OAuthToken(hash string) (*OAuthTokenInfo, error) {
 	t.Expires, t.UserOK = time.UnixMilli(exp), !disabled
 	json.Unmarshal([]byte(ru), &g.Redirects)
 	return t, grantServices(g, svcs)
+}
+
+// ClientHasGrant says whether anyone ever connected the client (a revoked
+// grant counts).
+func (s *Store) ClientHasGrant(client string) bool {
+	var n int
+	s.DB.QueryRow(`SELECT count(*) FROM oauth_grants WHERE client_id=?`, client).Scan(&n)
+	return n > 0
 }
 
 // TouchGrant records use at most once a minute.

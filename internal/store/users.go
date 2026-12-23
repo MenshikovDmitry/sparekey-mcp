@@ -54,21 +54,26 @@ type User struct {
 	OIDCSub   string `json:"-"`
 	SSO       bool   `json:"sso"`
 	Disabled  bool   `json:"disabled"`
+	Lost      bool   `json:"lost"` // the identity provider no longer lets them in
 	Created   int64  `json:"created"`
 	LastLogin int64  `json:"last_login"`
 }
 
-const userCols = `id,name,pw_hash,email,role,oidc_iss,oidc_sub,disabled,created,last_login`
+const userCols = `id,name,pw_hash,email,role,oidc_iss,oidc_sub,disabled,lost,created,last_login`
 
 func scanUser(sc interface{ Scan(...any) error }) (*User, error) {
 	u := &User{}
-	err := sc.Scan(&u.ID, &u.Name, &u.PwHash, &u.Email, &u.Role, &u.OIDCIss, &u.OIDCSub, &u.Disabled, &u.Created, &u.LastLogin)
+	err := sc.Scan(&u.ID, &u.Name, &u.PwHash, &u.Email, &u.Role, &u.OIDCIss, &u.OIDCSub, &u.Disabled, &u.Lost, &u.Created, &u.LastLogin)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	u.SSO = u.OIDCSub != ""
 	return u, err
 }
+
+// Active says whether the user may act: not disabled here and not removed
+// at the identity provider.
+func (u *User) Active() bool { return !u.Disabled && !u.Lost }
 
 func (s *Store) UserByName(name string) (*User, error) {
 	return scanUser(s.DB.QueryRow(`SELECT `+userCols+` FROM users WHERE name=?`, name))
@@ -161,8 +166,9 @@ func itoa(i int) string {
 }
 
 // UpdateLogin refreshes what the identity provider says at each sign-in.
+// A sign-in the provider allowed clears lost.
 func (s *Store) UpdateLogin(id, email, role string) error {
-	_, err := s.DB.Exec(`UPDATE users SET email=?, role=?, last_login=? WHERE id=?`, email, role, now(), id)
+	_, err := s.DB.Exec(`UPDATE users SET email=?, role=?, last_login=?, lost=0, idp_checked=? WHERE id=?`, email, role, now(), now(), id)
 	return err
 }
 
@@ -170,12 +176,25 @@ func (s *Store) TouchLogin(id string) {
 	s.DB.Exec(`UPDATE users SET last_login=? WHERE id=?`, now(), id)
 }
 
+// SetUserDisabled switches a user off or on. Off ends their admin UI
+// sign-ins and connected apps at once; agent keys stop while it lasts.
 func (s *Store) SetUserDisabled(id string, disabled bool) error {
 	_, err := s.DB.Exec(`UPDATE users SET disabled=? WHERE id=?`, disabled, id)
 	if err == nil && disabled {
-		_, err = s.DB.Exec(`UPDATE oauth_grants SET revoked=1 WHERE user_id=?`, id)
+		err = s.cutAccess(id)
 	}
 	return err
+}
+
+// cutAccess ends a user's admin UI sign-ins and connected apps.
+func (s *Store) cutAccess(id string) error {
+	if _, err := s.DB.Exec(`UPDATE oauth_grants SET revoked=1 WHERE user_id=?`, id); err != nil {
+		return err
+	}
+	if _, err := s.DB.Exec(`DELETE FROM oauth_tokens WHERE grant_id IN (SELECT id FROM oauth_grants WHERE user_id=?)`, id); err != nil {
+		return err
+	}
+	return s.DeleteUserUISessions(id)
 }
 
 // DeleteUser removes a user and everything they own. Audit rows stay until
@@ -220,10 +239,10 @@ func (s *Store) SetTrustNoteHidden(user string, hidden bool) error {
 	return s.SetMeta(trustNoteKey(user), "1")
 }
 
-// ActiveUser says whether id is a user who may still act: it exists and is
-// not disabled.
+// ActiveUser says whether id is a user who may still act: it exists, is
+// not disabled and was not removed at the identity provider.
 func (s *Store) ActiveUser(id string) bool {
 	var d bool
-	err := s.DB.QueryRow(`SELECT disabled FROM users WHERE id=?`, id).Scan(&d)
+	err := s.DB.QueryRow(`SELECT disabled OR lost FROM users WHERE id=?`, id).Scan(&d)
 	return err == nil && !d
 }

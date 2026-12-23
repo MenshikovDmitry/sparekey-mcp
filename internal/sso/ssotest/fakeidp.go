@@ -28,10 +28,12 @@ type IdP struct {
 	*httptest.Server
 	ClientID, ClientSecret string
 
-	mu    sync.Mutex
-	user  User
-	key   *rsa.PrivateKey
-	codes map[string]pending
+	mu      sync.Mutex
+	user    User
+	key     *rsa.PrivateKey
+	codes   map[string]pending
+	users   map[string]User   // sub -> what a refresh returns now
+	refresh map[string]string // refresh token -> sub
 }
 
 type pending struct {
@@ -41,7 +43,7 @@ type pending struct {
 
 func New(clientID, secret string) *IdP {
 	k, _ := rsa.GenerateKey(rand.Reader, 2048)
-	p := &IdP{ClientID: clientID, ClientSecret: secret, key: k, codes: map[string]pending{}}
+	p := &IdP{ClientID: clientID, ClientSecret: secret, key: k, codes: map[string]pending{}, users: map[string]User{}, refresh: map[string]string{}}
 	mux := http.NewServeMux()
 	p.Server = httptest.NewServer(mux)
 	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
@@ -64,6 +66,26 @@ func New(clientID, secret string) *IdP {
 func (p *IdP) SignIn(u User) {
 	p.mu.Lock()
 	p.user = u
+	p.mu.Unlock()
+}
+
+// Update changes what the provider says about u.Sub at the next refresh
+// (for example, taken out of a group).
+func (p *IdP) Update(u User) {
+	p.mu.Lock()
+	p.users[u.Sub] = u
+	p.mu.Unlock()
+}
+
+// Remove deletes the account: its refresh tokens stop working.
+func (p *IdP) Remove(sub string) {
+	p.mu.Lock()
+	delete(p.users, sub)
+	for t, s := range p.refresh {
+		if s == sub {
+			delete(p.refresh, t)
+		}
+	}
 	p.mu.Unlock()
 }
 
@@ -93,17 +115,45 @@ func (p *IdP) token(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		id, secret = r.PostForm.Get("client_id"), r.PostForm.Get("client_secret")
 	}
+	bad := func() {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(400)
+		json.NewEncoder(w).Encode(map[string]string{"error": "invalid_grant"})
+	}
+	if id != p.ClientID || secret != p.ClientSecret {
+		bad()
+		return
+	}
+	if r.PostForm.Get("grant_type") == "refresh_token" {
+		// Refresh tokens rotate, as with Authentik.
+		p.mu.Lock()
+		sub, ok := p.refresh[r.PostForm.Get("refresh_token")]
+		delete(p.refresh, r.PostForm.Get("refresh_token"))
+		u, live := p.users[sub]
+		p.mu.Unlock()
+		if !ok || !live {
+			bad()
+			return
+		}
+		p.respond(w, pending{user: u})
+		return
+	}
 	p.mu.Lock()
 	c, found := p.codes[r.PostForm.Get("code")]
 	delete(p.codes, r.PostForm.Get("code"))
 	p.mu.Unlock()
 	sum := sha256.Sum256([]byte(r.PostForm.Get("code_verifier")))
-	if id != p.ClientID || secret != p.ClientSecret || !found || base64.RawURLEncoding.EncodeToString(sum[:]) != c.challenge ||
-		r.PostForm.Get("redirect_uri") != c.redirect {
-		w.WriteHeader(400)
-		json.NewEncoder(w).Encode(map[string]string{"error": "invalid_grant"})
+	if !found || base64.RawURLEncoding.EncodeToString(sum[:]) != c.challenge || r.PostForm.Get("redirect_uri") != c.redirect {
+		bad()
 		return
 	}
+	p.mu.Lock()
+	p.users[c.user.Sub] = c.user
+	p.mu.Unlock()
+	p.respond(w, c)
+}
+
+func (p *IdP) respond(w http.ResponseWriter, c pending) {
 	now := time.Now()
 	claims := map[string]any{"iss": p.URL, "aud": p.ClientID, "sub": c.user.Sub, "iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix(),
 		"nonce": c.nonce, "email": c.user.Email, "email_verified": c.user.Verified, "name": c.user.Name,
@@ -113,5 +163,11 @@ func (p *IdP) token(w http.ResponseWriter, r *http.Request) {
 	obj, _ := sig.Sign(payload)
 	raw, _ := obj.CompactSerialize()
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{"access_token": "idp-access", "token_type": "Bearer", "expires_in": 300, "id_token": raw})
+	b := make([]byte, 16)
+	rand.Read(b)
+	rt := base64.RawURLEncoding.EncodeToString(b)
+	p.mu.Lock()
+	p.refresh[rt] = c.user.Sub
+	p.mu.Unlock()
+	json.NewEncoder(w).Encode(map[string]any{"access_token": "idp-access", "token_type": "Bearer", "expires_in": 300, "id_token": raw, "refresh_token": rt})
 }

@@ -241,8 +241,20 @@ A pattern can also check query parameters: `/webapi/entry.cgi?api=SYNO.FileStati
 
 Optional. Without `SPAREKEY_OIDC_ISSUER` sparekey runs as above: one local admin and agent keys.
 
-- **Sign-in through your identity provider** (any OpenID Connect provider: Authentik, Keycloak, Dex, Google and so on). Code flow with PKCE. Who may sign in: members of `SPAREKEY_OIDC_ALLOWED_GROUPS`, or verified emails at `SPAREKEY_OIDC_ALLOWED_DOMAINS`. Admins: `SPAREKEY_OIDC_ADMIN_GROUPS` or `SPAREKEY_ADMIN_EMAIL`. Anyone else is refused. Roles follow the provider at every sign-in.
-- **Each user has their own** services, credentials, rules, keys, suggestions and audit log. Admins manage accounts (disable, delete) but don't see other users' services.
+- **Sign-in through your identity provider** (any OpenID Connect provider: Authentik, Keycloak, Dex, Google and so on). Code flow with PKCE. Who may join is `SPAREKEY_SIGNUP` (below). Admins: `SPAREKEY_OIDC_ADMIN_GROUPS` or `SPAREKEY_ADMIN_EMAIL`. Roles follow the provider.
+- **Each user has their own** services, credentials, rules, keys, suggestions and audit log. Admins manage accounts (disable, enable, delete) but don't see other users' services. Disabling someone ends their sign-ins and connected apps at once and stops their agent keys.
+
+**Who can join** (`SPAREKEY_SIGNUP`):
+
+| mode | for | example |
+|---|---|---|
+| `groups` (default) | Authentik, Keycloak: the provider's groups decide | `SPAREKEY_OIDC_ALLOWED_GROUPS=sparekey`, `SPAREKEY_OIDC_ADMIN_GROUPS=sparekey-admins` |
+| `invite` | Google and other providers without groups: an admin sends a link | `SPAREKEY_SIGNUP=invite`, `SPAREKEY_ADMIN_EMAIL=you@gmail.com` |
+| `open` | a hosted instance: anyone gets their own space | `SPAREKEY_SIGNUP=open`, `SPAREKEY_ADMIN_EMAIL=ops@example.com` |
+
+- **groups:** sparekey asks the provider again every hour and at each app token refresh (it requests `offline_access` for that; allow it in the provider). Someone taken out of the group, or deactivated, loses sign-ins, apps and agent keys; signing in again restores them once the provider allows it.
+- **invite:** **Users → Make an invite link**. A link works once, for 7 days. The admin emails need no invite.
+- Use `SPAREKEY_ADMIN_EMAIL` only with a provider where people can't change their own verified email (Google is fine; check Authentik's user settings).
 - The local password keeps working as a fallback until you set `SPAREKEY_LOCAL_LOGIN=0`.
 - **OAuth for MCP clients** (with `SPAREKEY_MCP_PUBLIC_URL`): claude.ai, ChatGPT, Claude Code, Codex, Cursor, VS Code and other clients register themselves (by client metadata document or dynamic registration), send you through the provider's sign-in and a consent page, where you pick the services the app may use and whether it may only read. The consent page names the app and where it sends you back, and warns about an address sparekey doesn't know. Access tokens last 24 h and refresh tokens 30 days, rotated on every use. **Access** in the UI lists them; you can change what each may use, or disconnect it, which stops its tokens at once. `kh_` agent keys keep working alongside.
 
@@ -292,14 +304,15 @@ Single sign-on and OAuth (all optional; see the section above):
 | `SPAREKEY_OIDC_ISSUER` | – | issuer URL of your OpenID provider; turns single sign-on on |
 | `SPAREKEY_OIDC_CLIENT_ID` | – | client id at the provider |
 | `SPAREKEY_OIDC_CLIENT_SECRET_FILE` / `SPAREKEY_OIDC_CLIENT_SECRET` | – | client secret |
-| `SPAREKEY_OIDC_SCOPES` | `openid email profile` | scopes to ask for |
+| `SPAREKEY_SIGNUP` | `groups` | who may join: `groups`, `invite` or `open` (see the section above) |
+| `SPAREKEY_OIDC_SCOPES` | `openid email profile` (+ `offline_access` in groups mode) | scopes to ask for |
 | `SPAREKEY_OIDC_PROVIDER_NAME` | guessed | name on the sign-in button: **Sign in with Authentik**. Unset: the logo's name (from the issuer, e.g. Google, Keycloak), else the issuer's host |
 | `SPAREKEY_OIDC_PROVIDER_ICON` | guessed | logo on the button: `apple`, `auth0`, `authelia`, `authentik`, `cloudflare`, `discord`, `facebook`, `forgejo`, `gitea`, `github`, `gitlab`, `google`, `keycloak`, `microsoft`, `nextcloud`, `okta`, `ory`, `twitch`, or `none`. Unset: from the name, else the issuer |
 | `SPAREKEY_OIDC_GROUPS_CLAIM` | `groups` | claim with the user's groups |
-| `SPAREKEY_OIDC_ALLOWED_GROUPS` | – | comma-separated groups that may sign in |
-| `SPAREKEY_OIDC_ALLOWED_DOMAINS` | – | email domains that may sign in (verified emails only) |
+| `SPAREKEY_OIDC_ALLOWED_GROUPS` | – | groups mode: comma-separated groups that may sign in |
+| `SPAREKEY_OIDC_ALLOWED_DOMAINS` | – | groups mode: email domains that may sign in (verified emails only) |
 | `SPAREKEY_OIDC_ADMIN_GROUPS` | – | groups whose members are admins |
-| `SPAREKEY_ADMIN_EMAIL` | – | this verified email is an admin and takes over the 0.1 data |
+| `SPAREKEY_ADMIN_EMAIL` | – | comma-separated verified emails that are admins; the first to sign in takes over the 0.1 data |
 | `SPAREKEY_OIDC_TRUST_EMAIL` | off | `1` = treat emails as verified when the provider sends no `email_verified` |
 | `SPAREKEY_PUBLIC_URL` | – | admin UI address as browsers see it, e.g. `https://sparekey.example.com`; also used for the review links in `suggest_paths` and `suggest_service` answers (no link when unset) |
 | `SPAREKEY_MCP_PUBLIC_URL` | – | MCP address as clients see it, e.g. `https://mcp.example.com`; turns on OAuth for MCP clients. Must be https (plain http only on localhost) |

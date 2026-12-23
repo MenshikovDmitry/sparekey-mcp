@@ -165,11 +165,18 @@ func main() {
 	}
 	var mo mcpsrv.Options
 	if cfg.sso != nil {
+		cfg.sso.Box = e.Box // keeps the provider's refresh tokens for rechecks
 		go func() {
 			if err := cfg.sso.Check(context.Background()); err != nil {
 				log.Printf("sso: %v (will retry at the next sign-in)", err)
 			} else {
-				log.Printf("sso: using %s", cfg.sso.Cfg.Issuer)
+				log.Printf("sso: using %s (sign-up: %s)", cfg.sso.Cfg.Issuer, cfg.sso.Cfg.Mode())
+			}
+			// Ask the provider again about each user now and then, so
+			// someone removed there loses agent keys and sign-ins too.
+			for {
+				time.Sleep(15 * time.Minute)
+				cfg.sso.Sweep(context.Background(), st)
 			}
 		}()
 		if cfg.publicURL != "" {

@@ -176,7 +176,7 @@ func (s *Server) authed(w http.ResponseWriter, r *http.Request) *store.User {
 		return nil
 	}
 	u, err := s.E.S.UserByID(ss.UserID)
-	if err != nil || u == nil || u.Disabled {
+	if err != nil || u == nil || !u.Active() {
 		return nil
 	}
 	now := time.Now()
@@ -232,18 +232,21 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/approvals/{id}/always", s.confirmed(s.alwaysAllow))
 	api.HandleFunc("POST /api/approvals/{id}/for/{minutes}", s.confirmed(s.allowFor))
 	api.HandleFunc("POST /api/timed/{id}/end", s.endTimed)
-	api.HandleFunc("PUT /api/keys/{key}/expiry", s.setExpiry(s.E.S.SetKeyExpires, "key"))
-	api.HandleFunc("PUT /api/grants/{id}/expiry", s.setExpiry(s.E.S.SetGrantExpires, "id"))
+	api.HandleFunc("PUT /api/keys/{key}/expiry", s.setExpiry(s.E.S.SetKeyExpires, s.keyExpiry, "key"))
+	api.HandleFunc("PUT /api/grants/{id}/expiry", s.setExpiry(s.E.S.SetGrantExpires, s.grantExpiry, "id"))
 	api.HandleFunc("PUT /api/keys/{key}/name", s.renameKey)
 	api.HandleFunc("PUT /api/grants/{id}/name", s.renameGrant)
-	api.HandleFunc("PUT /api/services/{id}/expiry", s.setExpiry(s.E.S.SetCredExpires, "id"))
+	api.HandleFunc("PUT /api/services/{id}/expiry", s.setExpiry(s.E.S.SetCredExpires, s.credExpiry, "id"))
 	api.HandleFunc("GET /api/push", s.pushState)
 	api.HandleFunc("POST /api/push/subscribe", s.pushSubscribe)
 	api.HandleFunc("POST /api/push/unsubscribe", s.pushUnsubscribe)
 	api.HandleFunc("POST /api/push/test", s.pushTest)
 	api.HandleFunc("GET /api/users", s.adminOnly(s.listUsers))
 	api.HandleFunc("POST /api/users/{id}/disable", s.adminOnly(s.disableUser))
-	api.HandleFunc("POST /api/users/{id}/enable", s.adminOnly(s.enableUser))
+	api.HandleFunc("POST /api/users/{id}/enable", s.adminOnly(s.confirmed(s.enableUser)))
+	api.HandleFunc("GET /api/invites", s.adminOnly(s.listInvites))
+	api.HandleFunc("POST /api/invites", s.adminOnly(s.confirmed(s.createInvite)))
+	api.HandleFunc("DELETE /api/invites/{id}", s.adminOnly(s.deleteInvite))
 	api.HandleFunc("DELETE /api/users/{id}", s.adminOnly(s.deleteUser))
 	api.HandleFunc("GET /api/grants", s.listGrants)
 	api.HandleFunc("DELETE /api/grants/{id}", s.revokeGrant)
@@ -407,7 +410,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	if u != nil {
 		hash = u.PwHash
 	}
-	ok := CheckPassword(hash, in.Password) && u != nil && !u.Disabled
+	ok := CheckPassword(hash, in.Password) && u != nil && u.Active()
 	<-argonSlots
 	if !ok {
 		time.Sleep(300 * time.Millisecond)

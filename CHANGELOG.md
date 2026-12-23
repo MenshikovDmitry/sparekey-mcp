@@ -4,6 +4,20 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+**Upgrading:** back up `/data` first. This release moves the database to schema 15; 0.10.x can't open it.
+
+### Added
+- `SPAREKEY_SIGNUP` says who may join: `groups` (default, as before), `invite` (an admin sends a single-use link that works for 7 days, made on **Users**) or `open` (anyone the provider signs in gets their own space). `SPAREKEY_ADMIN_EMAIL` takes a list.
+- In groups mode sparekey asks the identity provider again every hour and at each app token refresh. Someone taken out of the group or deactivated there loses admin UI sign-ins, connected apps and agent keys; signing in again restores them once the provider allows it. Roles follow too. sparekey now asks for the `offline_access` scope in groups mode; allow it for sparekey in the provider (in Authentik: add the offline_access scope mapping to the provider).
+
+### Changed
+- Disabling a user also ends their admin UI sign-ins and deletes their app tokens straight away.
+- Giving a key, connected app or credential more time (a later date or no expiry) asks for your passkey, as creating a key does. So does enabling a user.
+
+### Fixed
+- `/oauth/authorize` no longer sends an app that nobody has connected yet back to its return address with an error; it shows an error page. Anyone can register a client, so this was an open redirect.
+- The token endpoint's limit of 30 a minute now counts only failed requests, per client and address. Before, anyone could use up a public client id's quota (claude.ai's is the same for everyone) and block other people's sign-ins and refreshes.
+
 ## [0.10.0] - 2026-12-21
 
 **Upgrading:** back up `/data` first. This release moves the database to schema 14; 0.9.x can't open it.

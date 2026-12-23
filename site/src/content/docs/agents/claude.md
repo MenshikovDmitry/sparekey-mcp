@@ -33,7 +33,8 @@ Or a tunnel (Cloudflare Tunnel, Tailscale Funnel) to `http://localhost:8080`.
 | `SPAREKEY_OIDC_ISSUER` | your provider's issuer URL |
 | `SPAREKEY_OIDC_CLIENT_ID` | the app's client ID |
 | `SPAREKEY_OIDC_CLIENT_SECRET_FILE` | `/run/secrets/oidc_client_secret` |
-| `SPAREKEY_OIDC_ALLOWED_GROUPS` or `..._ALLOWED_DOMAINS` | who may sign in |
+| `SPAREKEY_SIGNUP` | `groups` (default), `invite` or `open`: who may join |
+| `SPAREKEY_OIDC_ALLOWED_GROUPS` | groups mode: who may sign in |
 | `SPAREKEY_OIDC_ADMIN_GROUPS` or `SPAREKEY_ADMIN_EMAIL` | who is admin |
 | `SPAREKEY_PUBLIC_URL` | `https://sparekey.example.com`, so agents can send review links |
 

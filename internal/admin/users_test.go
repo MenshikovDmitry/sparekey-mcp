@@ -41,7 +41,7 @@ func newRig(t *testing.T, local bool) *rig {
 		t.Fatal(err)
 	}
 	s := &Server{E: e, LocalLogin: local, BootstrapUser: "admin", CookieSecure: "false",
-		SSO: sso.New(sso.Config{Issuer: idp.URL, ClientID: "sk", ClientSecret: "dummy-secret", AdminEmail: "boss@example.com", AllowedGroups: []string{"users"}})}
+		SSO: sso.New(sso.Config{Issuer: idp.URL, ClientID: "sk", ClientSecret: "dummy-secret", AdminEmails: []string{"boss@example.com"}, AllowedGroups: []string{"users"}})}
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
 	s.PublicURL = srv.URL
