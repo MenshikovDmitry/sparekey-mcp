@@ -7,11 +7,11 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 **Upgrading:** back up `/data` first. This release moves the database to schema 15; 0.10.x can't open it.
 
 ### Added
-- `SPAREKEY_SIGNUP` says who may join: `groups` (default, as before), `invite` (an admin sends a single-use link that works for 7 days, made on **Users**) or `open` (anyone the provider signs in gets their own space). `SPAREKEY_ADMIN_EMAIL` takes a list.
+- `SPAREKEY_SIGNUP` says who may join: `groups` (default, as before), `invite` (an admin sends a single-use link that works for 7 days, made on **Users**) or `open` (anyone the provider signs in gets their own space; there `/oauth/authorize` never redirects an error). `SPAREKEY_ADMIN_EMAIL` takes a list.
 - **Sign out** on **Users**: an admin ends someone's admin UI sign-ins and connected apps, e.g. after taking them out of the provider's group. Their agent keys keep working; **Disable** stops those too.
 
 ### Changed
-- Disabling a user also ends their admin UI sign-ins and deletes their app tokens straight away.
+- Disabling a user also deletes their app tokens straight away (sign-ins already ended).
 - Giving a key, connected app or credential more time (a later date or no expiry) asks for your passkey, as creating a key does. So does enabling a user.
 
 ### Fixed

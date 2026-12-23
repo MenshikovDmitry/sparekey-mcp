@@ -289,13 +289,13 @@ func (s *Server) disconnectAll(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]int64{"disconnected": n})
 }
 
-// ---- invites (invite and open sign-up modes) ----
+// ---- invites (invite sign-up mode) ----
 
 // InviteTTL is how long an invite link works.
 const InviteTTL = 7 * 24 * time.Hour
 
 func (s *Server) inviteMode() bool {
-	return s.SSO != nil && s.SSO.Cfg.Mode() != sso.SignupGroups
+	return s.SSO != nil && s.SSO.Cfg.Mode() == sso.SignupInvite
 }
 
 func (s *Server) listInvites(w http.ResponseWriter, r *http.Request) {
@@ -315,7 +315,7 @@ func (s *Server) listInvites(w http.ResponseWriter, r *http.Request) {
 // token; sparekey keeps its hash.
 func (s *Server) createInvite(w http.ResponseWriter, r *http.Request) {
 	if !s.inviteMode() {
-		fail(w, 400, errors.New("invite links work with SPAREKEY_SIGNUP=invite or open; in groups mode the identity provider's groups decide who joins"))
+		fail(w, 400, errors.New("invite links work with SPAREKEY_SIGNUP=invite; in groups mode the provider's groups decide who joins, in open mode anyone can"))
 		return
 	}
 	tok := rnd()

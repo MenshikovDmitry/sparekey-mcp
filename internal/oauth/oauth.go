@@ -80,7 +80,7 @@ var reuseGrace = time.Minute
 const (
 	codeTTL        = 5 * time.Minute
 	consentTTL     = 10 * time.Minute
-	tokenLimit     = 30 // token requests per client per minute
+	tokenLimit     = 30 // failed token requests per client and address per minute
 	regLimit       = 60 // client registrations per address per hour
 	maxClients     = 5000
 	unusedClientAt = time.Hour // registered clients with no grant are removed after this
@@ -377,7 +377,8 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	// From here on, errors go back to the app, but only to an app someone
 	// has connected before: anyone can register a client, and its return
 	// address would make this an open redirect.
-	known := s.S.ClientHasGrant(c.ID)
+	// In open mode anyone can connect a client, so no client counts.
+	known := s.S.ClientHasGrant(c.ID) && (s.SSO == nil || s.SSO.Cfg.Mode() != sso.SignupOpen)
 	back := func(kind, desc string) {
 		if !known {
 			page(w, 400, "This app's sign-in request is not valid", desc+".", "")
@@ -460,7 +461,11 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, sso.ErrNotAllowed) || errors.Is(err, sso.ErrDisabled) {
 			log.Printf("oauth: refused %s (%s): %v", id.Email, id.Subject, err)
-			page(w, 403, "No access", err.Error()+". Ask the sparekey admin to let you in.", "")
+			msg := err.Error() + ". Ask the sparekey admin to let you in."
+			if errors.Is(err, sso.ErrNeedInvite) || errors.Is(err, sso.ErrInvite) {
+				msg = err.Error() + "."
+			}
+			page(w, 403, "No access", msg, "")
 			return
 		}
 		log.Printf("oauth: %v", err)

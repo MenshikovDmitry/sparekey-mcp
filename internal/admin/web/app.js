@@ -221,7 +221,7 @@ function expiryEditor(at, save, label) {
   show(at);
   const put = async (v) => {
     try { await save(v); at = v; inp.value = dateValue(v); show(v); toast(v ? 'Expiry set to ' + new Date(v).toLocaleDateString() : 'Expiry removed'); }
-    catch (e) { toast(e.message, 5000); }
+    catch (e) { inp.value = dateValue(at); toast(e.message, 5000); }
   };
   inp.addEventListener('change', () => put(endOfDay(inp.value)));
   return h('span', { class: 'expiry' }, inp, h('button', { class: 'sm ghost', title: 'Never expire', onclick: () => put(0) }, 'Never'), chip);
@@ -1506,7 +1506,7 @@ async function connectPanel(fresh) {
 // ---------- users (admins only) ----------
 async function viewUsers() {
   const cfg = await api('GET', '/api/auth-config').catch(() => ({}));
-  const invites = cfg.signup && cfg.signup !== 'groups';
+  const invites = cfg.signup === 'invite';
   const list = h('tbody');
   const invBox = h('div');
   let names = {};

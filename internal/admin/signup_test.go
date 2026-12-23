@@ -154,6 +154,44 @@ func TestInviteMode(t *testing.T) {
 	}
 }
 
+// With a passkey, giving more access (a later expiry, Enable, invites,
+// Sign out) asks for it; taking access away doesn't.
+func TestPasskeyOnReenable(t *testing.T) {
+	r := newModeRig(t, "invite")
+	boss, _, _ := r.browser(ssotest.User{Sub: "b", Email: "boss@example.com", Verified: true})
+	_, inv := r.do(boss, "POST", "/api/invites", `{}`)
+	link := inv["url"].(string)
+	r.open(ssotest.User{Sub: "f", Email: "f@example.org", Verified: true, Username: "friend"}, link[strings.Index(link, "/auth/login"):])
+	fid := r.user("f").ID
+	_, k := r.do(boss, "POST", "/api/keys", `{"name":"k","expires":4102444800000}`)
+	kid := k["id"].(string)
+	_, begin := r.do(boss, "POST", "/api/passkeys/register/begin", `{}`)
+	dev := newAuthn(t, r.srv.URL, "127.0.0.1")
+	if st, _ := r.do(boss, "POST", "/api/passkeys/register", dev.register(begin["challenge"].(string), "Phone")); st != 200 {
+		t.Fatal("register passkey")
+	}
+	need := func(method, path, body string) {
+		t.Helper()
+		if st, out := r.do(boss, method, path, body); st != 403 || out["passkey"] != true {
+			t.Errorf("%s %s without passkey: %d %v", method, path, st, out)
+		}
+		if st, out := r.confirmedDo(boss, dev, method, path, body); st != 200 {
+			t.Errorf("%s %s with passkey: %d %v", method, path, st, out)
+		}
+	}
+	// bringing the expiry forward needs none
+	if st, _ := r.do(boss, "PUT", "/api/keys/"+kid+"/expiry", `{"expires":4000000000000}`); st != 200 {
+		t.Errorf("shorter expiry: %d", st)
+	}
+	need("PUT", "/api/keys/"+kid+"/expiry", `{"expires":0}`)
+	need("POST", "/api/invites", `{}`)
+	need("POST", "/api/users/"+fid+"/signout", `{}`)
+	if st, _ := r.do(boss, "POST", "/api/users/"+fid+"/disable", `{}`); st != 200 {
+		t.Errorf("disable: %d", st)
+	}
+	need("POST", "/api/users/"+fid+"/enable", `{}`)
+}
+
 func TestOpenModeAndGroupsRefusesInvites(t *testing.T) {
 	r := newModeRig(t, "open")
 	c, st, _ := r.browser(ssotest.User{Sub: "o", Email: "o@example.org", Verified: true, Username: "anyone"})
@@ -162,6 +200,10 @@ func TestOpenModeAndGroupsRefusesInvites(t *testing.T) {
 	}
 	if st, me := r.do(c, "GET", "/api/me", ""); st != 200 || me["user"].(map[string]any)["role"] != "user" {
 		t.Fatalf("open user: %v", me)
+	}
+	ob, _, _ := r.browser(ssotest.User{Sub: "b", Email: "boss@example.com", Verified: true})
+	if st, _ := r.do(ob, "POST", "/api/invites", `{}`); st != 400 {
+		t.Fatalf("invite in open mode: %d", st)
 	}
 	g := newModeRig(t, "")
 	boss, _, _ := g.browser(ssotest.User{Sub: "b", Email: "boss@example.com", Verified: true})
