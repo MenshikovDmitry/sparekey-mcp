@@ -169,7 +169,7 @@ func main() {
 			if err := cfg.sso.Check(context.Background()); err != nil {
 				log.Printf("sso: %v (will retry at the next sign-in)", err)
 			} else {
-				log.Printf("sso: using %s", cfg.sso.Cfg.Issuer)
+				log.Printf("sso: using %s (sign-up: %s)", cfg.sso.Cfg.Issuer, cfg.sso.Cfg.Mode())
 			}
 		}()
 		if cfg.publicURL != "" {

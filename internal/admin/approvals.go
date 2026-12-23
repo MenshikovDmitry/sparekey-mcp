@@ -109,11 +109,27 @@ func readExpiry(r *http.Request) (int64, error) {
 	return in.Expires, nil
 }
 
-func (s *Server) setExpiry(set func(owner, id string, at int64) error, param string) http.HandlerFunc {
+// extends says whether moving an expiry from cur to at gives more time:
+// lifting it, or a later date. Setting or bringing forward a date takes
+// access away and needs no passkey.
+func extends(cur, at int64) bool { return cur != 0 && (at == 0 || at > cur) }
+
+// setExpiry changes when a key, connected app or credential stops working.
+// Giving more time (a revived key works again) needs the passkey, like
+// creating a key does.
+func (s *Server) setExpiry(set func(owner, id string, at int64) error, cur func(owner, id string) (int64, bool), param string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		at, err := readExpiry(r)
 		if err != nil {
 			fail(w, 400, err)
+			return
+		}
+		was, ok := cur(s.owner(r), r.PathValue(param))
+		if !ok {
+			fail(w, 404, errors.New("not found"))
+			return
+		}
+		if extends(was, at) && !s.passOrFail(w, r) {
 			return
 		}
 		if err := set(s.owner(r), r.PathValue(param), at); err != nil {
@@ -214,4 +230,33 @@ func hostOf(endpoint string) string {
 		return ""
 	}
 	return u.Hostname()
+}
+
+func (s *Server) keyExpiry(owner, id string) (int64, bool) {
+	k, err := s.E.S.AgentKey(id)
+	if err != nil || k == nil || k.OwnerID != owner {
+		return 0, false
+	}
+	return k.Expires, true
+}
+
+func (s *Server) grantExpiry(owner, id string) (int64, bool) {
+	gs, err := s.E.S.Grants(owner)
+	if err != nil {
+		return 0, false
+	}
+	for _, g := range gs {
+		if g.ID == id {
+			return g.Expires, true
+		}
+	}
+	return 0, false
+}
+
+func (s *Server) credExpiry(owner, id string) (int64, bool) {
+	v, err := s.E.S.Service(owner, id)
+	if err != nil || v == nil {
+		return 0, false
+	}
+	return v.CredExpires, true
 }

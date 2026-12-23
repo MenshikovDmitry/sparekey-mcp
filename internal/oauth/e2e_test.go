@@ -69,7 +69,7 @@ func setup(t *testing.T, accessTTL time.Duration) *env {
 		t.Fatal(err)
 	}
 	p := sso.New(sso.Config{Issuer: idp.URL, ClientID: "sparekey", ClientSecret: "dummy-client-secret",
-		AdminEmail: "owner@example.com", AllowedGroups: []string{"sparekey-users"}})
+		AdminEmails: []string{"owner@example.com"}, AllowedGroups: []string{"sparekey-users"}})
 	mux := http.NewServeMux()
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -410,8 +410,18 @@ func TestProtocolRefusals(t *testing.T) {
 	if q, code, _ := v.browser(u, "allow"); q != nil || code != 400 {
 		t.Fatalf("bad redirect: %d %v", code, q)
 	}
-	// plain PKCE and other resources go back as errors
+	// an app nobody connected yet gets an error page, not a redirect:
+	// anyone can register a client, so that would be an open redirect
 	u = strings.Replace(v.authURL(client, "abc"), "S256", "plain", 1)
+	if q, code, _ := v.browser(u, "allow"); q != nil || code != 400 {
+		t.Fatalf("never-connected app was redirected: %d %v", code, q)
+	}
+	q, _, _ = v.browser(v.authURL(client, challenge(verifier)), "allow")
+	if st, out := v.post(t, "/oauth/token", url.Values{"grant_type": {"authorization_code"}, "code": {q.Get("code")}, "client_id": {client},
+		"code_verifier": {verifier}}); st != 200 {
+		t.Fatalf("connect: %d %v", st, out)
+	}
+	// once connected, plain PKCE and other resources go back as errors
 	if q, _, _ := v.browser(u, "allow"); q.Get("error") != "invalid_request" {
 		t.Fatalf("plain PKCE: %v", q)
 	}

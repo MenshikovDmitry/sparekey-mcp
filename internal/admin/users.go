@@ -5,6 +5,8 @@ import (
 	"html/template"
 	"log"
 	"net/http"
+	"net/url"
+	"time"
 
 	"sparekey-mcp/internal/sso"
 	"sparekey-mcp/internal/store"
@@ -14,6 +16,7 @@ func (s *Server) authConfig(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"sso": s.SSO != nil, "local": s.LocalLogin}
 	if s.SSO != nil {
 		out["provider"] = s.ssoButton()
+		out["signup"] = s.SSO.Cfg.Mode()
 	}
 	writeJSON(w, 200, out)
 }
@@ -26,7 +29,13 @@ func (s *Server) ssoLogin(w http.ResponseWriter, r *http.Request) {
 		page(w, 404, "Single sign-on is not set up", "Set SPAREKEY_OIDC_ISSUER and the related settings to turn it on.")
 		return
 	}
-	u, binding, err := s.SSO.Start(r.Context(), s.PublicURL+"/auth/callback", nil)
+	// An invite link carries its token through the provider's sign-in.
+	invite := r.URL.Query().Get("invite")
+	if invite != "" && (len(invite) > 100 || !s.E.S.InviteOK(sso.InviteHash(invite))) {
+		page(w, 400, "Invite link not valid", sso.ErrInvite.Error()+".")
+		return
+	}
+	u, binding, err := s.SSO.Start(r.Context(), s.PublicURL+"/auth/callback", invite)
 	if err != nil {
 		log.Printf("sso: %v", err)
 		page(w, 502, "Sign-in is unavailable", err.Error())
@@ -55,17 +64,22 @@ func (s *Server) ssoCallback(w http.ResponseWriter, r *http.Request) {
 	if c != nil {
 		binding = c.Value
 	}
-	id, _, err := s.SSO.Finish(r.Context(), q.Get("state"), q.Get("code"), binding)
+	id, data, err := s.SSO.Finish(r.Context(), q.Get("state"), q.Get("code"), binding)
 	if err != nil {
 		log.Printf("sso: %v", err)
 		page(w, 400, "Sign-in failed", err.Error())
 		return
 	}
-	u, err := sso.Resolve(s.E.S, &s.SSO.Cfg, id, s.BootstrapUser)
+	invite, _ := data.(string)
+	u, err := sso.Resolve(s.E.S, &s.SSO.Cfg, id, s.BootstrapUser, invite)
 	if err != nil {
 		if errors.Is(err, sso.ErrNotAllowed) || errors.Is(err, sso.ErrDisabled) {
 			log.Printf("sso: refused %s (%s): %v", id.Email, id.Subject, err)
-			page(w, 403, "No access", err.Error()+". Ask the sparekey admin to let you in.")
+			msg := err.Error() + ". Ask the sparekey admin to let you in."
+			if errors.Is(err, sso.ErrNeedInvite) || errors.Is(err, sso.ErrInvite) {
+				msg = err.Error() + "."
+			}
+			page(w, 403, "No access", msg)
 			return
 		}
 		log.Printf("sso: %v", err)
@@ -146,6 +160,20 @@ func (s *Server) enableUser(w http.ResponseWriter, r *http.Request) {
 			fail(w, 500, err)
 			return
 		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	}
+}
+
+// signOutUser ends someone's admin UI sign-ins and connected apps, e.g.
+// after they were taken out of the identity provider's group: they can't
+// sign in again then. Their agent keys keep working; Disable stops those.
+func (s *Server) signOutUser(w http.ResponseWriter, r *http.Request) {
+	if u := s.target(w, r); u != nil {
+		if err := s.E.S.SignOutUser(u.ID); err != nil {
+			fail(w, 500, err)
+			return
+		}
+		log.Printf("admin: %s signed out %s", s.me(r).Name, u.Name)
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	}
 }
@@ -259,4 +287,51 @@ func (s *Server) disconnectAll(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("oauth: %s disconnected all apps (%d)", s.me(r).Name, n)
 	writeJSON(w, 200, map[string]int64{"disconnected": n})
+}
+
+// ---- invites (invite sign-up mode) ----
+
+// InviteTTL is how long an invite link works.
+const InviteTTL = 7 * 24 * time.Hour
+
+func (s *Server) inviteMode() bool {
+	return s.SSO != nil && s.SSO.Cfg.Mode() == sso.SignupInvite
+}
+
+func (s *Server) listInvites(w http.ResponseWriter, r *http.Request) {
+	if !s.inviteMode() {
+		writeJSON(w, 200, []store.Invite{})
+		return
+	}
+	list, err := s.E.S.Invites()
+	if err != nil {
+		fail(w, 500, err)
+		return
+	}
+	writeJSON(w, 200, list)
+}
+
+// createInvite makes a single-use sign-up link. Only the link holds the
+// token; sparekey keeps its hash.
+func (s *Server) createInvite(w http.ResponseWriter, r *http.Request) {
+	if !s.inviteMode() {
+		fail(w, 400, errors.New("invite links work with SPAREKEY_SIGNUP=invite; in groups mode the provider's groups decide who joins, in open mode anyone can"))
+		return
+	}
+	tok := rnd()
+	inv, err := s.E.S.AddInvite(sso.InviteHash(tok), s.me(r).Name, InviteTTL)
+	if err != nil {
+		fail(w, 400, err)
+		return
+	}
+	log.Printf("admin: %s made an invite link (%s)", s.me(r).Name, inv.ID)
+	writeJSON(w, 200, map[string]any{"invite": inv, "url": s.PublicURL + "/auth/login?invite=" + url.QueryEscape(tok)})
+}
+
+func (s *Server) deleteInvite(w http.ResponseWriter, r *http.Request) {
+	if err := s.E.S.DeleteInvite(r.PathValue("id")); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
 }

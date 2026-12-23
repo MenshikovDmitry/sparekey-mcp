@@ -4,9 +4,20 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
-### Changed
+**Upgrading:** back up `/data` first. This release moves the database to schema 15; 0.10.x can't open it.
 
+### Added
+- `SPAREKEY_SIGNUP` says who may join: `groups` (default, as before), `invite` (an admin sends a single-use link that works for 7 days, made on **Users**) or `open` (anyone the provider signs in gets their own space; there `/oauth/authorize` never redirects an error). `SPAREKEY_ADMIN_EMAIL` takes a list.
+- **Sign out** on **Users**: an admin ends someone's admin UI sign-ins and connected apps, e.g. after taking them out of the provider's group. Their agent keys keep working; **Disable** stops those too.
+
+### Changed
 - Approval cards: **Allow like this** and **Always allow** are now one split button. Its menu picks 10 min, 1 h or Always (picking approves nothing), a grey **Covers:** line says exactly what the choice covers, and **Deny** sits on the right.
+- Disabling a user also deletes their app tokens straight away (sign-ins already ended).
+- Giving a key, connected app or credential more time (a later date or no expiry) asks for your passkey, as creating a key does. So does enabling a user.
+
+### Fixed
+- `/oauth/authorize` no longer sends an app that nobody has connected yet back to its return address with an error; it shows an error page. Anyone can register a client, so this was an open redirect.
+- The token endpoint's limit of 30 a minute now counts only failed requests, per client and address. Before, anyone could use up a public client id's quota (claude.ai's is the same for everyone) and block other people's sign-ins and refreshes.
 
 ## [0.10.0] - 2026-12-21
 

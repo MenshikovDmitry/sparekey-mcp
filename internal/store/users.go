@@ -170,12 +170,29 @@ func (s *Store) TouchLogin(id string) {
 	s.DB.Exec(`UPDATE users SET last_login=? WHERE id=?`, now(), id)
 }
 
+// SetUserDisabled switches a user off or on. Off ends their admin UI
+// sign-ins and connected apps at once; agent keys stop while it lasts.
 func (s *Store) SetUserDisabled(id string, disabled bool) error {
 	_, err := s.DB.Exec(`UPDATE users SET disabled=? WHERE id=?`, disabled, id)
 	if err == nil && disabled {
-		_, err = s.DB.Exec(`UPDATE oauth_grants SET revoked=1 WHERE user_id=?`, id)
+		err = s.cutAccess(id)
 	}
 	return err
+}
+
+// SignOutUser ends a user's admin UI sign-ins and connected apps. Agent
+// keys keep working; they can sign in again if the provider lets them.
+func (s *Store) SignOutUser(id string) error { return s.cutAccess(id) }
+
+// cutAccess ends a user's admin UI sign-ins and connected apps.
+func (s *Store) cutAccess(id string) error {
+	if _, err := s.DB.Exec(`UPDATE oauth_grants SET revoked=1 WHERE user_id=?`, id); err != nil {
+		return err
+	}
+	if _, err := s.DB.Exec(`DELETE FROM oauth_tokens WHERE grant_id IN (SELECT id FROM oauth_grants WHERE user_id=?)`, id); err != nil {
+		return err
+	}
+	return s.DeleteUserUISessions(id)
 }
 
 // DeleteUser removes a user and everything they own. Audit rows stay until

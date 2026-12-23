@@ -80,7 +80,7 @@ var reuseGrace = time.Minute
 const (
 	codeTTL        = 5 * time.Minute
 	consentTTL     = 10 * time.Minute
-	tokenLimit     = 30 // token requests per client per minute
+	tokenLimit     = 30 // failed token requests per client and address per minute
 	regLimit       = 60 // client registrations per address per hour
 	maxClients     = 5000
 	unusedClientAt = time.Hour // registered clients with no grant are removed after this
@@ -374,8 +374,16 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		page(w, 400, "Wrong return address", "The app asked to return to an address it did not register. Nothing was sent to it.", "")
 		return
 	}
-	// From here on, errors go back to the app.
+	// From here on, errors go back to the app, but only to an app someone
+	// has connected before: anyone can register a client, and its return
+	// address would make this an open redirect.
+	// In open mode anyone can connect a client, so no client counts.
+	known := s.S.ClientHasGrant(c.ID) && (s.SSO == nil || s.SSO.Cfg.Mode() != sso.SignupOpen)
 	back := func(kind, desc string) {
+		if !known {
+			page(w, 400, "This app's sign-in request is not valid", desc+".", "")
+			return
+		}
 		redirectBack(w, r, ru, s.Issuer, url.Values{"error": {kind}, "error_description": {desc}, "state": {q.Get("state")}})
 	}
 	if q.Get("response_type") != "code" {
@@ -449,11 +457,15 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		page(w, 400, "Sign-in failed", "This sign-in was not started by an app. Start again from the app.", "")
 		return
 	}
-	u, err := sso.Resolve(s.S, &s.SSO.Cfg, id, s.BootstrapUser)
+	u, err := sso.Resolve(s.S, &s.SSO.Cfg, id, s.BootstrapUser, "")
 	if err != nil {
 		if errors.Is(err, sso.ErrNotAllowed) || errors.Is(err, sso.ErrDisabled) {
 			log.Printf("oauth: refused %s (%s): %v", id.Email, id.Subject, err)
-			page(w, 403, "No access", err.Error()+". Ask the sparekey admin to let you in.", "")
+			msg := err.Error() + ". Ask the sparekey admin to let you in."
+			if errors.Is(err, sso.ErrNeedInvite) || errors.Is(err, sso.ErrInvite) {
+				msg = err.Error() + "."
+			}
+			page(w, 403, "No access", msg, "")
 			return
 		}
 		log.Printf("oauth: %v", err)
@@ -533,23 +545,32 @@ func (s *Server) client(r *http.Request) (*store.OAuthClient, bool) {
 	return c, true
 }
 
-func (s *Server) limited(client string) bool {
+// limited says whether key has had tokenLimit failed token requests in
+// the last minute.
+func (s *Server) limited(key string) bool {
 	now := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ts := s.hits[client]
+	ts := s.hits[key]
 	keep := ts[:0]
 	for _, t := range ts {
 		if now.Sub(t) < time.Minute {
 			keep = append(keep, t)
 		}
 	}
-	if len(keep) >= tokenLimit {
-		s.hits[client] = keep
-		return true
+	if len(keep) == 0 {
+		delete(s.hits, key)
+	} else {
+		s.hits[key] = keep
 	}
-	s.hits[client] = append(keep, now)
-	return false
+	return len(keep) >= tokenLimit
+}
+
+// hit counts a failed token request for key.
+func (s *Server) hit(key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.hits[key] = append(s.hits[key], time.Now())
 }
 
 func pkceOK(verifier, challenge string) bool {
@@ -599,9 +620,17 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 		oauthErr(w, 401, "invalid_client", "unknown client or wrong secret; register again")
 		return
 	}
-	if s.limited(c.ID) {
-		oauthErr(w, 429, "temporarily_unavailable", "too many token requests from this client; wait a minute")
+	// Only failed requests count, per client and address: a client id is
+	// public (claude.ai's is the same for everyone), so a shared count
+	// would let a stranger block everyone's sign-ins.
+	lk := c.ID + " " + s.Proxies.Client(r)
+	if s.limited(lk) {
+		oauthErr(w, 429, "temporarily_unavailable", "too many failed token requests; wait a minute")
 		return
+	}
+	oauthErr := func(w http.ResponseWriter, code int, kind, desc string) {
+		s.hit(lk)
+		oauthErr(w, code, kind, desc)
 	}
 	f := r.PostForm
 	switch f.Get("grant_type") {

@@ -27,11 +27,31 @@ type Config struct {
 	Scopes       []string // default: openid email profile
 	GroupsClaim  string   // default: groups
 
-	AllowedGroups  []string // members may sign in
-	AllowedDomains []string // users with a verified email at these domains may sign in
+	// Signup says who may become a sparekey user at their first sign-in:
+	// SignupGroups (default) members of AllowedGroups, checked at every
+	// sign-in; SignupInvite only with an admin's invite link; SignupOpen
+	// anyone the provider signs in.
+	Signup string
+
+	AllowedGroups  []string // groups mode: members may sign in
+	AllowedDomains []string // groups mode: users with a verified email at these domains may sign in
 	AdminGroups    []string // members are admins
-	AdminEmail     string   // this verified email is an admin, and takes over the 0.1 admin's data
+	AdminEmails    []string // these verified emails are admins; the first one to sign in takes over the 0.1 admin's data
 	TrustEmail     bool     // treat emails as verified even without email_verified
+}
+
+const (
+	SignupGroups = "groups"
+	SignupInvite = "invite"
+	SignupOpen   = "open"
+)
+
+// Mode is the sign-up mode, groups when unset.
+func (c *Config) Mode() string {
+	if c.Signup == "" {
+		return SignupGroups
+	}
+	return c.Signup
 }
 
 // Identity is what the provider says about the user.
@@ -60,12 +80,25 @@ func overlap(a, b []string) bool {
 	return false
 }
 
+// adminEmail says whether the identity has a verified admin email.
+func (c *Config) adminEmail(id *Identity) bool {
+	if !c.verified(id) {
+		return false
+	}
+	for _, e := range c.AdminEmails {
+		if e != "" && strings.EqualFold(strings.TrimSpace(e), id.Email) {
+			return true
+		}
+	}
+	return false
+}
+
 // Decide says whether the identity may sign in and whether it is an admin.
-// With no allow rules, only admins get in: the default is to deny.
+// allowed is the groups rule: with no allow rules only admins get in. In
+// invite and open modes the caller decides who may join.
 func (c *Config) Decide(id *Identity) (allowed, admin bool) {
 	email := strings.ToLower(id.Email)
-	admin = overlap(id.Groups, c.AdminGroups) ||
-		(c.AdminEmail != "" && c.verified(id) && email == strings.ToLower(c.AdminEmail))
+	admin = overlap(id.Groups, c.AdminGroups) || c.adminEmail(id)
 	allowed = admin || overlap(id.Groups, c.AllowedGroups)
 	if !allowed && c.verified(id) {
 		if at := strings.LastIndexByte(email, '@'); at > 0 {

@@ -306,6 +306,14 @@ func (s *Store) OAuthToken(hash string) (*OAuthTokenInfo, error) {
 	return t, grantServices(g, svcs)
 }
 
+// ClientHasGrant says whether anyone ever connected the client (a revoked
+// grant counts).
+func (s *Store) ClientHasGrant(client string) bool {
+	var n int
+	s.DB.QueryRow(`SELECT count(*) FROM oauth_grants WHERE client_id=?`, client).Scan(&n)
+	return n > 0
+}
+
 // TouchGrant records use at most once a minute.
 func (s *Store) TouchGrant(id string) {
 	t := now()

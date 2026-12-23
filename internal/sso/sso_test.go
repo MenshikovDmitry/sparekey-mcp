@@ -13,7 +13,7 @@ import (
 )
 
 func TestDecide(t *testing.T) {
-	c := Config{AdminEmail: "Boss@Example.com", AdminGroups: []string{"admins"}, AllowedGroups: []string{"users"}, AllowedDomains: []string{"@team.example"}}
+	c := Config{AdminEmails: []string{"Boss@Example.com"}, AdminGroups: []string{"admins"}, AllowedGroups: []string{"users"}, AllowedDomains: []string{"@team.example"}}
 	for _, tc := range []struct {
 		name          string
 		id            Identity
@@ -33,7 +33,7 @@ func TestDecide(t *testing.T) {
 			t.Errorf("%s: got %v %v", tc.name, a, ad)
 		}
 	}
-	trust := Config{AdminEmail: "boss@example.com", TrustEmail: true}
+	trust := Config{AdminEmails: []string{"boss@example.com"}, TrustEmail: true}
 	if a, ad := trust.Decide(&Identity{Email: "boss@example.com"}); !a || !ad {
 		t.Error("TrustEmail ignored")
 	}
@@ -63,7 +63,7 @@ func signIn(t *testing.T, p *Provider, idp *ssotest.IdP) (*Identity, any, error)
 func TestFlowAndResolve(t *testing.T) {
 	idp := ssotest.New("sk", "dummy-secret")
 	defer idp.Close()
-	p := New(Config{Issuer: idp.URL, ClientID: "sk", ClientSecret: "dummy-secret", AdminEmail: "boss@example.com", AllowedGroups: []string{"users"}})
+	p := New(Config{Issuer: idp.URL, ClientID: "sk", ClientSecret: "dummy-secret", AdminEmails: []string{"boss@example.com"}, AllowedGroups: []string{"users"}})
 	if err := p.Check(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -87,11 +87,11 @@ func TestFlowAndResolve(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := s.UpsertUser("admin", "hash", store.RoleAdmin)
-	u1, err := Resolve(s, &p.Cfg, id, "admin")
+	u1, err := Resolve(s, &p.Cfg, id, "admin", "")
 	if err != nil || u1.ID != b.ID || !u1.SSO {
 		t.Fatalf("boss not linked to the local admin: %+v %v", u1, err)
 	}
-	again, _ := Resolve(s, &p.Cfg, id, "admin")
+	again, _ := Resolve(s, &p.Cfg, id, "admin", "")
 	if again.ID != b.ID {
 		t.Fatal("second sign-in made a new user")
 	}
@@ -99,21 +99,21 @@ func TestFlowAndResolve(t *testing.T) {
 	other := *id
 	other.Subject = "s2"
 	other.Username = "admin"
-	u2, err := Resolve(s, &p.Cfg, &other, "admin")
+	u2, err := Resolve(s, &p.Cfg, &other, "admin", "")
 	if err != nil || u2.ID == b.ID || u2.Name == "admin" {
 		t.Fatalf("second identity: %+v %v", u2, err)
 	}
 	// role follows the provider: dropped from the admin email it becomes a user
 	plain := Identity{Issuer: id.Issuer, Subject: "s1", Email: "boss@other.example", EmailVerified: true, Groups: []string{"users"}}
-	u3, _ := Resolve(s, &p.Cfg, &plain, "admin")
+	u3, _ := Resolve(s, &p.Cfg, &plain, "admin", "")
 	if u3.Role != store.RoleUser {
 		t.Fatalf("role not refreshed: %+v", u3)
 	}
 	s.SetUserDisabled(b.ID, true)
-	if _, err := Resolve(s, &p.Cfg, id, "admin"); err != ErrDisabled {
+	if _, err := Resolve(s, &p.Cfg, id, "admin", ""); err != ErrDisabled {
 		t.Fatalf("disabled user signed in: %v", err)
 	}
-	if _, err := Resolve(s, &p.Cfg, &Identity{Issuer: id.Issuer, Subject: "s9", Email: "x@y.z", EmailVerified: true}, "admin"); err != ErrNotAllowed {
+	if _, err := Resolve(s, &p.Cfg, &Identity{Issuer: id.Issuer, Subject: "s9", Email: "x@y.z", EmailVerified: true}, "admin", ""); err != ErrNotAllowed {
 		t.Fatalf("stranger: %v", err)
 	}
 }

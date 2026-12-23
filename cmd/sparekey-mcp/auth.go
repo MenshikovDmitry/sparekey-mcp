@@ -97,13 +97,22 @@ func loadAuth() (*authCfg, error) {
 		Issuer: iss, ClientID: os.Getenv("SPAREKEY_OIDC_CLIENT_ID"), ClientSecret: secretV,
 		Scopes: list("SPAREKEY_OIDC_SCOPES"), GroupsClaim: os.Getenv("SPAREKEY_OIDC_GROUPS_CLAIM"),
 		AllowedGroups: list("SPAREKEY_OIDC_ALLOWED_GROUPS"), AllowedDomains: list("SPAREKEY_OIDC_ALLOWED_DOMAINS"),
-		AdminGroups: list("SPAREKEY_OIDC_ADMIN_GROUPS"), AdminEmail: strings.TrimSpace(os.Getenv("SPAREKEY_ADMIN_EMAIL")),
+		AdminGroups: list("SPAREKEY_OIDC_ADMIN_GROUPS"), AdminEmails: list("SPAREKEY_ADMIN_EMAIL"),
 		TrustEmail: os.Getenv("SPAREKEY_OIDC_TRUST_EMAIL") == "1",
+		Signup:     strings.ToLower(strings.TrimSpace(os.Getenv("SPAREKEY_SIGNUP"))),
+	}
+	switch cfg.Signup {
+	case "", sso.SignupGroups, sso.SignupInvite, sso.SignupOpen:
+	default:
+		return nil, errors.New("SPAREKEY_SIGNUP must be groups (default), invite or open")
+	}
+	if cfg.Mode() != sso.SignupGroups && (len(cfg.AllowedGroups) > 0 || len(cfg.AllowedDomains) > 0) {
+		log.Printf("SPAREKEY_SIGNUP=%s: SPAREKEY_OIDC_ALLOWED_GROUPS and _DOMAINS are ignored (they apply in groups mode)", cfg.Mode())
 	}
 	if cfg.ClientID == "" {
 		return nil, errors.New("SPAREKEY_OIDC_CLIENT_ID is required with SPAREKEY_OIDC_ISSUER")
 	}
-	if cfg.AdminEmail == "" && len(cfg.AdminGroups) == 0 {
+	if len(cfg.AdminEmails) == 0 && len(cfg.AdminGroups) == 0 {
 		return nil, errors.New("set SPAREKEY_ADMIN_EMAIL or SPAREKEY_OIDC_ADMIN_GROUPS so someone can sign in as an admin")
 	}
 	if c.publicURL == "" && c.mcpURL == "" {
