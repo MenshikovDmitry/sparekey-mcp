@@ -1726,19 +1726,32 @@ async function viewApprovals(focus) {
     h('code', { class: 'mono' }, x.path, x.query ? h('span', { class: 'mut' }, '?' + x.query) : null));
   const card = (x) => {
     const yes = h('button', { class: 'pri' }, 'Allow');
-    const no = h('button', { class: 'danger' }, 'Deny');
-    const always = x.can_always ? h('button', { class: 'always', title: `Allow and add a rule: ${x.method} ${x.path} goes through without asking from now on, for every agent` }, 'Always allow') : null;
-    // Allow like this: this agent, this method, the rule that asked, for a while.
+    const no = h('button', { class: 'danger deny' }, 'Deny');
+    // One split button for every wider allow: the menu picks how long, only
+    // the button approves. "Always" is the same idea with no end, so it lives
+    // in the same menu, and the scope line says what the pick covers.
     const pat = x.rule.split(' ').slice(1).join(' ');
-    const tmin = h('select', { 'aria-label': 'For how long' }, h('option', { value: '10' }, '10 min'), h('option', { value: '60' }, '1 h'));
-    const like = h('button', { class: x.like ? 'pri' : '', title: `Allow this call, and ${x.agent}'s other ${x.method} calls under ${pat} on ${x.service}, for the time you pick (up to ${tmax} calls). Other agents still ask.` },
-      x.like ? `Allow like this (+${x.like} waiting)` : 'Allow like this');
+    const pick = h('select', { 'aria-label': 'For how long' }, h('option', { value: '10' }, '10 min'), h('option', { value: '60' }, '1 h'),
+      x.can_always ? h('option', { value: 'always' }, 'Always') : null);
+    const like = h('button', {});
+    const split = h('span', { class: 'split' + (x.like ? ' pri' : '') }, like, h('span', { class: 'pick' }, h('span', { 'aria-hidden': 'true' }, '\u25be'), pick));
+    const scope = h('p', { class: 'scope' });
+    const sync = () => {
+      const ever = pick.value === 'always';
+      like.className = x.like ? 'pri' : '';
+      like.textContent = ever ? 'Always allow' : `Allow like this for ${mins(+pick.value)}`;
+      like.title = ever ? `Allow and add a rule: ${x.method} ${x.path} goes through without asking from now on, for every agent`
+        : `Allow this call, and ${x.agent}'s other ${x.method} calls under ${pat} on ${x.service}, for ${mins(+pick.value)} (up to ${tmax} calls). Other agents still ask.`;
+      scope.textContent = ever ? `Covers: every agent \u00b7 ${x.method} ${x.path} \u00b7 no end (adds a rule)`
+        : `Covers: ${x.agent} \u00b7 ${x.method} ${pat} \u00b7 up to ${tmax} calls` + (x.like ? ` \u00b7 and ${x.like} waiting` : '');
+    };
+    sync();
+    pick.addEventListener('change', sync);
     if (x.like) yes.className = '';
-    const btns = [yes, no, like, always].filter(Boolean);
+    const btns = [yes, no, like, pick];
     yes.addEventListener('click', () => decide(x, 'approve', btns));
     no.addEventListener('click', () => decide(x, 'deny', btns));
-    like.addEventListener('click', () => decide(x, 'for/' + tmin.value, btns, +tmin.value));
-    always?.addEventListener('click', () => decide(x, 'always', btns));
+    like.addEventListener('click', () => pick.value === 'always' ? decide(x, 'always', btns) : decide(x, 'for/' + pick.value, btns, +pick.value));
     return h('div', { class: 'panel appr' + (x.id === focus ? ' focus' : ''), id: 'appr-' + x.id, role: 'group', 'aria-label': x.summary || x.action },
       h('div', { class: 'top' }, h('span', { class: 'svc' }, x.service), h('span', { class: 'sp' }),
         h('span', { class: 'mut', title: fmtTime(x.expires) }, until(x.expires) + ' left')),
@@ -1748,9 +1761,9 @@ async function viewApprovals(focus) {
       h('details', { class: 'reason' }, h('summary', { class: 'mut' }, 'Why am I asked?'),
         h('p', {}, 'The rule ', h('code', { class: 'mono' }, x.rule), ' asks you each time.', x.purpose ? ` It was added for: ${x.purpose}` : ''),
         h('p', { class: 'mut' }, 'Allow lets this exact call through once; the agent sends it again within 10 minutes.' +
-          ` Allow like this lets ${x.agent}'s ${x.method} calls under ${pat} through for the time you pick, up to ${tmax} calls; it ends early if you change the rules or deny one of its calls.` +
-          (always ? ` Always allow also adds a rule, so ${x.method} ${x.path} stops asking, for every agent.` : ''))),
-      h('div', { class: 'acts-appr' }, yes, no, h('span', { class: 'like' }, like, tmin), always));
+          ` Allow like this lets ${x.agent}'s ${x.method} calls under ${pat} through for the time you pick in its menu, up to ${tmax} calls; it ends early if you change the rules or deny one of its calls.` +
+          (x.can_always ? ` Always, the last choice in that menu, also adds a rule, so ${x.method} ${x.path} stops asking, for every agent.` : ''))),
+      h('div', { class: 'acts-appr' }, yes, split, no, scope));
   };
   // A link to one request (from a notification or an agent) puts it first.
   const open = list.filter((x) => x.state === 'pending').sort((a, b) => (b.id === focus) - (a.id === focus));

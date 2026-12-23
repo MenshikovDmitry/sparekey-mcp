@@ -18,9 +18,12 @@ An **ask** rule lets the agent make a call, but only after you say yes to that o
 | button | allows |
 |---|---|
 | **Allow** | this exact call, once |
-| **Allow like this** (10 min or 1 h) | this call, plus this agent's calls with the same method under the same rule (say `DELETE /models/*`), for the time you pick |
-| **Always allow** | this call, plus a rule so this method and path stop asking, for every agent |
+| **Allow like this for 10 min** (menu: 10 min, 1 h) | this call, plus this agent's calls with the same method under the same rule (say `DELETE /models/*`), for the time you pick |
+| **Always allow** (menu: Always) | this call, plus a rule so this method and path stop asking, for every agent |
 | **Deny** | nothing |
+
+The menu only changes the button; nothing is approved until you press it. The grey **Covers:** line under the buttons says what that choice covers.
+
 5. The agent calls `check_approval` (it can wait up to 25 s per call), then sends the exact same call again.
 
 ## Rules of the hold
@@ -40,7 +43,7 @@ An **ask** rule lets the agent make a call, but only after you say yes to that o
 For batches, like 20 uploads in a row: one press instead of 20.
 
 - **Covers:** one agent key or app, one service, one method, the ask rule that held the call. Other agents still ask.
-- **Waiting calls** it covers are allowed too: the button shows **+N waiting**.
+- **Waiting calls** it covers are allowed too: the **Covers:** line shows **and N waiting**.
 - **Ends** after the time you picked or 50 calls, whichever comes first. The timer starts when you press it; use doesn't extend it.
 - **Ends early** when you change that service's or key's rules, deny any call from that agent, press **End now**, or sparekey restarts.
 - **Active ones** are listed at the top of Approvals with time left and calls used.

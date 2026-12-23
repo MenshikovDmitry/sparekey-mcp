@@ -11,6 +11,7 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 - **Sign out** on **Users**: an admin ends someone's admin UI sign-ins and connected apps, e.g. after taking them out of the provider's group. Their agent keys keep working; **Disable** stops those too.
 
 ### Changed
+- Approval cards: **Allow like this** and **Always allow** are now one split button. Its menu picks 10 min, 1 h or Always (picking approves nothing), a grey **Covers:** line says exactly what the choice covers, and **Deny** sits on the right.
 - Disabling a user also deletes their app tokens straight away (sign-ins already ended).
 - Giving a key, connected app or credential more time (a later date or no expiry) asks for your passkey, as creating a key does. So does enabling a user.
 
