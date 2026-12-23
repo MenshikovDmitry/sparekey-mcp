@@ -456,7 +456,7 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		page(w, 400, "Sign-in failed", "This sign-in was not started by an app. Start again from the app.", "")
 		return
 	}
-	u, err := s.SSO.SignIn(s.S, id, s.BootstrapUser, "")
+	u, err := sso.Resolve(s.S, &s.SSO.Cfg, id, s.BootstrapUser, "")
 	if err != nil {
 		if errors.Is(err, sso.ErrNotAllowed) || errors.Is(err, sso.ErrDisabled) {
 			log.Printf("oauth: refused %s (%s): %v", id.Email, id.Subject, err)
@@ -597,10 +597,6 @@ func (s *Server) tokenResponse(w http.ResponseWriter, access, refresh, scope str
 		"refresh_token": refresh, "scope": scope})
 }
 
-// RecheckFresh: a refresh asks the identity provider again when its last
-// answer for the user is older than this.
-const RecheckFresh = 5 * time.Minute
-
 func grantScope(offline bool) string {
 	if offline {
 		return "mcp offline_access"
@@ -695,12 +691,6 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 				s.S.RevokeGrant("", t.Grant.ID)
 			}
 			oauthErr(w, 400, "invalid_grant", "this refresh token was already used")
-			return
-		}
-		// Ask the identity provider again: someone taken out of the group
-		// or deactivated there loses the app here too.
-		if err := s.SSO.Recheck(r.Context(), s.S, t.Grant.UserID, RecheckFresh); err != nil {
-			oauthErr(w, 400, "invalid_grant", "you no longer have access to sparekey; ask the admin")
 			return
 		}
 		access, refresh, toks := s.issue()

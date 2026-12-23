@@ -71,7 +71,7 @@ func (s *Server) ssoCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	invite, _ := data.(string)
-	u, err := s.SSO.SignIn(s.E.S, id, s.BootstrapUser, invite)
+	u, err := sso.Resolve(s.E.S, &s.SSO.Cfg, id, s.BootstrapUser, invite)
 	if err != nil {
 		if errors.Is(err, sso.ErrNotAllowed) || errors.Is(err, sso.ErrDisabled) {
 			log.Printf("sso: refused %s (%s): %v", id.Email, id.Subject, err)
@@ -154,14 +154,26 @@ func (s *Server) disableUser(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// enableUser lets a disabled user back in. A user marked lost gets back in
-// only by signing in again, when the identity provider lets them.
 func (s *Server) enableUser(w http.ResponseWriter, r *http.Request) {
 	if u := s.target(w, r); u != nil {
 		if err := s.E.S.SetUserDisabled(u.ID, false); err != nil {
 			fail(w, 500, err)
 			return
 		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	}
+}
+
+// signOutUser ends someone's admin UI sign-ins and connected apps, e.g.
+// after they were taken out of the identity provider's group: they can't
+// sign in again then. Their agent keys keep working; Disable stops those.
+func (s *Server) signOutUser(w http.ResponseWriter, r *http.Request) {
+	if u := s.target(w, r); u != nil {
+		if err := s.E.S.SignOutUser(u.ID); err != nil {
+			fail(w, 500, err)
+			return
+		}
+		log.Printf("admin: %s signed out %s", s.me(r).Name, u.Name)
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	}
 }

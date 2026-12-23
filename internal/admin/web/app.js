@@ -1520,12 +1520,16 @@ async function viewUsers() {
         try { await api(what === 'delete' ? 'DELETE' : 'POST', `/api/users/${u.id}` + (what === 'delete' ? '' : '/' + what), what === 'delete' ? undefined : {}); load(); }
         catch (x) { toast(x.message, 5000); }
       };
-      const state = u.disabled ? 'disabled' : u.lost ? 'removed at provider' : 'active';
+      const state = u.disabled ? 'disabled' : 'active';
       return h('tr', {}, h('td', {}, u.name, self ? h('span', { class: 'mut' }, ' (you)') : null), h('td', { class: 'mut' }, u.email || ''),
         h('td', {}, u.role), h('td', { class: 'mut' }, u.sso ? 'single sign-on' : 'password'),
         h('td', { class: 'mut', title: fmtTime(u.last_login) }, u.last_login ? ago(u.last_login) : 'never'),
-        h('td', { class: state === 'active' ? 'ok' : 'bad', title: u.lost ? 'The identity provider no longer lets them in. They get access back by signing in again once it does.' : null }, state),
+        h('td', { class: state === 'active' ? 'ok' : 'bad' }, state),
         h('td', { class: 'acts' }, self ? null : [
+          h('button', { class: 'sm', title: 'End their sign-ins here and in connected apps. Agent keys keep working; Disable stops those too.', onclick: async () => {
+            if (!confirm(`Sign ${u.name} out everywhere? They can sign in again if your identity provider still lets them.`)) return;
+            try { await api('POST', `/api/users/${u.id}/signout`, {}); toast(`${u.name} is signed out`); } catch (x) { toast(x.message, 5000); }
+          } }, 'Sign out'),
           u.disabled ? h('button', { class: 'sm', onclick: () => act('enable') }, 'Enable') : h('button', { class: 'sm', onclick: () => act('disable') }, 'Disable'),
           h('button', { class: 'sm danger', onclick: () => act('delete') }, 'Delete')]));
     }));

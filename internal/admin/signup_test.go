@@ -1,7 +1,6 @@
 package admin
 
 import (
-	"context"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -14,13 +13,12 @@ import (
 	"sparekey-mcp/internal/store"
 )
 
-// newModeRig is newRig with a sign-up mode and rechecks on.
+// newModeRig is newRig with a sign-up mode.
 func newModeRig(t *testing.T, mode string) *rig {
 	r := newRig(t, false)
 	cfg := r.s.SSO.Cfg
-	cfg.Signup, cfg.Scopes = mode, nil
+	cfg.Signup = mode
 	r.s.SSO = sso.New(cfg)
-	r.s.SSO.Box = r.s.E.Box
 	return r
 }
 
@@ -46,61 +44,41 @@ func (r *rig) user(sub string) *store.User {
 	return u
 }
 
-func TestGroupsModeRemovalEndsAccess(t *testing.T) {
+// Taken out of the group: the next sign-in is refused, and an admin's
+// Sign out ends what is already signed in. Agent keys keep working.
+func TestGroupsModeRemovalAndSignOut(t *testing.T) {
 	r := newModeRig(t, "")
+	boss, _, _ := r.browser(ssotest.User{Sub: "b", Email: "boss@example.com", Verified: true})
 	lena := ssotest.User{Sub: "l", Email: "lena@example.org", Verified: true, Username: "lena", Groups: []string{"users"}}
 	c, _, _ := r.browser(lena)
 	if st, _ := r.do(c, "POST", "/api/keys", `{"name":"k"}`); st != 200 {
 		t.Fatalf("lena makes a key: %d", st)
 	}
 	id := r.user("l").ID
-	// a recent answer isn't asked again
-	if err := r.s.SSO.Recheck(context.Background(), r.s.E.S, id, time.Hour); err != nil {
-		t.Fatalf("fresh recheck: %v", err)
-	}
 	lena.Groups = nil
-	r.idp.Update(lena)
-	if err := r.s.SSO.Recheck(context.Background(), r.s.E.S, id, 0); err == nil {
-		t.Fatal("recheck after removal from the group passed")
-	}
-	if st, _ := r.do(c, "GET", "/api/services", ""); st != 401 {
-		t.Fatalf("removed user's sign-in still works: %d", st)
-	}
-	if r.s.E.S.ActiveUser(id) {
-		t.Fatal("removed user is still active: agent keys would work")
-	}
 	if _, st, _ := r.browser(lena); st != 403 {
 		t.Fatalf("removed user signed in: %d", st)
 	}
-	// back in the group: signing in again restores access
+	if st, _ := r.do(c, "POST", "/api/users/"+id+"/signout", "{}"); st != 403 {
+		t.Fatalf("a user signed someone out: %d", st)
+	}
+	if st, _ := r.do(boss, "POST", "/api/users/"+id+"/signout", "{}"); st != 200 {
+		t.Fatalf("sign out: %d", st)
+	}
+	if st, _ := r.do(c, "GET", "/api/services", ""); st != 401 {
+		t.Fatalf("signed-out user's sign-in still works: %d", st)
+	}
+	if !r.s.E.S.ActiveUser(id) {
+		t.Fatal("sign out disabled the user; agent keys should keep working")
+	}
+	if st, _ := r.do(boss, "POST", "/api/users/"+r.user("b").ID+"/signout", "{}"); st != 400 {
+		t.Fatalf("admin signed themself out this way: %d", st)
+	}
+	// back in the group: they can sign in again
 	lena.Groups = []string{"users"}
 	c, _, _ = r.browser(lena)
-	if st, _ := r.do(c, "GET", "/api/services", ""); st != 200 || !r.s.E.S.ActiveUser(id) {
+	if st, _ := r.do(c, "GET", "/api/services", ""); st != 200 {
 		t.Fatalf("re-added user: %d", st)
-	}
-}
-
-func TestGroupsModeAccountGoneAndRoleFollows(t *testing.T) {
-	r := newModeRig(t, "")
-	r.s.SSO.Cfg.AdminGroups = []string{"ops"}
-	ann := ssotest.User{Sub: "a", Email: "ann@example.org", Verified: true, Username: "ann", Groups: []string{"users", "ops"}}
-	r.browser(ann)
-	id := r.user("a").ID
-	if r.user("a").Role != store.RoleAdmin {
-		t.Fatal("ops member is not admin")
-	}
-	ann.Groups = []string{"users"}
-	r.idp.Update(ann)
-	r.s.E.S.DB.Exec(`UPDATE users SET idp_checked=0 WHERE id=?`, id)
-	r.s.SSO.Sweep(context.Background(), r.s.E.S) // the background check
-	if u := r.user("a"); u.Role != store.RoleUser || !u.Active() {
-		t.Fatalf("role after leaving ops: %s active=%v", u.Role, u.Active())
-	}
-	r.idp.Remove("a")
-	r.s.E.S.DB.Exec(`UPDATE users SET idp_checked=0 WHERE id=?`, id)
-	r.s.SSO.Sweep(context.Background(), r.s.E.S)
-	if r.s.E.S.ActiveUser(id) {
-		t.Fatal("account removed at the provider is still active")
 	}
 	if st, _ := r.do(http.DefaultClient, "POST", "/api/invites", `{}`); st != 401 {
 		t.Fatalf("signed-out invite: %d", st)

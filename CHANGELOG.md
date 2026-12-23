@@ -8,7 +8,7 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ### Added
 - `SPAREKEY_SIGNUP` says who may join: `groups` (default, as before), `invite` (an admin sends a single-use link that works for 7 days, made on **Users**) or `open` (anyone the provider signs in gets their own space). `SPAREKEY_ADMIN_EMAIL` takes a list.
-- In groups mode sparekey asks the identity provider again every hour and at each app token refresh. Someone taken out of the group or deactivated there loses admin UI sign-ins, connected apps and agent keys; signing in again restores them once the provider allows it. Roles follow too. sparekey now asks for the `offline_access` scope in groups mode; allow it for sparekey in the provider (in Authentik: add the offline_access scope mapping to the provider).
+- **Sign out** on **Users**: an admin ends someone's admin UI sign-ins and connected apps, e.g. after taking them out of the provider's group. Their agent keys keep working; **Disable** stops those too.
 
 ### Changed
 - Disabling a user also ends their admin UI sign-ins and deletes their app tokens straight away.

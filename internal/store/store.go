@@ -168,13 +168,9 @@ CREATE TABLE IF NOT EXISTS ui_sessions (
   created INTEGER NOT NULL, last_used INTEGER NOT NULL, expires INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS ui_sessions_user ON ui_sessions(user_id);
 CREATE INDEX IF NOT EXISTS ui_sessions_expires ON ui_sessions(expires);`,
-	// 15: sign-up modes. lost: the identity provider no longer lets the
-	// user in (found at a recheck); idp_refresh: its refresh token, sealed,
-	// for those rechecks; invites: single-use sign-up links (SHA-256 only)
+	// 15: invite links for SPAREKEY_SIGNUP=invite (only the SHA-256 of
+	// each token is kept)
 	`
-ALTER TABLE users ADD COLUMN lost INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE users ADD COLUMN idp_refresh TEXT NOT NULL DEFAULT '';
-ALTER TABLE users ADD COLUMN idp_checked INTEGER NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS invites (
   id TEXT PRIMARY KEY, hash TEXT NOT NULL UNIQUE, created_by TEXT NOT NULL DEFAULT '',
   created INTEGER NOT NULL, expires INTEGER NOT NULL, used_by TEXT NOT NULL DEFAULT '', used_at INTEGER NOT NULL DEFAULT 0);`,

@@ -242,7 +242,9 @@ A pattern can also check query parameters: `/webapi/entry.cgi?api=SYNO.FileStati
 Optional. Without `SPAREKEY_OIDC_ISSUER` sparekey runs as above: one local admin and agent keys.
 
 - **Sign-in through your identity provider** (any OpenID Connect provider: Authentik, Keycloak, Dex, Google and so on). Code flow with PKCE. Who may join is `SPAREKEY_SIGNUP` (below). Admins: `SPAREKEY_OIDC_ADMIN_GROUPS` or `SPAREKEY_ADMIN_EMAIL`. Roles follow the provider.
-- **Each user has their own** services, credentials, rules, keys, suggestions and audit log. Admins manage accounts (disable, enable, delete) but don't see other users' services. Disabling someone ends their sign-ins and connected apps at once and stops their agent keys.
+- **Each user has their own** services, credentials, rules, keys, suggestions and audit log. Admins manage accounts on **Users** but don't see other users' services:
+  - **Sign out:** ends their sign-ins and connected apps. Agent keys keep working.
+  - **Disable:** the same, and agent keys stop too, until Enable.
 
 **Who can join** (`SPAREKEY_SIGNUP`):
 
@@ -252,7 +254,7 @@ Optional. Without `SPAREKEY_OIDC_ISSUER` sparekey runs as above: one local admin
 | `invite` | Google and other providers without groups: an admin sends a link | `SPAREKEY_SIGNUP=invite`, `SPAREKEY_ADMIN_EMAIL=you@gmail.com` |
 | `open` | a hosted instance: anyone gets their own space | `SPAREKEY_SIGNUP=open`, `SPAREKEY_ADMIN_EMAIL=ops@example.com` |
 
-- **groups:** sparekey asks the provider again every hour and at each app token refresh (it requests `offline_access` for that; allow it in the provider). Someone taken out of the group, or deactivated, loses sign-ins, apps and agent keys; signing in again restores them once the provider allows it.
+- **groups:** groups and roles are checked at every sign-in. Taking someone out of the group stops new sign-ins; **Sign out** (or **Disable**) on **Users** ends what is already signed in.
 - **invite:** **Users → Make an invite link**. A link works once, for 7 days. The admin emails need no invite.
 - Use `SPAREKEY_ADMIN_EMAIL` only with a provider where people can't change their own verified email (Google is fine; check Authentik's user settings).
 - The local password keeps working as a fallback until you set `SPAREKEY_LOCAL_LOGIN=0`.
@@ -305,7 +307,7 @@ Single sign-on and OAuth (all optional; see the section above):
 | `SPAREKEY_OIDC_CLIENT_ID` | – | client id at the provider |
 | `SPAREKEY_OIDC_CLIENT_SECRET_FILE` / `SPAREKEY_OIDC_CLIENT_SECRET` | – | client secret |
 | `SPAREKEY_SIGNUP` | `groups` | who may join: `groups`, `invite` or `open` (see the section above) |
-| `SPAREKEY_OIDC_SCOPES` | `openid email profile` (+ `offline_access` in groups mode) | scopes to ask for |
+| `SPAREKEY_OIDC_SCOPES` | `openid email profile` | scopes to ask for |
 | `SPAREKEY_OIDC_PROVIDER_NAME` | guessed | name on the sign-in button: **Sign in with Authentik**. Unset: the logo's name (from the issuer, e.g. Google, Keycloak), else the issuer's host |
 | `SPAREKEY_OIDC_PROVIDER_ICON` | guessed | logo on the button: `apple`, `auth0`, `authelia`, `authentik`, `cloudflare`, `discord`, `facebook`, `forgejo`, `gitea`, `github`, `gitlab`, `google`, `keycloak`, `microsoft`, `nextcloud`, `okta`, `ory`, `twitch`, or `none`. Unset: from the name, else the issuer |
 | `SPAREKEY_OIDC_GROUPS_CLAIM` | `groups` | claim with the user's groups |

@@ -176,7 +176,7 @@ func (s *Server) authed(w http.ResponseWriter, r *http.Request) *store.User {
 		return nil
 	}
 	u, err := s.E.S.UserByID(ss.UserID)
-	if err != nil || u == nil || !u.Active() {
+	if err != nil || u == nil || u.Disabled {
 		return nil
 	}
 	now := time.Now()
@@ -244,6 +244,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/users", s.adminOnly(s.listUsers))
 	api.HandleFunc("POST /api/users/{id}/disable", s.adminOnly(s.disableUser))
 	api.HandleFunc("POST /api/users/{id}/enable", s.adminOnly(s.confirmed(s.enableUser)))
+	api.HandleFunc("POST /api/users/{id}/signout", s.adminOnly(s.confirmed(s.signOutUser)))
 	api.HandleFunc("GET /api/invites", s.adminOnly(s.listInvites))
 	api.HandleFunc("POST /api/invites", s.adminOnly(s.confirmed(s.createInvite)))
 	api.HandleFunc("DELETE /api/invites/{id}", s.adminOnly(s.deleteInvite))
@@ -410,7 +411,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	if u != nil {
 		hash = u.PwHash
 	}
-	ok := CheckPassword(hash, in.Password) && u != nil && u.Active()
+	ok := CheckPassword(hash, in.Password) && u != nil && !u.Disabled
 	<-argonSlots
 	if !ok {
 		time.Sleep(300 * time.Millisecond)

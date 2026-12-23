@@ -5,57 +5,6 @@ import (
 	"time"
 )
 
-// SetUserLost marks a user the identity provider no longer lets in (found
-// at a recheck), or clears it. Lost ends their sign-ins and connected apps
-// at once; agent keys stop until the provider lets them in again.
-func (s *Store) SetUserLost(id string, lost bool) error {
-	if _, err := s.DB.Exec(`UPDATE users SET lost=?, idp_checked=? WHERE id=?`, lost, now(), id); err != nil {
-		return err
-	}
-	if lost {
-		return s.cutAccess(id)
-	}
-	return nil
-}
-
-// SetIDPRefresh keeps the identity provider's refresh token (sealed by the
-// caller) for rechecks; "" forgets it.
-func (s *Store) SetIDPRefresh(id, ct string) error {
-	_, err := s.DB.Exec(`UPDATE users SET idp_refresh=?, idp_checked=? WHERE id=?`, ct, now(), id)
-	return err
-}
-
-// IDPRefresh returns a user's sealed provider refresh token and when the
-// provider last confirmed them (unix ms).
-func (s *Store) IDPRefresh(id string) (ct string, checked int64, err error) {
-	err = s.DB.QueryRow(`SELECT idp_refresh, idp_checked FROM users WHERE id=?`, id).Scan(&ct, &checked)
-	return
-}
-
-// SetIDPChecked records that the provider confirmed the user now, with
-// their current email and role.
-func (s *Store) SetIDPChecked(id, email, role string) error {
-	_, err := s.DB.Exec(`UPDATE users SET email=?, role=?, idp_checked=? WHERE id=?`, email, role, now(), id)
-	return err
-}
-
-// RecheckDue lists active single sign-on users with a provider refresh
-// token whose last check is older than age.
-func (s *Store) RecheckDue(age time.Duration) ([]string, error) {
-	rows, err := s.DB.Query(`SELECT id FROM users WHERE idp_refresh!='' AND disabled=0 AND lost=0 AND idp_checked < ?`, now()-age.Milliseconds())
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []string{}
-	for rows.Next() {
-		var id string
-		rows.Scan(&id)
-		out = append(out, id)
-	}
-	return out, rows.Err()
-}
-
 // ---- invites: single-use sign-up links ----
 
 type Invite struct {
