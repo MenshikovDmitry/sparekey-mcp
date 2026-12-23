@@ -314,18 +314,26 @@ body.signin #main{max-width:none;padding:0}
 .appr details.reason p{margin:4px 0 6px 16px;font-size:var(--fs-sm)}
 .appr .acts-appr{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 .appr .acts-appr button{height:auto;min-height:40px;min-width:96px}
-.appr .acts-appr .like{display:inline-flex;gap:4px;align-items:stretch}
-.appr .acts-appr .like select{min-height:40px;padding:0 8px}
+.appr .acts-appr .deny{margin-left:auto}
+.appr .split{display:inline-flex;align-items:stretch}
+.appr .split>button{border-radius:8px 0 0 8px;min-width:200px}
+.appr .split .pick{position:relative;display:inline-flex;align-items:center;justify-content:center;width:40px;border:1px solid var(--line);border-left:0;border-radius:0 8px 8px 0;color:var(--mut);font-size:16px}
+.appr .split .pick:hover{color:#fff;border-color:rgba(34,211,238,.45)}
+.appr .split .pick:focus-within{outline:2px solid var(--cyan);outline-offset:1px}
+.appr .split .pick select{position:absolute;inset:0;width:100%;height:100%;min-height:0;margin:0;padding:0;border:0;opacity:0;cursor:pointer}
+.appr .split.pri .pick{background:var(--grad);color:#04121f;border:0;border-left:1px solid rgba(4,18,31,.35)}
+.appr .scope{flex-basis:100%;order:9;margin:-2px 0 0;color:var(--dim);font-size:var(--fs-xs);overflow-wrap:anywhere}
 .timed .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)}
 .timed .row:first-of-type{border-top:0}
 .timed .grow{flex:1;min-width:200px}
 .mono.sm{font-size:var(--fs-xs)}
 @media (max-width:700px){
   .appr .headline{font-size:19px}
-  .appr .acts-appr{display:grid;grid-template-columns:1fr 1fr}
+  .appr .acts-appr{flex-direction:column;align-items:stretch}
   .appr .acts-appr button{min-height:44px;width:100%}
-  .appr .acts-appr .always,.appr .acts-appr .like{grid-column:1/-1}
-  .appr .acts-appr .like button{flex:1}
+  .appr .split>button{flex:1;width:auto}
+  .appr .split .pick{width:48px}
+  .appr .acts-appr .deny{order:10;margin:6px 0 0}
 }
 .expiry{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
 .expiry input[type=date]{color-scheme:dark;padding:3px 8px}

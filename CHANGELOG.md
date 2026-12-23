@@ -4,6 +4,10 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Changed
+
+- Approval cards: **Allow like this** and **Always allow** are now one split button. Its menu picks 10 min, 1 h or Always (picking approves nothing), a grey **Covers:** line says exactly what the choice covers, and **Deny** sits on the right.
+
 ## [0.10.0] - 2026-12-21
 
 **Upgrading:** back up `/data` first. This release moves the database to schema 14; 0.9.x can't open it.
