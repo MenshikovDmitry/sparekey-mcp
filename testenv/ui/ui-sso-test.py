@@ -21,6 +21,7 @@ with sync_playwright() as p:
     br = p.chromium.launch()
     ctx = br.new_context(viewport={"width": 1280, "height": 900})
     pg = ctx.new_page()
+    pg.add_init_script("localStorage.setItem('sk_tour_v1:*', 'off')")  # the tour has its own test
     errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
     csp = []; pg.on("console", lambda m: csp.append(m.text) if "Content Security Policy" in m.text else None)
     pg.on("dialog", lambda d: d.accept())
@@ -77,7 +78,7 @@ with sync_playwright() as p:
         pg.goto(B + "/#/users"); pg.wait_for_selector("td:has-text('admin@example.com')")
         shot("sso-6-users", False)
         # a second person signs in and sees none of the admin's things
-        c2 = br.new_context(viewport={"width": 1280, "height": 900}); p2 = c2.new_page()
+        c2 = br.new_context(viewport={"width": 1280, "height": 900}); p2 = c2.new_page(); p2.add_init_script("localStorage.setItem('sk_tour_v1:*', 'off')")
         p2.on("pageerror", lambda e: errs.append(str(e)))
         p2.goto(B); p2.click("a.sso"); dex_login(p2, "friend@example.com")
         p2.wait_for_selector("#who:has-text('friend')", timeout=10000)
@@ -93,8 +94,8 @@ with sync_playwright() as p:
         row.locator("button:has-text('Enable')").click()
         pg.wait_for_selector("tr:has-text('friend@example.com') td.ok")
         # disconnect the OAuth client
-        pg.goto(B + "/#/apps"); pg.click("button:has-text('Disconnect')")
-        pg.wait_for_selector("text=No apps connected yet.")
+        pg.goto(B + "/#/apps"); pg.click("table.access button:has-text('Edit')"); pg.click(".editor button:has-text('Disconnect')")
+        pg.wait_for_selector("text=Nothing can use your services yet.")
         ok("disconnect works", True)
 
     ok("no page errors", not errs, errs)

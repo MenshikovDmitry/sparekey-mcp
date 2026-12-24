@@ -15,6 +15,7 @@ def mcp(tool, args):
 with sync_playwright() as p:
     br = p.chromium.launch()
     pg = br.new_page(viewport={"width": 1280, "height": 800}, device_scale_factor=2)
+    pg.add_init_script("localStorage.setItem('sk_tour_v1:*', 'off')")  # the tour has its own test
     pg.on("dialog", lambda d: d.accept())
     pg.goto(B); pg.wait_for_selector("#li-pw")
     if not pg.input_value("#li-user"): pg.fill("#li-user", "admin")

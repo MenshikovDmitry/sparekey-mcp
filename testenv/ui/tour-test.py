@@ -85,9 +85,8 @@ with sync_playwright() as p:
     pg.wait_for_selector("input[aria-label='Key name']")
     pg.wait_for_timeout(300)
     ok("Connect an agent opens Access", pg.url.endswith("#/access"))
-    ok("key name is ready to type", pg.evaluate("document.activeElement.getAttribute('aria-label')") == "Key name"
-       and pg.input_value("input[aria-label='Key name']") == "my-agent")
-    ok("Access says what Create key gives", pg.is_visible("#connect-hint"))
+    ok("key form is open and focused", pg.evaluate("document.activeElement.getAttribute('aria-label')") == "Key name")
+    pg.fill("input[aria-label='Key name']", "my-agent")
     shot(pg, "tour-7-access")
     pg.click("button:has-text('Create key')")
     pg.wait_for_selector("text=Copy this key now")

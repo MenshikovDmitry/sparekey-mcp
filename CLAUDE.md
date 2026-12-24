@@ -139,8 +139,8 @@ and navigation), agent keys and connected apps (per-service access, read-only),
 review suggested paths and services, and SSO sign-in (`ui-sso-test.py`).
 Report which scenarios ran and attach the relevant screenshots.
 
-CI runs `testenv/ui/users-test.py` (Users page: invite links, Sign out) on
-every push, against `testenv/uiserver` (admin UI plus a fake identity
+CI runs `testenv/ui/users-test.py` (Users page: invite links, Sign out) and
+`first-run-test.py` (empty Services page, New key, the key editor) on every push, against `testenv/uiserver` (admin UI plus a fake identity
 provider, no Docker); screenshots are the `ui-screenshots` artifact. Add a
 scenario there when it needs no upstream API, so it runs without an agent.
 

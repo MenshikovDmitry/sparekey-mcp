@@ -5,7 +5,7 @@ description: Connect Claude Code to sparekey with an agent key or OAuth.
 
 ## Agent key (quickest)
 
-1. Admin UI (port 8081) > **Access** > create a key, e.g. `claude-code-laptop`. Keys start with `kh_`.
+1. Admin UI (port 8081) > **Access** > **New key**, e.g. `claude-code-laptop`. Keys start with `kh_`.
 2. `export SPAREKEY_KEY='kh_...'` in `~/.zshrc` or `~/.bashrc`.
 3. `.mcp.json` (safe to commit):
 

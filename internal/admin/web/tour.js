@@ -83,7 +83,7 @@ function startTour(from) {
     const s = TOUR_STEPS[i];
     if (more) more.open = !!s.more && narrowNav();
     const next = s.last
-      ? h('button', { class: 'sm pri', onclick: () => { close('done'); sessionStorage.setItem('sk_connect', '1'); if (location.hash === '#/access') route(); else location.hash = '#/access'; } }, 'Connect an agent')
+      ? h('button', { class: 'sm pri', onclick: () => { close('done'); location.hash = '#/access/new'; } }, 'Connect an agent')
       : h('button', { class: 'sm pri', onclick: () => go(i + 1) }, 'Next');
     card.replaceChildren(
       h('button', { class: 'sm ghost tour-skip', onclick: () => close('skipped') }, 'Skip tour'),
@@ -124,25 +124,10 @@ function startTour(from) {
 // a post-login return or a call waiting for the user wins.
 const TOUR_PAGES = /^(#\/?(services)?)?$/;
 function maybeStartTour() {
-  if (localStorage.getItem(TOUR_KEY()) || sessionStorage.getItem('kh_return') || me?.pending_approvals) return;
+  // sk_tour_v1:* turns it off for every user of this browser (scripted UI tests)
+  if (localStorage.getItem(TOUR_KEY()) || localStorage.getItem('sk_tour_v1:*') || sessionStorage.getItem('kh_return') || me?.pending_approvals) return;
   if (!TOUR_PAGES.test(location.hash)) return;
   startTour();
-}
-
-// Access opened from the tour's last step: put the cursor where a new
-// client starts.
-function connectIntent() {
-  if (!sessionStorage.getItem('sk_connect')) return;
-  sessionStorage.removeItem('sk_connect');
-  const app = $('#main details:has(input[aria-label="MCP server URL"])');
-  if (app) app.open = true;
-  const name = $('#main input[aria-label="Key name"]');
-  if (!name) return;
-  if (!name.value) name.value = 'my-agent';
-  name.closest('.row')?.after(h('p', { class: 'help tour-hint', id: 'connect-hint' },
-    'Name it after the client, then Create key. You get the setup for Claude Code, Cursor and others, ready to copy.',
-    app ? ' Using claude.ai or ChatGPT? Use Connect an app instead: no key needed.' : ''));
-  name.focus(); name.select();
 }
 
 document.querySelectorAll('.tourbtn').forEach((b) => b.addEventListener('click', (e) => { const m = $('#more'); if (m) m.open = false; startTour(e.currentTarget); }));

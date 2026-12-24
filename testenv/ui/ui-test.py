@@ -24,6 +24,7 @@ import atexit
 atexit.register(lambda: print("\n".join(res)))
 with sync_playwright() as p:
     br = p.chromium.launch(); pg = br.new_page(viewport={"width": 1280, "height": 900})
+    pg.add_init_script("localStorage.setItem('sk_tour_v1:*', 'off')")  # the tour has its own test
     errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
     csp = []; pg.on("console", lambda m: csp.append(m.text) if "Content Security Policy" in m.text else None)
     bodies = []; pg.on("request", lambda r: bodies.append(r.post_data or "") if "/secret/" in r.url else None)
@@ -237,7 +238,7 @@ with sync_playwright() as p:
     ok("old keys link lands on Access", pg.url.endswith("#/access"))
     ok("keys listed in the access table", pg.locator("table.access tbody tr").count() > 0)
     # a new key shows the copy-once box and the Connect a client panel
-    pg.fill("input[aria-label='Key name']", "ui-connect-test"); pg.click("button:has-text('Create key')")
+    pg.click("[data-tour=new-key]"); pg.fill("input[aria-label='Key name']", "ui-connect-test"); pg.click("form.newform button:has-text('Create key')")
     pg.wait_for_selector(".newkey .connect", timeout=5000)
     raw = pg.input_value("input[aria-label='New agent key']")
     tabs = [t.inner_text() for t in pg.locator(".newkey .connect [role=tab]").all()]
@@ -263,17 +264,17 @@ with sync_playwright() as p:
     ok("unticking all keeps today's services ticked", ed.locator(".svcs input:checked").count() == ed.locator(".svcs input").count())
     for b in ed.locator(".svcs input").all(): b.uncheck()
     ed.locator("label:has-text('notes-ui') input").check()
-    ed.locator("label:has-text('Read only') input").check(); shot("5c-access-edit", False)
-    ed.locator("button:has-text('Save access')").click(); pg.wait_for_timeout(800)
-    kk = [k for k in pg.request.get(B + "/api/keys").json() if k["name"] == "ui-access-test"][0]
-    ok("key access edited: one service, read only", not kk["all_services"] and kk["services"] == [sid] and kk["read_only"], kk)
-    # rename and expiry, in the same editor
-    row = pg.locator("table.access tr", has_text="ui-access-test"); row.locator("button:has-text('Edit')").click()
-    pg.fill("input[aria-label=Name]", "ui-access-renamed"); pg.click("button:has-text('Rename')"); pg.wait_for_timeout(600)
-    ok("key renamed from Access", any(k["name"] == "ui-access-renamed" for k in pg.request.get(B + "/api/keys").json()))
-    # the editor stays open after a rename; another Edit click would close it
+    ed.locator("label:has-text('Read only') input").check()
+    # name and expiry in the same editor, all saved by one Save
+    pg.fill("input[aria-label=Name]", "ui-access-renamed")
     pg.fill("input[aria-label='Access expiry']", __import__("datetime").date.fromordinal(__import__("datetime").date.today().toordinal() + 3).isoformat())
-    pg.locator("input[aria-label='Access expiry']").dispatch_event("change"); pg.wait_for_timeout(600); shot("5d-access-expiry", False)
+    shot("5c-access-edit", False)
+    ok("editor has one Save and Revoke inside", ed.locator("button:has-text('Save')").count() == 1 and ed.locator("button:has-text('Revoke')").count() == 1)
+    ed.locator("button:has-text('Save')").click(); pg.wait_for_selector(".editor", state="detached", timeout=5000); pg.wait_for_timeout(300)
+    kk = [k for k in pg.request.get(B + "/api/keys").json() if k["name"] == "ui-access-renamed"][0]
+    ok("key access edited: one service, read only", not kk["all_services"] and kk["services"] == [sid] and kk["read_only"], kk)
+    ok("key renamed from Access", kk["name"] == "ui-access-renamed")
+    shot("5d-access-expiry", False)
     ok("expiry chip warns a few days ahead", "expires in" in pg.locator("table.access tr", has_text="ui-access-renamed").first.inner_text())
     pg.request.delete(B + "/api/keys/" + kk["id"])
     # ask rule: the agent's call waits on the Approvals page
