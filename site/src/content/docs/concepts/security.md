@@ -46,7 +46,7 @@ An approval only means something if a human gave it. Without a passkey, sparekey
 
 - Then these need your device (fingerprint, face or PIN), not just the signed-in browser:
   - **Allow once**, **Allow like this** and **Always allow** on a waiting call
-  - allowing suggested or declined paths, accepting a proposed service
+  - allowing suggested paths, accepting a proposed service
   - saving rules or key rules, editing a service, switching it on
   - new agent keys, changing which services a key or connected app can use
   - adding or removing a passkey

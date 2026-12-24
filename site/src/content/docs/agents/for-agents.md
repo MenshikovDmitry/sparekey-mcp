@@ -48,9 +48,9 @@ Give them the steps for the app they are talking to you in, one at a time:
 2. Look up the app's API. Call `suggest_service` with everything filled in: `base_url`, auth, `spec_url` if there is one, the `paths` you need and a `purpose` in plain words. Also:
    - `key_help`: where they get the key, as plain steps for their app.
    - `key_url`: the page in their app where they create it.
-3. Send them the `review_url` with one short line, e.g. *"Open this, paste the token from Settings > Applications, press **Save and check**."*
+3. Send them the `review_url` with one short line, e.g. *"Open this, paste the token from Settings > Applications, press **Save and check**, then approve the paths."*
 4. Call `suggest_service` again with just the `name` and `wait: 25` until `status` is `created`.
-5. They land on the service page, where the paths you proposed wait. Tell them: *"Press **Allow** on the ones you're happy with."*
+5. They land on the review step for the paths you proposed. A path they **Deny** just leaves the list: don't suggest it again unless they ask.
 6. Call `search` on the service with `wait: 25` until your paths are listed. Then do what they asked.
 
 ## Later

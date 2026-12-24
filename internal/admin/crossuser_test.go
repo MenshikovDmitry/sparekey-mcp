@@ -50,7 +50,6 @@ func TestCrossUserAndSignedOut(t *testing.T) {
 		{"GET", "/api/services/{s}/probe-plan", ""},
 		{"POST", "/api/services/{s}/probe", `{}`},
 		{"POST", "/api/services/{s}/suggested/approve", `{"items":[]}`},
-		{"POST", "/api/services/{s}/declined/allow", `{}`},
 		{"GET", "/api/services/{s}/keys", ""},
 		{"POST", "/api/services/{s}/access", `{"keys":["{k}"]}`},
 		{"PUT", "/api/services/{s}/keys/{k}/rules", `[]`},

@@ -17,7 +17,7 @@ agent ──MCP──▶ sparekey ─▶ rules: method + path (+ query) allowed?
 | | OAuth sign-in | Agent key (`kh_...`) |
 |---|---|---|
 | For | claude.ai, Claude Desktop and mobile, ChatGPT | Claude Code, Codex, Cursor, scripts, CI |
-| Setup | paste MCP URL, sign in, pick services | **Access** > create key > env variable |
+| Setup | paste MCP URL, sign in, pick services | **Access** > **New key** > env variable |
 | Needs | public https + single sign-on | nothing |
 
 - The agent only ever holds a sparekey credential. Leaked? Revoke it under **Access**.
@@ -49,8 +49,8 @@ Nobody reads a stored token back, you included. You can only replace it.
 
 | tool | proposes | you |
 |---|---|---|
-| `suggest_service` | a whole API: URL, auth, endpoints | paste the secret, **Save and check** |
-| `suggest_paths` | endpoints not yet allowed | **Allow** / **Ask** / **Decline** / **Ignore** under **Suggested endpoints** |
+| `suggest_service` | a whole API: URL, auth, endpoints | paste the secret, **Save and check**, review the paths |
+| `suggest_paths` | endpoints not yet allowed | **Allow** / **Ask** / **Deny** on the review step |
 | a denied call | shows as "tried" in the rules tree | allow with one click |
 
 Each proposal can carry a **purpose**: what the agent needs it for, in plain words. You read it while reviewing; an allowed path keeps it on its rule (hover **ⓘ** in Rules, **✎** to edit).

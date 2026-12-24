@@ -134,12 +134,6 @@ func (e *Engine) Suggest(ctx context.Context, agent string, in SuggestInput) (*S
 	res := &SuggestResult{Service: svc.Name}
 	var ok []store.Suggested
 	seen := map[string]bool{}
-	declined := map[string]bool{}
-	if dl, err := e.S.DeclinedList(svc.ID); err == nil {
-		for _, x := range dl {
-			declined[x.Method+" "+x.Path] = true
-		}
-	}
 	for _, x := range in.Paths {
 		m, err := rules.NormMethod(x.Method)
 		if err != nil {
@@ -184,10 +178,6 @@ func (e *Engine) Suggest(ctx context.Context, agent string, in SuggestInput) (*S
 			res.Skipped = append(res.Skipped, SuggestSkip{m, p, why})
 			continue
 		}
-		if declined[m+" "+p] {
-			res.Skipped = append(res.Skipped, SuggestSkip{m, p, "the user declined this recently; if you really need it, ask them: they can press Allow again under Declined recently on the service's page"})
-			continue
-		}
 		ok = append(ok, store.Suggested{Method: m, Path: p, Note: CleanPathNote(x.Note), Purpose: cleanNote(x.Purpose)})
 	}
 	added, full, err := e.S.AddSuggested(svc.ID, agent, KeyID(ctx), ok)
@@ -214,9 +204,10 @@ func (e *Engine) Suggest(ctx context.Context, agent string, in SuggestInput) (*S
 		e.S.AddAudit(a)
 		return res, nil
 	}
-	res.Message = "Suggestions are not permissions. The user allows or declines each path in the sparekey UI. search shows what is still pending_user_review and what was declined_by_user; search with wait=25 waits for the review. Do not call a path until search lists it."
+	const rest = "search shows what is still pending_user_review; search with wait=25 waits for the review. A path the user denies just leaves the list: don't suggest it again unless they ask. Do not call a path until search lists it."
+	res.Message = "Suggestions are not permissions. The user picks Allow, Ask or Deny for each path in the sparekey UI. " + rest
 	if res.Pending > 0 {
-		res.Message = "Suggestions are not permissions. Send the user review_url: they allow or decline each path there (writes are allowed as ask: each call then needs their OK). " + strings.TrimPrefix(res.Message, "Suggestions are not permissions. The user allows or declines each path in the sparekey UI. ")
+		res.Message = "Suggestions are not permissions. Send the user review_url: there they pick Allow, Ask (each call waits for their OK; preset for changes) or Deny for each path. " + rest
 	}
 	first := ""
 	if len(ok) > 0 {
@@ -307,8 +298,6 @@ func (e *Engine) SuggestService(ctx context.Context, agent string, in ServiceSug
 		switch st {
 		case "pending":
 			res.Message = "Still waiting for the user's review. Show the user review_url (if given)."
-		case "declined":
-			res.Message = "The user declined a service with this name recently. If you really need it, ask them: they can press Review again next to it on the Services page."
 		default:
 			return nil, &Denied{fmt.Sprintf("no proposal named %q; to propose one, give base_url too", name)}
 		}
@@ -367,12 +356,10 @@ func (e *Engine) SuggestService(ctx context.Context, agent string, in ServiceSug
 	case "added":
 		res.Status, res.Paths = "pending", len(x.Paths)
 		e.notify(owner, Note{Kind: "suggestion", Title: agent + " proposes a new service", Body: name + " at " + base, Tag: "sugsvc-" + name, URL: "/#/proposal/" + x.ID})
-		res.Message = "Proposed; nothing exists yet. Send the user review_url and say where to get the key (your key_help): on that page they paste it and press Save and check. Next they press Allow or Ask on each of your paths (Ask: each call waits for their OK; it is the suggested choice for POST, PUT, PATCH, DELETE). Then call suggest_service with just the name and wait=25 until status is created."
+		res.Message = "Proposed; nothing exists yet. Send the user review_url and say where to get the key (your key_help): on that page they paste it and press Save and check, then approve the paths (Allow, Ask or Deny each; Ask means each call waits for their OK). Then call suggest_service with just the name and wait=25 until status is created."
 
 	case "pending":
 		res.Message = "A proposal with this name is already waiting for the user's review; it was left as it was. Show the user review_url (if given)."
-	case "declined":
-		res.Message = "The user declined a service with this name recently. If you really need it, ask them: they can press Review again next to it on the Services page."
 	case "full":
 		res.Message = fmt.Sprintf("The user has %d proposed services waiting for review; ask them to review those first.", store.MaxSuggestedServices)
 	}
