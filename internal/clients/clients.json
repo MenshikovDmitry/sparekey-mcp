@@ -1,5 +1,5 @@
 {
-  "checked": "2026-12-16",
+  "checked": "2026-12-24",
   "clients": [
     {
       "id": "claude-ai",
@@ -9,7 +9,7 @@
       "where": "claude.ai, Claude Desktop and the Claude mobile apps",
       "intro": "Claude connects from Anthropic's cloud, so sparekey must be on a public https URL.",
       "snippets": [
-        {"auth": "oauth", "text": "In claude.ai or Claude Desktop open **Customize > Connectors > Add custom connector**. Name it `sparekey`, paste this URL, click **Connect**, sign in to sparekey and approve.", "lang": "", "code": "{{URL}}"}
+        {"auth": "oauth", "text": "In claude.ai open **Customize > Connectors**, click **+ Add**, then **Add custom connector**. Paste this URL, choose **OAuth**, then sign in to sparekey and approve.", "lang": "", "code": "{{URL}}"}
       ],
       "notes": [
         "Mobile: add it on the web or in Claude Desktop first. It then shows in the iOS and Android apps.",
@@ -25,7 +25,7 @@
       "where": "ChatGPT on the web",
       "intro": "ChatGPT can't send an API key, so it signs in with OAuth. sparekey must be on a public https URL.",
       "snippets": [
-        {"auth": "oauth", "text": "Open **Plugins**, click **+**, then **Add custom MCP server**. Paste this URL, pick **OAuth**, create and install it, then sign in to sparekey and approve.", "lang": "", "code": "{{URL}}"}
+        {"auth": "oauth", "text": "On chatgpt.com open **Plugins**, click **+**, then **Add custom MCP server**. Paste this URL, choose **OAuth**, then sign in to sparekey and approve.", "lang": "", "code": "{{URL}}"}
       ],
       "notes": [
         "ChatGPT asks you to confirm each `http_write` call. `http_get` is marked read-only, so it doesn't.",

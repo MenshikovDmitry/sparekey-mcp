@@ -1,5 +1,6 @@
 """Browser test of the first run: the empty Services page, connecting an
-agent (New key on Access) and the one-Save key editor. Runs against
+agent (the agent key tile on Access, app sign-in off) and the one-Save key
+editor. access-test.py covers app sign-in on. Runs against
 testenv/uiserver (fake identity provider, dummy data); CI runs it on every
 push. Locally:
   go run ./testenv/uiserver &   # then
@@ -50,28 +51,55 @@ with sync_playwright() as p:
         ok(f"{name}: one primary button", pg.locator("main button.pri:visible").count() == 1)
         shot("1-empty")
 
-        # Connect an agent opens Access with the new-key form
+        # Connect an agent opens Access with the chooser open, no empty table
         pg.click("[data-tour=first-connect-agent]")
-        pg.wait_for_selector("form.newform:not([hidden])", timeout=5000)
+        pg.wait_for_selector("[data-tour=connect-chooser]", timeout=5000)
         ok(f"{name}: lands on Access", pg.url.endswith("#/access"), pg.url)
-        ok(f"{name}: name field focused", pg.evaluate("document.activeElement.getAttribute('aria-label')") == "Key name")
-        ok(f"{name}: empty list points to New key", "New key" in pg.inner_text("table.access tbody"))
-        shot("2-form")
+        ok(f"{name}: empty state shows the chooser, no table", pg.is_visible("[data-tour=tile-key]") and pg.is_hidden("table.access"))
+        ok(f"{name}: no + Connect while nothing is connected", pg.is_hidden("[data-tour=connect]"))
+        ok(f"{name}: sign-in tiles off, with one line why", pg.is_disabled("[data-tour=tile-claude]") and pg.is_disabled("[data-tour=tile-chatgpt]") and pg.is_disabled("[data-tour=tile-other]") and pg.is_visible(".signin-off"))
+        ok(f"{name}: old parts are gone", pg.locator("[data-tour=new-key], form.newform, details.appconnect").count() == 0)
+        shot("2-chooser")
 
-        # New key: the key, the client snippets, then the next step
+        # a coding tool chip goes to the key flow for that client
+        pg.click("[data-tour=chip-codex]")
+        pg.wait_for_selector(".keyform", timeout=5000)
+        ok(f"{name}: chip opens the key form for it", pg.input_value("select[aria-label=Client]") == "codex" and pg.input_value("input[aria-label='Key name']") == "codex-laptop")
+        pg.click("[data-tour=tile-key]")
+        ok(f"{name}: key tile opens the key form", pg.is_visible(".keyform") and pg.get_attribute("[data-tour=tile-key]", "aria-pressed") == "true")
+        ok(f"{name}: name prefilled and focused", pg.input_value("input[aria-label='Key name']") == "claude-code-laptop" and pg.evaluate("document.activeElement.getAttribute('aria-label')") == "Key name", pg.input_value("input[aria-label='Key name']"))
         pg.fill("input[aria-label='Key name']", "first-run-key")
-        pg.click("form.newform button:has-text('Create key')")
+        shot("3-form")
+
+        # Create key: the key, the setup for that client only, then the next step
+        pg.click(".keyform button:has-text('Create key')")
         pg.wait_for_selector("[data-tour=key-reveal] [data-tour=next-step]", timeout=5000)
-        ok(f"{name}: key shown once", pg.input_value("input[aria-label='New agent key']").startswith("kh_"))
+        raw = pg.input_value("input[aria-label='New agent key']")
+        ok(f"{name}: key shown once", raw.startswith("kh_"))
+        snips = pg.inner_text("[data-tour=key-reveal] .connect")
+        ok(f"{name}: setup for the chosen client only", "Claude Code" in snips and "Codex" not in snips and "SPAREKEY_KEY" in snips and raw not in snips, snips[:200])
+        ok(f"{name}: address picker in the reveal", pg.locator("[data-tour=key-reveal] select[aria-label='Where the client reaches sparekey']").count() == 1)
         ok(f"{name}: next step prompt names suggest_service", "suggest_service" in pg.inner_text("[data-tour=next-step]"))
-        ok(f"{name}: form closes, New key comes back", pg.is_hidden("form.newform") and pg.is_visible("[data-tour=new-key]"))
-        shot("3-created")
+        ok(f"{name}: chooser folds, list shows the key", pg.is_hidden("[data-tour=connect-chooser]") and pg.is_visible("table.access tr:has-text('first-run-key')"))
+        ok(f"{name}: new row highlighted", pg.locator("table.access tr.fresh").count() == 1)
+        ok(f"{name}: + Connect is back", pg.is_visible("[data-tour=connect]"))
+        shot("4-created")
+
+        # populated: the list first, + Connect opens and closes the chooser
+        pg.goto(B + "/#/services"); pg.wait_for_selector("h2:has-text('Services')"); pg.goto(B + "/#/access")
+        pg.wait_for_selector("table.access tr:has-text('first-run-key')", timeout=5000)
+        ok(f"{name}: populated page shows the list, chooser closed", pg.is_hidden("[data-tour=connect-chooser]") and pg.get_attribute("[data-tour=connect]", "aria-expanded") == "false")
+        pg.click("[data-tour=connect]")
+        ok(f"{name}: + Connect expands the chooser above the list", pg.is_visible("[data-tour=tile-key]") and pg.evaluate("document.querySelector('[data-tour=connect-chooser]').compareDocumentPosition(document.querySelector('table.access')) & 4") > 0)
+        shot("5-expanded")
+        pg.click("[data-tour=connect]")
+        ok(f"{name}: and collapses it", pg.is_hidden("[data-tour=connect-chooser]"))
 
         # Services now shows the next step instead of Connect an agent
         pg.goto(B + "/#/services")
         pg.wait_for_selector("[data-tour=first-run] [data-tour=next-step]", timeout=5000)
         ok(f"{name}: services shows the next step", pg.locator("[data-tour=first-connect-agent]").count() == 0)
-        shot("4-next")
+        shot("6-next")
 
         # Edit: one Save for name, read only and expiry; Revoke inside
         pg.goto(B + "/#/access")
@@ -85,7 +113,7 @@ with sync_playwright() as p:
         pg.fill(".editor input[aria-label=Name]", "first-run-renamed")
         ed.locator("label:has-text('Read only') input").check()
         pg.fill(".editor input[aria-label='Access expiry']", (datetime.date.today() + datetime.timedelta(days=3)).isoformat())
-        shot("5-edit")
+        shot("7-edit")
         ed.locator("button:has-text('Save')").click()
         pg.wait_for_selector(".editor", state="detached", timeout=5000)
         kk = [k for k in pg.request.get(B + "/api/keys").json() if not k.get("revoked")]
@@ -95,9 +123,10 @@ with sync_playwright() as p:
         row.locator("button:has-text('Edit')").click()
         pg.wait_for_selector(".editor button:has-text('Revoke')", timeout=5000)
         pg.locator(".editor button:has-text('Revoke')").click()
-        pg.wait_for_selector("text=Press New key", timeout=5000)
+        pg.wait_for_selector("[data-tour=connect-chooser]", timeout=5000)
         ok(f"{name}: Revoke from Edit", not [k for k in pg.request.get(B + "/api/keys").json() if not k.get("revoked")])
-        shot("6-revoked")
+        ok(f"{name}: empty again: chooser open, no table", pg.is_visible("[data-tour=tile-key]") and pg.is_hidden("table.access"))
+        shot("8-revoked")
         br.close()
 
     ok("no page errors", not errs, errs)

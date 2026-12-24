@@ -412,7 +412,7 @@ async function firstRun() {
     : h('div', { class: 'path main' },
       h('div', { class: 'path-h' }, h('h3', {}, 'Connect an agent'), h('span', { class: 'chip ok' }, 'recommended')),
       h('p', { class: 'mut' }, 'Your agent looks up the API and sets the service up for you. You only paste the API key and approve.'),
-      h('button', { class: 'pri', 'data-tour': 'first-connect-agent', onclick: () => location.hash = '#/access/new' }, 'Connect an agent'));
+      h('button', { class: 'pri', 'data-tour': 'first-connect-agent', onclick: () => location.hash = '#/access/connect' }, 'Connect an agent'));
   return h('div', { class: 'panel firstrun', 'data-tour': 'first-run' },
     h('h3', {}, 'Set up your first service'),
     h('div', { class: 'paths' }, agentPath,
@@ -826,7 +826,7 @@ function keyPanel(s) {
     const live = ks.filter((k) => !k.revoked);
     const apps = (await api('GET', '/api/grants').catch(() => [])).filter((g) => !g.services || g.services.includes(s.id));
     const appLine = apps.length ? h('p', { class: 'help' }, 'Connected apps that can use it: ', apps.map((g) => g.client_name + (g.read_only ? ' (read only)' : '')).join(', '), '. ', h('a', { href: '#/access' }, 'Edit on Access')) : null;
-    if (!live.length) return box.replaceChildren(...[appLine, h('p', { class: 'help' }, 'No agent keys yet. ', h('a', { href: '#/access' }, 'Create one on Access'))].filter(Boolean));
+    if (!live.length) return box.replaceChildren(...[appLine, h('p', { class: 'help' }, 'No agent keys yet. ', h('a', { href: '#/access/connect' }, 'Create one on Access'))].filter(Boolean));
     const byId = Object.fromEntries(keys.map((k) => [k.id, k]));
     if (ks.some((k) => k.rules.length)) panel.open = true;
     box.replaceChildren(...[appLine, h('p', { class: 'help' }, 'The service rules are the ceiling. A key without rules here gets everything they allow. Ask makes this key wait for your OK on each call.')].filter(Boolean),
@@ -1425,50 +1425,169 @@ function appIcon(app, name) {
   return h('span', { class: 'appicon letter' + (app ? ' ' + app : ''), 'aria-hidden': 'true' }, letter);
 }
 
+// One "+ Connect" opens a chooser above the list: three apps that sign in
+// with OAuth, an agent key for anything else, and chips for coding tools.
+// With nothing connected yet the chooser is simply open.
+const SIGNIN_APPS = [
+  { id: 'claude', name: 'Claude', icon: 'claude', open: ['https://claude.ai/customize/connectors', 'Open Claude connectors'],
+    steps: ['Press + Add, then Add custom connector.', 'Paste the URL.', 'Choose OAuth, then sign in and approve.'] },
+  { id: 'chatgpt', name: 'ChatGPT', open: ['https://chatgpt.com/plugins', 'Open ChatGPT plugins'],
+    steps: ['On chatgpt.com open Plugins, press +, then Add custom MCP server.', 'Paste the URL.', 'Choose OAuth, then sign in and approve.'] },
+  { id: 'other', name: 'Other app', who: 'your app', line: 'Add a remote MCP server with this URL and choose OAuth.' },
+];
+const clean = (t) => (t || '').replaceAll('`', '').replaceAll('**', '');
+const copyBtn = (text, label = 'Copy') => h('button', { class: 'sm', onclick: () => { navigator.clipboard?.writeText(text); toast('Copied'); } }, label);
+
+// Why apps can't sign in here, or '' when they can.
+async function signInBlock() {
+  if (!me?.oauth) return 'App sign-in is off on this server. An agent key still works.';
+  const o = await api('GET', '/api/oauth').catch(() => null);
+  if (o?.paused) return 'New app sign-ins are paused. An agent key still works.';
+  return '';
+}
+const publicHttps = (u) => /^https:\/\//.test(u) && !/^https:\/\/(localhost|127\.|\[::1\])/.test(u);
+
+let clientList, signInTimer;
 async function viewAccess() {
-  const name = h('input', { id: 'nk-name', placeholder: 'e.g. claude-code-laptop', 'aria-label': 'Key name', maxlength: 60 });
-  const newExp = h('input', { id: 'nk-exp', type: 'date', 'aria-label': 'Key expires on (optional)', min: dateValue(Date.now()) });
+  clientList = clientList || await api('GET', '/api/clients');
+  // block: no app can sign in here. hostedOff: claude.ai and ChatGPT can't
+  // reach this address (they connect from the cloud); local apps still can.
+  const block = await signInBlock();
+  const appUrl = me?.mcp_url || '';
+  const hostedOff = block || (publicHttps(appUrl) ? '' : 'Claude and ChatGPT need sparekey on a public https address.');
+  const coding = clientList.clients.filter((c) => c.kind === 'local' && c.panel !== false && c.auth.includes('oauth'));
+  const keyClients = clientList.clients.filter((c) => c.panel !== false && c.auth.includes('key'));
+  let rows = [], grantIds = [], editing = null, open = /^#\/access\/(connect|new)$/.test(location.hash), cur = null;
+  if (open) { history.replaceState(null, '', '#/access'); lastHash = '#/access'; }
+
   const shown = h('div');
   const body = h('tbody');
   const signin = h('div');
-  let editing = null; // id of the row whose editor is open
-  // "New key" opens the form; Services' "Connect an agent" lands here open.
-  const newBtn = h('button', { class: 'pri', 'data-tour': 'new-key', onclick: () => openForm(true) }, 'New key');
-  const form = h('form', { class: 'panel newform', hidden: true, onsubmit: (e) => { e.preventDefault(); create(); } },
-    h('h3', {}, 'New agent key'),
-    h('div', { class: 'grid' },
-      h('label', { for: 'nk-name' }, 'Name'), h('div', {}, name, h('div', { class: 'hint' }, 'One key per client and machine. It shows in the audit log.')),
-      h('label', { for: 'nk-exp' }, 'Expires'), h('div', {}, newExp, h('div', { class: 'hint' }, 'Optional. The key stops working after this day.'))),
-    h('div', { class: 'row' }, h('button', { class: 'pri', type: 'submit' }, 'Create key'), h('button', { class: 'ghost', type: 'button', onclick: () => openForm(false) }, 'Cancel')));
-  const openForm = (on) => {
-    form.hidden = !on; newBtn.hidden = on;
-    if (on) { shown.replaceChildren(); name.focus(); }
+  const table = h('div', { class: 'panel scroll' }, stack(h('table', { class: 'access' }, h('thead', {}, h('tr', {}, ...['Name', 'Kind', 'Can use', 'Last used', 'Expires', ''].map((x) => h('th', {}, x)))), body)));
+  const connectBtn = h('button', { class: 'pri', 'data-tour': 'connect', 'aria-controls': 'chooser', onclick: () => setOpen(!open) }, '+ Connect');
+  const panel = h('div', { id: 'cpanel', class: 'cpanel connect', hidden: true });
+  const why = h('p', { class: 'mut signin-off' }, hostedOff);
+  const tiles = h('div', { class: 'tiles', role: 'group', 'aria-label': 'Connect' });
+  const chips = h('div', { class: 'chips coding' });
+  const chooser = h('div', { id: 'chooser', class: 'panel chooser', 'data-tour': 'connect-chooser' }, tiles, hostedOff ? why : null, chips, panel);
+
+  const setOpen = (on) => {
+    open = on || !rows.length;
+    chooser.hidden = !open;
+    connectBtn.hidden = !rows.length;
+    connectBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (!open) pick(null);
   };
-  const create = async () => {
-    let k;
-    try { k = await api('POST', '/api/keys', { name: name.value, expires: endOfDay(newExp.value) }); } catch (e) { return toast(e.message, 5000); }
-    const code = h('input', { value: k.key, readonly: true, class: 'mono', 'aria-label': 'New agent key' });
-    shown.replaceChildren(h('div', { class: 'panel newkey', 'data-tour': 'key-reveal' }, h('h3', {}, 'Copy this key now. It is not shown again.'), code,
-      h('div', { class: 'row' }, h('button', { class: 'pri', onclick: () => { navigator.clipboard?.writeText(k.key); toast('Copied'); } }, 'Copy'),
-        h('button', { onclick: () => { navigator.clipboard?.writeText(`export SPAREKEY_KEY='${k.key}'`); toast('Copied'); } }, 'Copy as export line'),
-        h('span', { class: 'mut' }, 'Put it in SPAREKEY_KEY where the client runs; the snippets below read it from there.')),
-      h('h3', {}, 'Connect a client'), await connectPanel(k),
-      askAgent()));
-    name.value = ''; newExp.value = ''; openForm(false); load();
+  // One panel at a time; pressing the open tile again closes it.
+  const pick = (c) => {
+    clearInterval(signInTimer);
+    cur = c && cur?.id === c.id ? null : c;
+    for (const b of chooser.querySelectorAll('[data-pick]')) b.setAttribute('aria-pressed', cur && b.dataset.pick === cur.id ? 'true' : 'false');
+    panel.hidden = !cur;
+    panel.replaceChildren(...(cur ? cur.draw() : []));
   };
+
+  const urlRow = (u) => h('div', { class: 'row url' }, h('input', { class: 'mono', value: u, readonly: true, 'aria-label': 'MCP server URL' }), copyBtn(u));
+  const waitLine = (who) => h('p', { class: 'wait', 'aria-live': 'polite' }, h('span', { class: 'pulse', 'aria-hidden': 'true' }), `Waiting for ${who} to sign in…`);
+  // Polls the connected apps while a sign-in panel is open; a new one ends it.
+  const watch = (who) => {
+    const known = new Set(grantIds);
+    clearInterval(signInTimer);
+    signInTimer = setInterval(async () => {
+      if (!panel.isConnected || panel.hidden) return clearInterval(signInTimer);
+      if (document.hidden) return;
+      const gs = await api('GET', '/api/grants').catch(() => null);
+      const g = gs?.find((x) => !known.has(x.id));
+      if (!g) return;
+      clearInterval(signInTimer);
+      done(`${APP_LABEL[g.app] || g.name || g.client_name || who} connected`, g.id);
+    }, 3000);
+  };
+  const done = async (title, id, extra) => {
+    shown.replaceChildren(h('div', { class: 'panel newkey', 'data-tour': extra ? 'key-reveal' : 'connected' }, h('h3', {}, title), ...(extra || []), askAgent()));
+    await load();
+    setOpen(false);
+    const tr = body.querySelector(`tr[data-id="${CSS.escape(id)}"]`);
+    if (tr) { tr.classList.add('fresh'); setTimeout(() => tr.classList.remove('fresh'), 2600); }
+    shown.scrollIntoView({ block: 'nearest' });
+  };
+
+  const appPanel = (a) => () => {
+    watch(a.who || a.name);
+    return [urlRow(appUrl),
+      a.open ? h('a', { class: 'btn', href: a.open[0], target: '_blank', rel: 'noopener noreferrer' }, a.open[1]) : null,
+      a.line ? h('p', { class: 'mut' }, a.line) : h('ol', { class: 'steps' }, ...a.steps.map((s) => h('li', {}, s))),
+      waitLine(a.who || a.name)].filter(Boolean);
+  };
+  const fill = (code, u) => code.split('{{URL}}').join(JSON.stringify(u).slice(1, -1));
+  // Coding tools sign in with OAuth from their own config; without app
+  // sign-in on the server the chip goes straight to the key flow.
+  const codingPanel = (c) => () => {
+    if (block) return keyForm(c);
+    const sn = c.snippets.find((x) => x.auth === 'oauth');
+    watch(c.name);
+    return [h('div', { class: 'snip-h' }, h('span', { class: 'mut' }, clean(sn.text)), copyBtn(fill(sn.code, appUrl))),
+      h('pre', { class: 'snip mono' }, fill(sn.code, appUrl)),
+      install(c, sn),
+      c.check ? h('p', { class: 'mut' }, 'Check: ', h('code', {}, c.check)) : null,
+      waitLine(c.name),
+      h('p', { class: 'mut' }, h('button', { class: 'link inline', onclick: () => { cur = null; pick({ id: 'key', draw: () => keyForm(c) }); } }, 'Use an agent key instead'))].filter(Boolean);
+  };
+  const install = (c, sn) => {
+    // only the OAuth config goes in a link, never a key
+    if (c.install !== 'cursor') return null;
+    let cfg; try { cfg = JSON.parse(fill(sn.code, appUrl)).mcpServers.sparekey; } catch { return null; }
+    const link = 'cursor://anysphere.cursor-deeplink/mcp/install?name=sparekey&config=' + encodeURIComponent(btoa(JSON.stringify(cfg)));
+    return h('p', { class: 'mut' }, h('a', { href: link }, `Add to ${c.name}`), ' opens it on this computer.');
+  };
+
+  // The key flow: pick the client, a name follows from it, optional expiry.
+  const keyForm = (pre) => {
+    const sel = h('select', { id: 'nk-for', 'aria-label': 'Client' }, ...keyClients.map((c) => h('option', { value: c.id, selected: pre && c.id === pre.id }, c.name)));
+    const taken = new Set(rows.filter((r) => r.kind === 'Agent key').map((r) => r.name));
+    const free = (n) => { let x = n, i = 2; while (taken.has(x)) x = `${n}-${i++}`; return x; };
+    const client = () => keyClients.find((c) => c.id === sel.value) || keyClients[0];
+    const name = h('input', { id: 'nk-name', value: free(client()?.key_name || 'my-agent'), 'aria-label': 'Key name', maxlength: 60 });
+    let typed = false;
+    name.addEventListener('input', () => { typed = true; });
+    sel.addEventListener('change', () => { if (!typed) name.value = free(client()?.key_name || 'my-agent'); });
+    const exp = h('input', { id: 'nk-exp', type: 'date', 'aria-label': 'Key expires on (optional)', min: dateValue(Date.now()) });
+    const go = h('button', { class: 'pri', type: 'submit' }, 'Create key');
+    const form = h('form', { class: 'keyform', onsubmit: async (e) => {
+      e.preventDefault(); go.disabled = true;
+      let k;
+      try { k = await api('POST', '/api/keys', { name: name.value, expires: endOfDay(exp.value) }); } catch (x) { go.disabled = false; return toast(x.message, 5000); }
+      done('Copy this key now. It is not shown again.', k.id, keyReveal(k, client()));
+    } },
+      h('div', { class: 'grid' },
+        h('label', { for: 'nk-for' }, 'For'), sel,
+        h('label', { for: 'nk-name' }, 'Name'), name,
+        h('label', { for: 'nk-exp' }, 'Expires'), h('div', {}, exp, h('span', { class: 'mut hint' }, ' optional'))),
+      h('div', { class: 'row' }, go));
+    setTimeout(() => name.focus());
+    return [form];
+  };
+
+  const tile = (id, label, draw, x = {}) => h('button', { class: 'tile' + (x.alt ? ' alt' : ''), 'data-pick': id, 'data-tour': 'tile-' + id, 'aria-pressed': 'false', 'aria-controls': 'cpanel',
+    disabled: !!x.off, title: x.off || null, onclick: () => pick({ id, draw }) }, x.icon ? h('img', { src: `icons/${x.icon}.svg`, alt: '', 'aria-hidden': 'true' }) : null, label);
+  tiles.replaceChildren(...SIGNIN_APPS.map((a) => tile(a.id, a.name, appPanel(a), { icon: a.icon, off: a.id === 'other' ? block : hostedOff })),
+    tile('key', 'Use an agent key', () => keyForm(), { alt: true }));
+  chips.replaceChildren(h('span', { class: 'mut' }, 'Coding tools'),
+    ...coding.map((c) => h('button', { class: 'chip', 'data-pick': c.id, 'data-tour': 'chip-' + c.id, 'aria-pressed': 'false', onclick: () => pick({ id: c.id, draw: codingPanel(c) }) }, c.name)));
+
   const load = async () => {
     const [ks, gs, all] = await Promise.all([api('GET', '/api/keys'), me?.oauth ? api('GET', '/api/grants') : [], api('GET', '/api/services')]);
+    grantIds = gs.map((g) => g.id);
     const svcName = Object.fromEntries(all.map((x) => [x.id, x.name]));
-    const chips = (allSvcs, ids, ro) => h('div', { class: 'chips' },
+    const chipsOf = (allSvcs, ids, ro) => h('div', { class: 'chips' },
       allSvcs ? h('span', { class: 'chip c' }, 'all services') : ids.length ? [...ids.slice(0, 3).map((id) => h('span', { class: 'chip c' }, svcName[id] || 'removed')), ids.length > 3 ? h('span', { class: 'chip' }, `+${ids.length - 3}`) : null] : h('span', { class: 'chip bad' }, 'no services'),
       ro ? h('span', { class: 'chip' }, 'read only') : h('span', { class: 'chip' }, 'full'));
     const closed = () => { editing = null; load(); };
-    const rows = [
+    rows = [
       ...ks.filter((k) => !k.revoked).map((k) => ({ id: k.id, kind: 'Agent key', name: k.name, rawName: k.name, icon: h('span', { class: 'appicon letter key', 'aria-hidden': 'true' }, '⚿'), title: 'key id ' + k.id,
         rename: (v) => api('PUT', `/api/keys/${k.id}/name`, { name: v }), all: k.all_services, services: k.services || [], read_only: k.read_only, used: k.last_used, created: k.created, expires: k.expires,
         setExpiry: (v) => api('PUT', `/api/keys/${k.id}/expiry`, { expires: v }),
         save: (v) => api('PUT', `/api/keys/${k.id}/services`, v),
-        connect: true,
         remove: async () => { if (confirm(`Revoke ${k.name}? Clients using it stop working at once.`)) { try { await api('DELETE', '/api/keys/' + k.id); toast('Revoked ' + k.name); closed(); } catch (e) { toast(e.message, 5000); } } }, removeLabel: 'Revoke' })),
       ...gs.map((g) => ({ id: g.id, kind: APP_LABEL[g.app] ? 'App · ' + APP_LABEL[g.app] : 'App', name: g.name || g.client_name || 'MCP client', rawName: g.name, defaultName: g.client_name || 'MCP client',
         icon: appIcon(g.app, g.client_name), title: `signed in as ${g.client_name || 'MCP client'}, ${fmtTime(g.created)}`,
@@ -1478,37 +1597,56 @@ async function viewAccess() {
         remove: async () => { if (confirm(`Disconnect ${g.name || g.client_name || 'this app'}? Its tokens stop working at once.`)) { try { await api('DELETE', '/api/grants/' + g.id); toast('Disconnected'); closed(); } catch (e) { toast(e.message, 5000); } } }, removeLabel: 'Disconnect' }))];
     const revoked = ks.filter((k) => k.revoked);
     body.replaceChildren(...rows.flatMap((r) => {
-      const open = editing === r.id;
-      const tr = h('tr', { class: open ? 'editing' : null },
+      const isOpen = editing === r.id;
+      const tr = h('tr', { class: isOpen ? 'editing' : null, 'data-id': r.id },
         h('td', { title: r.title }, h('span', { class: 'dot ' + (r.used && Date.now() - r.used < 86400e3 ? 'ok' : '') }), r.icon, h('b', {}, r.name)),
         h('td', { class: 'mut nw' }, r.kind),
-        h('td', {}, chips(r.all, r.services, r.read_only)),
+        h('td', {}, chipsOf(r.all, r.services, r.read_only)),
         h('td', { class: 'mut nw', title: r.used ? fmtTime(r.used) : '' }, ago(r.used)),
         h('td', { class: 'nw' }, expiryChip(r.expires) || h('span', { class: 'mut' }, 'never')),
-        h('td', { class: 'acts' },
-          h('button', { class: 'sm', 'aria-expanded': open ? 'true' : 'false', onclick: () => { editing = open ? null : r.id; load(); } }, 'Edit'),
-          r.connect ? h('button', { class: 'sm ghost', onclick: async (e) => { const row = e.target.closest('tr'); const x = h('tr', { class: 'edit' }, h('td', { colspan: 6 }, await connectPanel())); row.after(x); e.target.disabled = true; } }, 'Connect a client') : null));
-      if (!open) return [tr];
-      return [tr, h('tr', { class: 'edit' }, h('td', { colspan: 6 }, accessEdit(r, all, closed)))];
+        h('td', { class: 'acts' }, h('button', { class: 'sm', 'aria-expanded': isOpen ? 'true' : 'false', onclick: () => { editing = isOpen ? null : r.id; load(); } }, 'Edit')));
+      return isOpen ? [tr, h('tr', { class: 'edit' }, h('td', { colspan: 6 }, accessEdit(r, all, closed)))] : [tr];
     }));
-    if (!rows.length) body.replaceChildren(h('tr', {}, h('td', { colspan: 6, class: 'mut' }, me?.oauth ? 'Nothing can use your services yet. Press New key to connect an agent, or connect an app.' : 'Nothing can use your services yet. Press New key to connect an agent.')));
     if (revoked.length) body.append(h('tr', {}, h('td', { colspan: 6, class: 'dim', style: 'font-size:var(--fs-xs)' }, `Revoked: ${revoked.map((k) => k.name).join(', ')}`)));
+    // nothing connected yet: no empty table, the chooser stays open
+    table.hidden = !rows.length;
+    setOpen(open);
   };
-  const appUrl = me?.mcp_url || '';
-  $('#main').replaceChildren(...[
-    h('div', { class: 'head' }, h('h2', {}, 'Access'), h('span', { class: 'sp' }), newBtn),
-    h('p', { class: 'help' }, 'Agent keys (one per client and machine) and apps that signed in. Edit changes a name, its services or when access ends.'),
-    me?.oauth && appUrl ? h('details', { class: 'appconnect' }, h('summary', { class: 'mut' }, 'Connect an app'),
-      h('div', { class: 'row' }, h('input', { class: 'mono', value: appUrl, readonly: true, style: 'width:360px', 'aria-label': 'MCP server URL' }),
-        h('button', { class: 'sm', onclick: () => { navigator.clipboard?.writeText(appUrl); toast('Copied'); } }, 'Copy')),
-      h('p', { class: 'help' }, 'Give the app this URL. It opens a sign-in page here where you pick its services.')) : null,
-    form,
-    shown,
-    h('div', { class: 'panel scroll' }, stack(h('table', { class: 'access' }, h('thead', {}, h('tr', {}, ...['Name', 'Kind', 'Can use', 'Last used', 'Expires', ''].map((x) => h('th', {}, x)))), body))),
-    signin].filter(Boolean));
-  if (location.hash === '#/access/new') { history.replaceState(null, '', '#/access'); lastHash = '#/access'; openForm(true); }
+
+  $('#main').replaceChildren(
+    h('div', { class: 'head' }, h('h2', {}, 'Access'), h('span', { class: 'sp' }), connectBtn),
+    h('p', { class: 'help' }, 'Apps and agents that can use your services.'),
+    shown, chooser, table, signin);
   await load();
+  if (open && rows.length) chooser.scrollIntoView({ block: 'nearest' });
   if (me?.user?.role === 'admin') signin.replaceChildren(await appSignInPanel());
+}
+
+// The new key and the setup for the one client it is for. The raw key
+// never goes into a snippet; they read it from SPAREKEY_KEY.
+function keyReveal(k, c) {
+  const code = h('input', { value: k.key, readonly: true, class: 'mono', 'aria-label': 'New agent key' });
+  const pub = me?.mcp_url || '';
+  const addrs = [pub && ['Public address', pub], ['This computer (Docker port)', 'http://localhost:8080/mcp'], ['Same Docker network or cluster', 'http://sparekey:8080/mcp']].filter(Boolean);
+  const pickA = h('select', { 'aria-label': 'Where the client reaches sparekey' }, ...addrs.map(([t, u]) => h('option', { value: u }, `${t}: ${u}`)));
+  const url = h('input', { class: 'mono', value: addrs[0][1], 'aria-label': 'MCP URL' });
+  const setup = h('div', { class: 'connect' });
+  const draw = () => {
+    const sn = c?.snippets.find((x) => x.auth === 'key');
+    const fill = (s) => s.split('{{URL}}').join(JSON.stringify(url.value).slice(1, -1));
+    setup.replaceChildren(...(sn ? [
+      h('div', { class: 'snip-h' }, h('strong', {}, c.name), h('span', { class: 'mut' }, clean(sn.text)), copyBtn(fill(sn.code))),
+      h('pre', { class: 'snip mono' }, fill(sn.code)),
+      c.check ? h('p', { class: 'mut' }, 'Check: ', h('code', {}, c.check)) : null] : []).filter(Boolean));
+  };
+  pickA.addEventListener('change', () => { url.value = pickA.value; draw(); });
+  url.addEventListener('input', draw);
+  draw();
+  return [code,
+    h('div', { class: 'row' }, h('button', { class: 'pri', onclick: () => { navigator.clipboard?.writeText(k.key); toast('Copied'); } }, 'Copy'),
+      copyBtn(`export SPAREKEY_KEY='${k.key}'`, 'Copy as export line')),
+    h('div', { class: 'row addr' }, pickA, url),
+    setup];
 }
 
 // App sign-in (OAuth for MCP clients): read-only status from the server's
@@ -1533,60 +1671,6 @@ async function appSignInPanel() {
     h('label', {}, 'Emergency'), h('div', {}, h('button', { class: 'sm danger', onclick: kill }, 'Disconnect all apps'))),
     h('p', { class: 'help', style: 'margin-top:10px' }, 'To turn app sign-in off for good, set SPAREKEY_OAUTH=off and restart.'));
   return box;
-}
-
-// ---------- connect a client ----------
-// One panel for every client sparekey knows (internal/clients/clients.json).
-// fresh: the key just created; its raw value never goes into a snippet.
-let clientList;
-async function connectPanel(fresh) {
-  clientList = clientList || await api('GET', '/api/clients');
-  const pub = me?.mcp_url || '';
-  const addrs = [pub && ['Public address', pub], ['This computer (Docker port)', 'http://localhost:8080/mcp'], ['Same Docker network or cluster', 'http://sparekey:8080/mcp']].filter(Boolean);
-  const pick = h('select', { 'aria-label': 'Where the client reaches sparekey' }, ...addrs.map(([t, u]) => h('option', { value: u }, `${t}: ${u}`)));
-  const url = h('input', { class: 'mono', value: addrs[0][1], 'aria-label': 'MCP URL', style: 'flex:1;min-width:260px' });
-  pick.addEventListener('change', () => { url.value = pick.value; draw(); });
-  url.addEventListener('input', () => draw());
-  const tabs = h('div', { class: 'seg', role: 'tablist', 'aria-label': 'Client' });
-  const body = h('div', { role: 'tabpanel' });
-  const shown = clientList.clients.filter((c) => c.panel !== false && (!fresh || c.auth.includes('key')));
-  let cur = shown.find((c) => c.kind === 'local') || shown[0];
-  const hostedOK = () => me?.oauth && /^https:\/\//.test(url.value) && !/^https:\/\/(localhost|127\.|\[::1\])/.test(url.value);
-  const fill = (code) => code.split('{{URL}}').join(JSON.stringify(url.value).slice(1, -1));
-  const copyBtn = (text) => h('button', { class: 'sm', onclick: () => { navigator.clipboard?.writeText(text); toast('Copied'); } }, 'Copy');
-  const install = (c) => {
-    // only the OAuth config goes in a link, never a key
-    const sn = c.snippets.find((x) => x.auth === 'oauth');
-    if (c.install !== 'cursor' || !sn || !me?.oauth) return null;
-    let cfg; try { cfg = JSON.parse(fill(sn.code)).mcpServers.sparekey; } catch { return null; }
-    const link = 'cursor://anysphere.cursor-deeplink/mcp/install?name=sparekey&config=' + encodeURIComponent(btoa(JSON.stringify(cfg)));
-    return h('p', { class: 'mut' }, h('a', { href: link }, `Add to ${c.name}`), ' opens the app on this computer and adds sparekey with OAuth sign-in. No key goes in the link.');
-  };
-  const draw = () => {
-    tabs.replaceChildren(...shown.map((c) => {
-      const off = c.kind === 'hosted' && !hostedOK();
-      return h('button', { role: 'tab', 'aria-selected': c === cur ? 'true' : 'false', 'aria-pressed': c === cur ? 'true' : 'false', disabled: off,
-        title: off ? (me?.oauth ? 'Needs a public https address for sparekey' : 'Needs OAuth sign-in, which is not set up here') : null,
-        onclick: () => { cur = c; draw(); } }, c.name);
-    }));
-    if (cur.kind === 'hosted' && !hostedOK()) cur = shown.find((c) => c.kind === 'local');
-    const order = fresh ? ['key', 'oauth'] : ['oauth', 'key'];
-    const sns = [...cur.snippets].sort((a, b) => order.indexOf(a.auth) - order.indexOf(b.auth)).filter((x) => x.auth === 'key' || me?.oauth);
-    body.replaceChildren(...[
-      cur.where ? h('p', { class: 'mut' }, cur.where.replaceAll('`', '')) : null,
-      cur.intro ? h('p', { class: 'mut' }, cur.intro.replaceAll('`', '')) : null,
-      ...sns.map((x) => [h('div', { class: 'snip-h' }, h('strong', {}, x.auth === 'oauth' ? 'OAuth sign-in' : 'Agent key'), h('span', { class: 'mut' }, x.text.replaceAll('`', '').replaceAll('**', '')), copyBtn(fill(x.code))),
-        h('pre', { class: 'snip mono' }, fill(x.code))]).flat(),
-      cur.kind === 'local' ? install(cur) : null,
-      cur.check ? h('p', { class: 'mut' }, 'Check: ', h('code', {}, cur.check)) : null,
-      ...(cur.notes || []).map((n) => h('p', { class: 'mut' }, n.replaceAll('`', '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1'))),
-      !fresh && cur.key_name && cur.auth.includes('key') ? h('p', { class: 'mut' }, `For a key, name it after the client and machine, for example ${cur.key_name}.`) : null].filter(Boolean));
-  };
-  draw();
-  return h('div', { class: 'connect' },
-    h('div', { class: 'row' }, pick, url),
-    tabs, body,
-    h('p', { class: 'mut' }, 'Agents can read the same instructions at /setup on the MCP address. Every client: docs/quickstart.md in the sparekey repository.'));
 }
 
 // ---------- users (admins only) ----------

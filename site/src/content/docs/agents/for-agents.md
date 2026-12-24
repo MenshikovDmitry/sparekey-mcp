@@ -21,7 +21,7 @@ They still can add services and rules by hand if they want to. It's just never y
 
 - Ask: *"What's the address of your sparekey, the page you sign in at?"*
 - Fetch `<that address>/setup.json`. Its `mcp_url` is what you connect to.
-- No `setup.json`? Ask them to open **Access > Connect a client** in sparekey and send you the MCP URL shown there. It is not a secret.
+- No `setup.json`? Ask them to open **Access > + Connect** in sparekey, pick an app, and send you the MCP URL shown there. It is not a secret.
 - They sign in with the account whoever installed sparekey gave them. Never ask for that password.
 - `auth.oauth: false` means apps can't sign in yet: only agent keys work. If you run in claude.ai, ChatGPT or a phone app, tell them whoever runs sparekey has to turn on app sign-in ([Connect Claude](../claude/)). A local agent (Claude Code, Codex, Cursor) can use an agent key now.
 - No sparekey at all? Someone has to run it first: [Quick start](../../start/quick-start/).

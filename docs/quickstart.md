@@ -1,7 +1,7 @@
 ---
 title: sparekey quick start
 description: Connect an MCP client to sparekey with OAuth or an agent key. For people, and for agents setting themselves up.
-last_checked: 2026-12-16
+last_checked: 2026-12-24
 ---
 
 <!-- Generated from internal/clients/clients.json and quickstart.md.tmpl. Edit those, then run: go generate ./internal/clients -->
@@ -81,7 +81,7 @@ Don't put the key in a config file you commit, in a chat, or in an install link.
 
 ## Clients
 
-Each section shows OAuth first, then the agent key. Checked against each client's docs on 2026-12-16.
+Each section shows OAuth first, then the agent key. Checked against each client's docs on 2026-12-24.
 
 ### claude.ai
 
@@ -89,7 +89,7 @@ claude.ai, Claude Desktop and the Claude mobile apps.
 
 Claude connects from Anthropic's cloud, so sparekey must be on a public https URL.
 
-**OAuth.** In claude.ai or Claude Desktop open **Customize > Connectors > Add custom connector**. Name it `sparekey`, paste this URL, click **Connect**, sign in to sparekey and approve.
+**OAuth.** In claude.ai open **Customize > Connectors**, click **+ Add**, then **Add custom connector**. Paste this URL, choose **OAuth**, then sign in to sparekey and approve.
 
 ```
 https://sparekey.example.com/mcp
@@ -106,7 +106,7 @@ ChatGPT on the web.
 
 ChatGPT can't send an API key, so it signs in with OAuth. sparekey must be on a public https URL.
 
-**OAuth.** Open **Plugins**, click **+**, then **Add custom MCP server**. Paste this URL, pick **OAuth**, create and install it, then sign in to sparekey and approve.
+**OAuth.** On chatgpt.com open **Plugins**, click **+**, then **Add custom MCP server**. Paste this URL, choose **OAuth**, then sign in to sparekey and approve.
 
 ```
 https://sparekey.example.com/mcp

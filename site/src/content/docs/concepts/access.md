@@ -5,7 +5,7 @@ description: Rename agent keys and connected apps, and set when credentials and 
 
 ## Keys and apps
 
-**Access** lists every agent key and connected app.
+**Access** lists every agent key and connected app. **+ Connect** adds one: Claude, ChatGPT or another app signs in (OAuth), or you make an agent key. With nothing connected yet, those choices show right away.
 
 - Each sign-in is its own row: three Claudes = three apps, each with its own services and expiry.
 - **Edit**: name, services, read only and expiry, saved with one **Save**. **Revoke** (an app: **Disconnect**) is in there too.
@@ -28,7 +28,7 @@ Optional, off by default. Pick a day; access ends at the end of it (your time zo
 | what | where | when it ends |
 |---|---|---|
 | a service's credential | service page → **Credential and connection** | sparekey stops using it; calls fail with a clear error |
-| an agent key | **New key** or **Access → Edit** | the key is refused (401) |
+| an agent key | **+ Connect → Use an agent key** or **Access → Edit** | the key is refused (401) |
 | a connected app | **Access → Edit** | its tokens are refused; it can't refresh |
 
 - A chip warns 7 days ahead.

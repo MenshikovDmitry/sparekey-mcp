@@ -40,7 +40,7 @@ Or a tunnel (Cloudflare Tunnel, Tailscale Funnel) to `http://localhost:8080`.
 
 All settings: [README](https://github.com/MenshikovDmitry/sparekey-mcp#reference), under "Users, single sign-on and OAuth".
 
-The MCP URL is then `https://mcp.example.com/mcp`. sparekey also shows it under **Access > Connect a client**.
+The MCP URL is then `https://mcp.example.com/mcp`. sparekey also shows it under **Access > + Connect > Claude**, with an **Open Claude connectors** button.
 
 ## Add it
 

@@ -95,7 +95,7 @@ with sync_playwright() as p:
         pg.wait_for_selector("tr:has-text('friend@example.com') td.ok")
         # disconnect the OAuth client
         pg.goto(B + "/#/apps"); pg.click("table.access button:has-text('Edit')"); pg.click(".editor button:has-text('Disconnect')")
-        pg.wait_for_selector("text=Nothing can use your services yet.")
+        pg.wait_for_selector("[data-tour=connect-chooser]")
         ok("disconnect works", True)
 
     ok("no page errors", not errs, errs)
