@@ -28,9 +28,9 @@ jobs:
       - name: build
         run: CGO_ENABLED=0 go build -trimpath -o sparekey-mcp ./cmd/sparekey-mcp
   ui:
-    # Browser tests of the admin UI (testenv/ui/users-test.py, review-test.py) against a
-    # local server with a fake identity provider; screenshots are kept as
-    # an artifact.
+    # Browser tests of the admin UI (testenv/ui/users-test.py,
+    # first-run-test.py, review-test.py) against a local server with a fake
+    # identity provider; screenshots are kept as an artifact.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -42,12 +42,13 @@ jobs:
         with:
           python-version: '3.13'
       - run: pip install playwright==1.66.1 && python -m playwright install --with-deps chromium
-      - name: users page
+      - name: users page and first run
         run: |
           go build -o /tmp/uiserver ./testenv/uiserver
           /tmp/uiserver -addr 127.0.0.1:18081 &
           for i in $(seq 30); do curl -sf http://127.0.0.1:18081/healthz && break; sleep 1; done
           python testenv/ui/users-test.py http://127.0.0.1:18081 ui-out
+          python testenv/ui/first-run-test.py http://127.0.0.1:18081 ui-out
       - name: review step
         run: |
           /tmp/uiserver -addr 127.0.0.1:18082 &

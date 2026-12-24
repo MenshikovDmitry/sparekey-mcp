@@ -73,8 +73,8 @@ docker run -d --name sparekey \
 ```
 
 1. Open **http://localhost:8081** and log in as `admin`.
-2. **Connect your agent.** Under **Access**, create an agent key and follow **Connect a client** (Claude Code, Codex, Cursor, VS Code…). Cloud apps like claude.ai and ChatGPT sign in with OAuth instead; see [docs/quickstart.md](docs/quickstart.md).
-3. **Let it add services.** Ask the agent to work with an API, for example "set up my Gitea". It proposes the service, filled in from the API's docs; you review it, paste the secret and click **Save and check**, then **Approve as suggested** on the endpoints it listed (reads allowed, changes ask you each time), or **Save and check** to go through them first. (You can also add a service yourself under **Services**.)
+2. **Connect your agent.** On the empty **Services** page press **Connect an agent** (or **Access** > **New key**) and follow **Connect a client** (Claude Code, Codex, Cursor, VS Code…). Cloud apps like claude.ai and ChatGPT sign in with OAuth instead; see [docs/quickstart.md](docs/quickstart.md).
+3. **Let it add services.** Ask the agent to work with an API, for example "set up my Gitea". It proposes the service, filled in from the API's docs; you paste the secret and click **Save and check**, then choose Allow, Ask or Deny for each endpoint it listed (reads start on Allow, changes on Ask) and press **Approve as suggested**. (You can also add a service yourself under **Services**.)
 
 **Back up the master key.** Without it the stored tokens can't be decrypted.
 

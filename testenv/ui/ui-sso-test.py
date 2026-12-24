@@ -93,8 +93,8 @@ with sync_playwright() as p:
         row.locator("button:has-text('Enable')").click()
         pg.wait_for_selector("tr:has-text('friend@example.com') td.ok")
         # disconnect the OAuth client
-        pg.goto(B + "/#/apps"); pg.click("button:has-text('Disconnect')")
-        pg.wait_for_selector("text=No apps connected yet.")
+        pg.goto(B + "/#/apps"); pg.click("table.access button:has-text('Edit')"); pg.click(".editor button:has-text('Disconnect')")
+        pg.wait_for_selector("text=Nothing can use your services yet.")
         ok("disconnect works", True)
 
     ok("no page errors", not errs, errs)

@@ -388,11 +388,46 @@ async function viewServices() {
           s.ops_count ? h('span', { class: 'chip c' }, `${s.ops_count} ops`) : null,
           u?.calls ? h('span', { class: 'chip' }, `${fmtN(u.calls)} calls / 7d`) : null)));
   };
+  const props = await proposalsPanel();
+  // First run: no services and nothing proposed yet. One calm card with two
+  // ways in; connecting an agent comes first because the agent does the setup.
+  const first = !svcs.length && !props;
   $('#main').replaceChildren(...[
-    await proposalsPanel(),
-    h('div', { class: 'head' }, h('h2', {}, 'Services'), h('span', { class: 'sp' }), h('button', { class: 'pri', onclick: () => location.hash = '#/service/new' }, '+ Add service')),
-    svcs.length ? null : h('p', { class: 'mut' }, 'No services yet. Add one: base URL, credential, then approve what the agent may call.'),
-    h('div', { class: 'cards' }, ...svcs.map(card), svcs.length ? null : h('a', { class: 'card add', href: '#/service/new' }, '+ Add a service'))].filter(Boolean));
+    props,
+    h('div', { class: 'head' }, h('h2', {}, 'Services'), h('span', { class: 'sp' }),
+      first ? null : h('button', { class: 'pri', 'data-tour': 'add-service', onclick: () => location.hash = '#/service/new' }, '+ Add service')),
+    first ? await firstRun() : null,
+    svcs.length ? h('div', { class: 'cards' }, ...svcs.map(card)) : null].filter(Boolean));
+}
+
+// The first-run card. Before any key or app exists it offers "Connect an
+// agent"; once one does, the next step is asking that agent for a service.
+async function firstRun() {
+  const [ks, gs] = await Promise.all([api('GET', '/api/keys').catch(() => []), me?.oauth ? api('GET', '/api/grants').catch(() => []) : []]);
+  const agents = ks.filter((k) => !k.revoked).length + gs.length;
+  const agentPath = agents
+    ? h('div', { class: 'path main' }, askAgent())
+    : h('div', { class: 'path main' },
+      h('div', { class: 'path-h' }, h('h3', {}, 'Connect an agent'), h('span', { class: 'chip ok' }, 'recommended')),
+      h('p', { class: 'mut' }, 'Your agent looks up the API and sets the service up for you. You only paste the API key and approve.'),
+      h('button', { class: 'pri', 'data-tour': 'first-connect-agent', onclick: () => location.hash = '#/access/new' }, 'Connect an agent'));
+  return h('div', { class: 'panel firstrun', 'data-tour': 'first-run' },
+    h('h3', {}, 'Set up your first service'),
+    h('div', { class: 'paths' }, agentPath,
+      h('div', { class: 'path' },
+        h('h3', {}, 'Add a service yourself'),
+        h('p', { class: 'mut' }, 'Enter the base URL and key, then choose what agents may call.'),
+        h('button', { 'data-tour': 'first-add-service', onclick: () => location.hash = '#/service/new' }, 'Add a service'))));
+}
+
+// The step after connecting an agent: a short prompt to paste into it.
+const AGENT_PROMPT = 'Using sparekey, add <the API you want> with suggest_service: look up its docs, propose the endpoints you need with a note on each, and send me the review link.';
+function askAgent() {
+  return h('div', { class: 'askagent', 'data-tour': 'next-step' },
+    h('div', { class: 'path-h' }, h('h3', {}, 'Next: ask your agent to add a service')),
+    h('p', { class: 'mut' }, 'Paste this into your agent and name the API. It sends you a link where you paste the key and approve.'),
+    h('div', { class: 'prompt' }, h('p', { class: 'mono', 'aria-label': 'Prompt for your agent' }, AGENT_PROMPT),
+      h('button', { class: 'sm', onclick: () => { navigator.clipboard?.writeText(AGENT_PROMPT); toast('Copied'); } }, 'Copy')));
 }
 
 // Services an agent proposed. Nothing exists until the user creates it:
@@ -1337,23 +1372,45 @@ function rulesPanel(tree) {
 
 // ---------- access: agent keys and connected apps ----------
 // Both are "something that can call your services", so they share one list
-// and one access editor: all services or some, and read only.
-function accessEditor(cur, all, saveTo, done) {
-  const allBox = h('input', { type: 'checkbox', checked: cur.all });
-  const roBox = h('input', { type: 'checkbox', checked: !!cur.read_only });
-  const boxes = all.map((x) => h('input', { type: 'checkbox', value: x.id, checked: cur.all || cur.services.includes(x.id) }));
+// and one editor: name, services (all or some, read only) and expiry, saved
+// together. Only the parts that changed are sent, so a rename alone never
+// asks for a passkey. Revoke sits here too, away from the list.
+function accessEdit(r, all, done) {
+  const name = h('input', { value: r.rawName, placeholder: r.defaultName || 'name', maxlength: 60, 'aria-label': 'Name' });
+  const allBox = h('input', { type: 'checkbox', checked: r.all });
+  const roBox = h('input', { type: 'checkbox', checked: !!r.read_only });
+  const boxes = all.map((x) => h('input', { type: 'checkbox', value: x.id, checked: r.all || r.services.includes(x.id) }));
   const sync = () => boxes.forEach((b) => { b.disabled = allBox.checked; });
   allBox.addEventListener('change', sync); sync();
+  const exp = h('input', { type: 'date', value: dateValue(r.expires), 'aria-label': 'Access expiry', min: dateValue(Date.now()) });
+  const never = h('button', { class: 'sm ghost', title: 'Never expire', onclick: () => { exp.value = ''; } }, 'Never');
+  const saveBtn = h('button', { class: 'pri sm' }, 'Save');
   const save = async () => {
-    try { await saveTo({ all: allBox.checked, services: boxes.filter((b) => b.checked).map((b) => b.value), read_only: roBox.checked }); toast('Access saved'); done(true); }
-    catch (x) { toast(x.message, 5000); }
+    const nm = name.value.trim();
+    const acc = { all: allBox.checked, services: boxes.filter((b) => b.checked).map((b) => b.value), read_only: roBox.checked };
+    const before = r.all ? [] : [...r.services].sort(), after = acc.all ? [] : [...acc.services].sort();
+    const accChanged = acc.all !== r.all || acc.read_only !== !!r.read_only || before.join() !== after.join();
+    // An unchanged day keeps the exact time already stored.
+    const ex = exp.value === dateValue(r.expires) ? r.expires : endOfDay(exp.value);
+    saveBtn.disabled = true;
+    try {
+      if (nm !== (r.rawName || '')) await r.rename(nm);
+      if (accChanged) await r.save(acc);
+      if (ex !== r.expires) await r.setExpiry(ex);
+      toast('Saved'); done();
+    } catch (x) { toast(x.message, 5000); saveBtn.disabled = false; }
   };
-  return h('div', { class: 'editor' },
+  saveBtn.addEventListener('click', save);
+  name.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
+  return h('div', { class: 'editor', 'data-tour': 'access-edit' },
+    h('label', { class: 'field' }, h('span', { class: 'mut' }, 'Name'), name,
+      r.defaultName ? h('span', { class: 'mut hint' }, `Empty: the app's own name, ${r.defaultName}.`) : null),
     h('label', {}, allBox, ' All services, including new ones'),
     all.length ? h('div', { class: 'svcs' }, ...all.map((x, i) => h('label', {}, boxes[i], ' ' + x.name))) : h('span', { class: 'mut' }, 'No services yet.'),
     h('label', {}, roBox, ' Read only: GET and HEAD calls; the agent gets no write tools'),
-    h('div', { class: 'row', style: 'margin:0' }, h('button', { class: 'pri sm', onclick: save }, 'Save access'), h('button', { class: 'sm ghost', onclick: () => done(false) }, 'Cancel'),
-      h('span', { class: 'mut', style: 'font-size:var(--fs-xs)' }, 'Hidden services look unknown to the agent. Narrow one key further on a service page.')));
+    h('div', { class: 'row', style: 'margin:0' }, h('span', { class: 'mut' }, 'Access ends after'), exp, never),
+    h('div', { class: 'row actions', style: 'margin:0' }, saveBtn, h('button', { class: 'sm ghost', onclick: () => done() }, 'Cancel'),
+      h('span', { class: 'sp' }), h('button', { class: 'sm danger', onclick: r.remove }, r.removeLabel)));
 }
 
 // An app's icon: a CC0 brand mark when the client is a known one, otherwise
@@ -1366,36 +1423,36 @@ function appIcon(app, name) {
   return h('span', { class: 'appicon letter' + (app ? ' ' + app : ''), 'aria-hidden': 'true' }, letter);
 }
 
-// Rename a key or app in place: names show in the audit log, old rows included.
-function renameEditor(r, done) {
-  const inp = h('input', { value: r.rawName, placeholder: r.defaultName || 'name', maxlength: 60, 'aria-label': 'Name', style: 'width:240px' });
-  const save = async () => {
-    try { await r.rename(inp.value.trim()); toast('Renamed'); done(); } catch (e) { toast(e.message, 5000); }
-  };
-  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
-  return h('div', { class: 'row' }, h('span', { class: 'mut' }, 'Name'), inp, h('button', { class: 'sm', onclick: save }, 'Rename'),
-    r.defaultName ? h('span', { class: 'mut', style: 'font-size:var(--fs-xs)' }, `Leave empty for the app's own name, ${r.defaultName}.`) : null);
-}
-
 async function viewAccess() {
-  const name = h('input', { placeholder: 'e.g. claude-code-laptop', 'aria-label': 'Key name', style: 'width:260px' });
-  const newExp = h('input', { type: 'date', 'aria-label': 'Key expires on (optional)', title: 'optional: the key stops working after this day', min: dateValue(Date.now()) });
+  const name = h('input', { id: 'nk-name', placeholder: 'e.g. claude-code-laptop', 'aria-label': 'Key name', maxlength: 60 });
+  const newExp = h('input', { id: 'nk-exp', type: 'date', 'aria-label': 'Key expires on (optional)', min: dateValue(Date.now()) });
   const shown = h('div');
   const body = h('tbody');
   const signin = h('div');
   let editing = null; // id of the row whose editor is open
-  // approve: "Approve as suggested" also allows the proposed paths, reads
-  // allowed and changes on ask, as Approve does on the review list.
-  const create = async (approve) => {
+  // "New key" opens the form; Services' "Connect an agent" lands here open.
+  const newBtn = h('button', { class: 'pri', 'data-tour': 'new-key', onclick: () => openForm(true) }, 'New key');
+  const form = h('form', { class: 'panel newform', hidden: true, onsubmit: (e) => { e.preventDefault(); create(); } },
+    h('h3', {}, 'New agent key'),
+    h('div', { class: 'grid' },
+      h('label', { for: 'nk-name' }, 'Name'), h('div', {}, name, h('div', { class: 'hint' }, 'One key per client and machine. It shows in the audit log.')),
+      h('label', { for: 'nk-exp' }, 'Expires'), h('div', {}, newExp, h('div', { class: 'hint' }, 'Optional. The key stops working after this day.'))),
+    h('div', { class: 'row' }, h('button', { class: 'pri', type: 'submit' }, 'Create key'), h('button', { class: 'ghost', type: 'button', onclick: () => openForm(false) }, 'Cancel')));
+  const openForm = (on) => {
+    form.hidden = !on; newBtn.hidden = on;
+    if (on) { shown.replaceChildren(); name.focus(); }
+  };
+  const create = async () => {
     let k;
     try { k = await api('POST', '/api/keys', { name: name.value, expires: endOfDay(newExp.value) }); } catch (e) { return toast(e.message, 5000); }
-    const code = h('input', { value: k.key, readonly: true, class: 'mono', style: 'width:100%', 'aria-label': 'New agent key' });
-    shown.replaceChildren(h('div', { class: 'panel newkey' }, h('h3', {}, 'Copy this key now. It is not shown again.'), code,
+    const code = h('input', { value: k.key, readonly: true, class: 'mono', 'aria-label': 'New agent key' });
+    shown.replaceChildren(h('div', { class: 'panel newkey', 'data-tour': 'key-reveal' }, h('h3', {}, 'Copy this key now. It is not shown again.'), code,
       h('div', { class: 'row' }, h('button', { class: 'pri', onclick: () => { navigator.clipboard?.writeText(k.key); toast('Copied'); } }, 'Copy'),
         h('button', { onclick: () => { navigator.clipboard?.writeText(`export SPAREKEY_KEY='${k.key}'`); toast('Copied'); } }, 'Copy as export line'),
         h('span', { class: 'mut' }, 'Put it in SPAREKEY_KEY where the client runs; the snippets below read it from there.')),
-      h('h3', {}, 'Connect a client'), await connectPanel(k)));
-    name.value = ''; newExp.value = ''; load();
+      h('h3', {}, 'Connect a client'), await connectPanel(k),
+      askAgent()));
+    name.value = ''; newExp.value = ''; openForm(false); load();
   };
   const load = async () => {
     const [ks, gs, all] = await Promise.all([api('GET', '/api/keys'), me?.oauth ? api('GET', '/api/grants') : [], api('GET', '/api/services')]);
@@ -1403,50 +1460,51 @@ async function viewAccess() {
     const chips = (allSvcs, ids, ro) => h('div', { class: 'chips' },
       allSvcs ? h('span', { class: 'chip c' }, 'all services') : ids.length ? [...ids.slice(0, 3).map((id) => h('span', { class: 'chip c' }, svcName[id] || 'removed')), ids.length > 3 ? h('span', { class: 'chip' }, `+${ids.length - 3}`) : null] : h('span', { class: 'chip bad' }, 'no services'),
       ro ? h('span', { class: 'chip' }, 'read only') : h('span', { class: 'chip' }, 'full'));
+    const closed = () => { editing = null; load(); };
     const rows = [
       ...ks.filter((k) => !k.revoked).map((k) => ({ id: k.id, kind: 'Agent key', name: k.name, rawName: k.name, icon: h('span', { class: 'appicon letter key', 'aria-hidden': 'true' }, '⚿'), title: 'key id ' + k.id,
         rename: (v) => api('PUT', `/api/keys/${k.id}/name`, { name: v }), all: k.all_services, services: k.services || [], read_only: k.read_only, used: k.last_used, created: k.created, expires: k.expires,
-        setExpiry: async (v) => { await api('PUT', `/api/keys/${k.id}/expiry`, { expires: v }); load(); },
+        setExpiry: (v) => api('PUT', `/api/keys/${k.id}/expiry`, { expires: v }),
         save: (v) => api('PUT', `/api/keys/${k.id}/services`, v),
         connect: true,
-        remove: async () => { if (confirm(`Revoke ${k.name}? Clients using it stop working at once.`)) { await api('DELETE', '/api/keys/' + k.id); load(); } }, removeLabel: 'Revoke' })),
+        remove: async () => { if (confirm(`Revoke ${k.name}? Clients using it stop working at once.`)) { try { await api('DELETE', '/api/keys/' + k.id); toast('Revoked ' + k.name); closed(); } catch (e) { toast(e.message, 5000); } } }, removeLabel: 'Revoke' })),
       ...gs.map((g) => ({ id: g.id, kind: APP_LABEL[g.app] ? 'App · ' + APP_LABEL[g.app] : 'App', name: g.name || g.client_name || 'MCP client', rawName: g.name, defaultName: g.client_name || 'MCP client',
         icon: appIcon(g.app, g.client_name), title: `signed in as ${g.client_name || 'MCP client'}, ${fmtTime(g.created)}`,
         rename: (v) => api('PUT', `/api/grants/${g.id}/name`, { name: v }), all: !g.services, services: g.services || [], read_only: g.read_only, used: g.last_used, created: g.created, expires: g.expires,
-        setExpiry: async (v) => { await api('PUT', `/api/grants/${g.id}/expiry`, { expires: v }); load(); },
+        setExpiry: (v) => api('PUT', `/api/grants/${g.id}/expiry`, { expires: v }),
         save: (v) => api('PUT', `/api/grants/${g.id}/access`, v),
-        remove: async () => { if (confirm(`Disconnect ${g.name || g.client_name || 'this app'}? Its tokens stop working at once.`)) { await api('DELETE', '/api/grants/' + g.id); load(); } }, removeLabel: 'Disconnect' }))];
+        remove: async () => { if (confirm(`Disconnect ${g.name || g.client_name || 'this app'}? Its tokens stop working at once.`)) { try { await api('DELETE', '/api/grants/' + g.id); toast('Disconnected'); closed(); } catch (e) { toast(e.message, 5000); } } }, removeLabel: 'Disconnect' }))];
     const revoked = ks.filter((k) => k.revoked);
     body.replaceChildren(...rows.flatMap((r) => {
-      const tr = h('tr', {},
+      const open = editing === r.id;
+      const tr = h('tr', { class: open ? 'editing' : null },
         h('td', { title: r.title }, h('span', { class: 'dot ' + (r.used && Date.now() - r.used < 86400e3 ? 'ok' : '') }), r.icon, h('b', {}, r.name)),
         h('td', { class: 'mut nw' }, r.kind),
         h('td', {}, chips(r.all, r.services, r.read_only)),
         h('td', { class: 'mut nw', title: r.used ? fmtTime(r.used) : '' }, ago(r.used)),
         h('td', { class: 'nw' }, expiryChip(r.expires) || h('span', { class: 'mut' }, 'never')),
         h('td', { class: 'acts' },
-          h('button', { class: 'sm', onclick: () => { editing = editing === r.id ? null : r.id; load(); } }, 'Edit'),
-          r.connect ? h('button', { class: 'sm ghost', onclick: async (e) => { const row = e.target.closest('tr'); const x = h('tr', { class: 'edit' }, h('td', { colspan: 6 }, await connectPanel())); row.after(x); e.target.disabled = true; } }, 'Connect a client') : null,
-          h('button', { class: 'sm danger', onclick: r.remove }, r.removeLabel)));
-      if (editing !== r.id) return [tr];
-      return [tr, h('tr', { class: 'edit' }, h('td', { colspan: 6 }, renameEditor(r, load), accessEditor(r, all, r.save, () => { editing = null; load(); }),
-        h('div', { class: 'row' }, h('span', { class: 'mut' }, 'Access ends after'), expiryEditor(r.expires, r.setExpiry, 'Access expiry'))))];
+          h('button', { class: 'sm', 'aria-expanded': open ? 'true' : 'false', onclick: () => { editing = open ? null : r.id; load(); } }, 'Edit'),
+          r.connect ? h('button', { class: 'sm ghost', onclick: async (e) => { const row = e.target.closest('tr'); const x = h('tr', { class: 'edit' }, h('td', { colspan: 6 }, await connectPanel())); row.after(x); e.target.disabled = true; } }, 'Connect a client') : null));
+      if (!open) return [tr];
+      return [tr, h('tr', { class: 'edit' }, h('td', { colspan: 6 }, accessEdit(r, all, closed)))];
     }));
-    if (!rows.length) body.replaceChildren(h('tr', {}, h('td', { colspan: 6, class: 'mut' }, 'Nothing can use your services yet. Create a key, or connect an app.')));
+    if (!rows.length) body.replaceChildren(h('tr', {}, h('td', { colspan: 6, class: 'mut' }, me?.oauth ? 'Nothing can use your services yet. Press New key to connect an agent, or connect an app.' : 'Nothing can use your services yet. Press New key to connect an agent.')));
     if (revoked.length) body.append(h('tr', {}, h('td', { colspan: 6, class: 'dim', style: 'font-size:var(--fs-xs)' }, `Revoked: ${revoked.map((k) => k.name).join(', ')}`)));
   };
   const appUrl = me?.mcp_url || '';
-  $('#main').replaceChildren(
-    h('div', { class: 'head' }, h('h2', {}, 'Access'), h('span', { class: 'sp' })),
-    h('p', { class: 'help' }, 'Who can call your services: agent keys (one per client and machine) and apps that signed in (claude.ai, ChatGPT). Edit renames one (the audit log follows) or sets when its access ends.'),
-    h('div', { class: 'row' }, name, h('label', { class: 'mut' }, 'expires ', newExp), h('button', { class: 'pri', onclick: create }, 'Create key'),
-      me?.oauth && appUrl ? h('details', {}, h('summary', { class: 'mut' }, 'Connect an app'),
-        h('div', { class: 'row' }, h('input', { class: 'mono', value: appUrl, readonly: true, style: 'width:360px', 'aria-label': 'MCP server URL' }),
-          h('button', { class: 'sm', onclick: () => { navigator.clipboard?.writeText(appUrl); toast('Copied'); } }, 'Copy')),
-        h('p', { class: 'help' }, 'Give the app this URL. It opens a sign-in page here where you pick its services.')) : null),
+  $('#main').replaceChildren(...[
+    h('div', { class: 'head' }, h('h2', {}, 'Access'), h('span', { class: 'sp' }), newBtn),
+    h('p', { class: 'help' }, 'Agent keys (one per client and machine) and apps that signed in. Edit changes a name, its services or when access ends.'),
+    me?.oauth && appUrl ? h('details', { class: 'appconnect' }, h('summary', { class: 'mut' }, 'Connect an app'),
+      h('div', { class: 'row' }, h('input', { class: 'mono', value: appUrl, readonly: true, style: 'width:360px', 'aria-label': 'MCP server URL' }),
+        h('button', { class: 'sm', onclick: () => { navigator.clipboard?.writeText(appUrl); toast('Copied'); } }, 'Copy')),
+      h('p', { class: 'help' }, 'Give the app this URL. It opens a sign-in page here where you pick its services.')) : null,
+    form,
     shown,
     h('div', { class: 'panel scroll' }, stack(h('table', { class: 'access' }, h('thead', {}, h('tr', {}, ...['Name', 'Kind', 'Can use', 'Last used', 'Expires', ''].map((x) => h('th', {}, x)))), body))),
-    signin);
+    signin].filter(Boolean));
+  if (location.hash === '#/access/new') { history.replaceState(null, '', '#/access'); lastHash = '#/access'; openForm(true); }
   await load();
   if (me?.user?.role === 'admin') signin.replaceChildren(await appSignInPanel());
 }
