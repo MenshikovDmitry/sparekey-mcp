@@ -67,6 +67,9 @@ with sync_playwright() as p:
         ok(f"{name}: chip opens the key form for it", pg.input_value("select[aria-label=Client]") == "codex" and pg.input_value("input[aria-label='Key name']") == "codex-laptop")
         pg.click("[data-tour=tile-key]")
         ok(f"{name}: key tile opens the key form", pg.is_visible(".keyform") and pg.get_attribute("[data-tour=tile-key]", "aria-pressed") == "true")
+        # the form focuses its name field a tick after it opens
+        try: pg.wait_for_function("document.activeElement && document.activeElement.getAttribute('aria-label') === 'Key name'", timeout=3000)
+        except Exception: pass
         ok(f"{name}: name prefilled and focused", pg.input_value("input[aria-label='Key name']") == "claude-code-laptop" and pg.evaluate("document.activeElement.getAttribute('aria-label')") == "Key name", pg.input_value("input[aria-label='Key name']"))
         pg.fill("input[aria-label='Key name']", "first-run-key")
         shot("3-form")
