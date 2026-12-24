@@ -62,7 +62,7 @@ button:disabled{opacity:.5;cursor:default}
 a.btn{display:inline-block;font:inherit;text-decoration:none;border-radius:999px;padding:7px 16px}
 a.btn.pri{background:var(--grad);color:#04121f;font-weight:650;box-shadow:var(--raise-sm),var(--glow-c)}
 a.btn.pri:hover{filter:brightness(1.1)}
-nav .who{font-size:var(--fs-xs);padding:0 4px 0 10px;white-space:nowrap}
+nav a.who{font-size:var(--fs-xs);padding:6px 12px;margin-left:6px;white-space:nowrap}
 .krules{display:grid;grid-template-columns:auto 1fr auto auto;gap:6px 8px;align-items:center;margin:6px 0}
 details>summary{cursor:pointer;list-style:none;font-weight:600}
 details>summary::-webkit-details-marker{display:none}
@@ -205,7 +205,9 @@ details.more>summary::after{content:"▾";margin-left:5px;font-size:var(--fs-xs)
 details.more>summary.on{color:#04121f;background:var(--grad);box-shadow:var(--glow-c);font-weight:600}
 details.more .menu{position:absolute;right:0;top:calc(100% + 10px);min-width:190px;display:flex;flex-direction:column;gap:2px;padding:6px;border-radius:14px;background:var(--card);border:1px solid var(--line);box-shadow:var(--raise);z-index:20}
 details.more .menu a,details.more .menu button{display:block;text-align:left;padding:9px 12px;border-radius:10px;height:auto}
-details.more .menu .who{display:block;padding:8px 12px 2px;border-top:1px solid var(--line);margin-top:4px;font-size:var(--fs-xs)}
+details.more .menu .acct{border-top:1px solid var(--line);border-radius:0 0 10px 10px;margin-top:4px;padding-top:10px}
+details.more .menu .acct .who{display:block;font-size:var(--fs-xs);font-weight:400}
+details.more .menu .acct.on .who{color:inherit}
 details.more .menu .logout{margin:0}
 details.more .menu .who:empty{display:none}
 @media (max-width:900px){nav .wide{display:none}nav .narrow{display:block}}
@@ -383,6 +385,8 @@ label.who{display:flex;gap:6px;align-items:baseline;margin:0}
 .badge.note{border:0;cursor:pointer;font-family:inherit;color:var(--cyan);background:rgba(34,211,238,.12)}
 .badge.note.stale{color:var(--orange);background:rgba(251,146,60,.16)}
 .trust label{display:block;margin-top:6px}
+p.nudge{font-size:var(--fs-sm);margin:-4px 0 14px}p.nudge a{font-weight:600}
+label.check{flex-wrap:nowrap;align-items:flex-start}label.check input{flex:none;margin-top:2px}
 
 /* review an agent's paths: one Allow / Ask / Deny choice per path */
 .eyebrow{color:var(--cyan);font-size:var(--fs-xs);font-weight:600;letter-spacing:.6px;text-transform:uppercase;margin:4px 0 4px}

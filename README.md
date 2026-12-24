@@ -41,7 +41,7 @@ Your agent wants to call your APIs. Your tokens would rather never meet your age
 
 - 🔑 **Agents never hold a token.** Encrypted at rest, added on the server per call, and redacted from every answer, even when an API echoes it back.
 - 🚦 **Allow, ask or deny, per call.** Default deny. The agent proposes the endpoints it needs and you click. **Ask** holds a call until you say yes.
-- 🔔 **Approve from your browser.** A notification with **Allow** and **Deny**, even with the tab closed. Add a passkey and only your device can approve. Every call lands in the audit log.
+- 🔔 **Approve from your browser.** A notification with **Allow once** and **Deny**, even with the tab closed. Add a passkey and only your device can approve. Every call lands in the audit log.
 - 📦 **Files both ways.** Upload and download binaries: images, PDFs, 3D models. Files hop between APIs by id, so the model never has to chew through the bytes. Most API bridges for MCP stop at JSON.
 - 🤖 **Your agent does the setup.** It proposes a whole service from the API's docs; you paste the secret and pick who can use it.
 - 🧩 **Any HTTP API, one MCP URL.** Bearer, header, query, basic, OAuth2 client credentials, GitHub App or a session login. An OpenAPI spec is optional.

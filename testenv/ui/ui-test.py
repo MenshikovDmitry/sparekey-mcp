@@ -290,7 +290,7 @@ with sync_playwright() as p:
     ok("the agent's summary leads the card", fc.locator(".headline").inner_text() == 'Delete the note "buy milk"', fc.locator(".headline").inner_text())
     ok("summary labelled as the agent's words, with sparekey's reading", "'s words" in fc.locator(".said").inner_text() and fc.locator(".said b").count() == 1, fc.locator(".said").inner_text())
     ok("the exact call stays on screen", fc.locator(".call").is_visible() and "DELETE" in fc.locator(".call").inner_text() and "/notes/1" in fc.locator(".call").inner_text())
-    ok("Allow, Deny and the split button offered", all(pg.locator(f".appr button:text-is('{b}')").count() == 1 for b in ("Allow", "Deny", "Allow like this for 10 min")))
+    ok("Allow once, Deny and the split button offered", all(pg.locator(f".appr button:text-is('{b}')").count() == 1 for b in ("Allow once", "Deny", "Allow like this for 10 min")))
     ok("the split menu holds 10 min, 1 h and Always", fc.locator(".split select option").all_inner_texts() == ["10 min", "1 h", "Always"], fc.locator(".split select option").all_inner_texts())
     ok("scope line says who, what and how many", fc.locator(".scope").inner_text().startswith("Covers: ") and "DELETE /notes/{id}" in fc.locator(".scope").inner_text()
        and "up to 50 calls" in fc.locator(".scope").inner_text(), fc.locator(".scope").inner_text())
@@ -305,7 +305,7 @@ with sync_playwright() as p:
     ok("phone width: no sideways scroll", pg.evaluate("document.documentElement.scrollWidth <= innerWidth"), pg.evaluate("[document.documentElement.scrollWidth, innerWidth]"))
     shot("8-approvals-phone", False)
     pg.set_viewport_size({"width": 1280, "height": 900}); pg.wait_for_timeout(200)
-    pg.click(".appr button:text-is('Allow')"); pg.wait_for_timeout(800)
+    pg.click(".appr button:text-is('Allow once')"); pg.wait_for_timeout(800)
     ok("approved call no longer waits", pg.locator(".appr").count() == 0 and "approved" in pg.inner_text("#main"))
     # Always allow turns the call into a rule; a long body is marked truncated
     suggest(None, None, tool="http_write", args={"service": "notes-ui", "method": "DELETE", "path": "/notes/2"})

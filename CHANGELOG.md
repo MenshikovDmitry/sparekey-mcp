@@ -10,6 +10,7 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 - First-run tour in the admin UI: five quick highlights of the nav (Services, Access, Approvals, Audit log) that end at connecting an agent. It shows once to every user, new and existing, never on a review or approval link; **Tour** in the nav (**More, Show tour** on a phone) replays it. Seen state lives in the browser, no schema change.
 
 ### Changed
+- New **Account** page (click your name at the top; on a phone **More → Account**) holds notifications and passkeys. **Approvals** now shows only approvals, with a **Turn on notifications** link while they are off in this browser. **Allow** on an approval card and notification is now **Allow once**.
 - First run: an empty **Services** page offers two paths, **Connect an agent** (recommended: the agent proposes services, you paste the key and approve) and **Add a service yourself**. Once a key or app exists, it shows a short prompt to paste into your agent instead.
 - **Access**: **New key** opens the create form. After a key is made, the reveal panel ends with that same next-step prompt. **Edit** saves name, services, read only and expiry with one **Save**, and **Revoke** (**Disconnect** for an app) moved inside **Edit**.
 - The service page shows a one-line banner "N new paths waiting for you · Review" instead of the Suggested endpoints table.

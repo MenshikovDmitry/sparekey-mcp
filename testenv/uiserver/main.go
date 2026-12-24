@@ -18,9 +18,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"sparekey-mcp/internal/admin"
 	"sparekey-mcp/internal/core"
+	"sparekey-mcp/internal/push"
 	"sparekey-mcp/internal/seal"
 	"sparekey-mcp/internal/sso"
 	"sparekey-mcp/internal/sso/ssotest"
@@ -30,6 +32,7 @@ import (
 func main() {
 	addr := flag.String("addr", "127.0.0.1:18081", "listen address (keep it on loopback)")
 	signup := flag.String("signup", "invite", "sign-up mode: groups, invite or open")
+	pushOn := flag.Bool("push", false, "turn browser notifications on (nothing is ever sent from tests)")
 	flag.Parse()
 	dir, err := os.MkdirTemp("", "sparekey-ui")
 	if err != nil {
@@ -57,6 +60,11 @@ func main() {
 	s := &admin.Server{E: e, CookieSecure: "false", BootstrapUser: "admin", PublicURL: "http://" + ln.Addr().String(),
 		SSO: sso.New(sso.Config{Issuer: idp.URL, ClientID: "sk", ClientSecret: "dummy-secret", Signup: *signup,
 			AdminEmails: []string{"boss@example.com"}, AllowedGroups: []string{"users"}})}
+	if *pushOn {
+		if s.Push, err = push.Load(st, e.Box, "https://example.com/sparekey-ui-test", e.P.PublicClient(5*time.Second)); err != nil {
+			log.Fatal(err)
+		}
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /__test/as", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()

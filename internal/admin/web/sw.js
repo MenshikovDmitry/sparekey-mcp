@@ -4,8 +4,8 @@
 //
 // A "needs approval" notification has buttons where the browser supports
 // them (Chrome, Edge, Firefox 152+; Safari shows a plain notification):
-// Allow and Deny answer on the spot with this browser's sign-in, Review
-// opens that request's page. Allow is offered only when the notification
+// Allow once and Deny answer on the spot with this browser's sign-in, Review
+// opens that request's page. Allow once is offered only when the notification
 // shows the whole call (no query or body, path not cut off); otherwise it is
 // Review and Deny. Browsers show two buttons at most.
 //
@@ -33,7 +33,7 @@ self.addEventListener('push', (e) => {
     // Stay on screen until answered (Chrome and Edge; Firefox on Windows).
     opts.requireInteraction = true;
     opts.actions = n.whole === true
-      ? [{ action: 'allow', title: 'Allow' }, { action: 'deny', title: 'Deny' }]
+      ? [{ action: 'allow', title: 'Allow once' }, { action: 'deny', title: 'Deny' }]
       : [{ action: 'open', title: 'Review' }, { action: 'deny', title: 'Deny' }];
   } else if (opts.tag === 'test') {
     // The test shows a button too, so the user can see whether this
