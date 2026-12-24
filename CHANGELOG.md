@@ -5,7 +5,7 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 ## [Unreleased]
 
 ### Added
-- First-run help in the admin UI: a five-step tour of the nav that ends at connecting an agent, and a **Getting started** checklist on Services (connect an agent, add an API, make a first call) that ticks itself from real data. The tour starts once for someone with nothing set up, never on a review link; **Tour** in the nav (**More, Show tour** on a phone) replays it. Seen and hidden state lives in the browser, no schema change.
+- First-run tour in the admin UI: five quick highlights of the nav (Services, Access, Approvals, Audit log) that end at connecting an agent. It starts once for someone with nothing set up, never on a review link; **Tour** in the nav (**More, Show tour** on a phone) replays it. Seen state lives in the browser, no schema change.
 
 ## [0.11.0] - 2026-12-23
 

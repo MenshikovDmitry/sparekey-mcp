@@ -389,7 +389,6 @@ async function viewServices() {
           u?.calls ? h('span', { class: 'chip' }, `${fmtN(u.calls)} calls / 7d`) : null)));
   };
   $('#main').replaceChildren(...[
-    await window.gettingStarted?.(svcs, use),
     await proposalsPanel(),
     h('div', { class: 'head' }, h('h2', {}, 'Services'), h('span', { class: 'sp' }), h('button', { class: 'pri', onclick: () => location.hash = '#/service/new' }, '+ Add service')),
     svcs.length ? null : h('p', { class: 'mut' }, 'No services yet. Ask your agent to propose one, or add it yourself.'),

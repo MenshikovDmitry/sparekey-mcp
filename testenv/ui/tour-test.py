@@ -1,4 +1,4 @@
-"""Browser test of the first-run tour and the Getting started checklist.
+"""Browser test of the first-run tour.
 Runs against testenv/uiserver (fake identity provider, dummy data); CI runs
 it on every push. Locally:
   go run ./testenv/uiserver &   # then
@@ -70,12 +70,10 @@ with sync_playwright() as p:
     ok("skip says where to replay", pg.is_visible("#toast:has-text('from Tour')"))
 
     pg.reload()
-    pg.wait_for_selector("#getting-started", timeout=10000)
+    pg.wait_for_selector("h2:has-text('Services')", timeout=10000)
     pg.wait_for_timeout(500)
     ok("skipped tour stays skipped after reload", pg.locator(CARD).count() == 0)
-    ok("checklist shows three steps", pg.locator("#getting-started .gs-step").count() == 3)
-    ok("first step is current", pg.locator("#getting-started .gs-step.now b").inner_text() == "Connect an agent")
-    shot(pg, "tour-6-checklist", full=True)
+    ok("no checklist on Services", pg.locator("#getting-started").count() == 0)
 
     # replay from the nav, finish on Connect an agent
     pg.click("nav .tourbtn.wide")
@@ -93,16 +91,8 @@ with sync_playwright() as p:
     shot(pg, "tour-7-access")
     pg.click("button:has-text('Create key')")
     pg.wait_for_selector("text=Copy this key now")
-    pg.goto(B + "/#/services")
-    pg.wait_for_selector("#getting-started .gs-step.done")
-    ok("checklist ticks the agent step", pg.locator("#getting-started .gs-step.done b").inner_text() == "Connect an agent")
-    ok("checklist moves on to Add an API", pg.locator("#getting-started .gs-step.now b").inner_text() == "Add an API")
-    ok("checklist offers a prompt to copy", pg.is_visible("#getting-started .gs-prompt code"))
-    shot(pg, "tour-8-checklist-step2", full=True)
-    pg.click("#getting-started button:has-text('Hide')")
-    pg.reload()
-    pg.wait_for_selector("h2:has-text('Services')")
-    ok("Hide keeps the checklist hidden", pg.locator("#getting-started").count() == 0)
+    ok("Create key shows the client setup", pg.is_visible("h3:has-text('Connect a client')"))
+    shot(pg, "tour-8-key-created")
 
     # phone: replay from More, the card is a bottom sheet, More opens for step 4
     ph = page(390, 844, motion="reduce")

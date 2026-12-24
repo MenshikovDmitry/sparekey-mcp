@@ -386,18 +386,4 @@ label.who{display:flex;gap:6px;align-items:baseline;margin:0}
 .tour-dots i.on{background:var(--grad);box-shadow:var(--glow-c)}
 .tour-n{font-size:var(--fs-xs)}
 
-/* getting started: three steps on Services until the first call */
-.panel.gs{box-shadow:var(--raise),0 0 0 1px rgba(34,211,238,.25)}
-.gs-head{margin:0 0 6px}.gs-head h3{margin:0}.gs-head .sp{flex:1}
-.gs-list{list-style:none;margin:0;padding:0;display:grid;gap:8px}
-.gs-step{display:flex;gap:12px;align-items:flex-start;padding:8px 0}
-.gs-step>div{flex:1;min-width:0;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
-.gs-step .gs-body{flex-basis:100%}
-.gs-step .gs-body .help{margin:4px 0 8px}
-.gs-n{flex:none;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:var(--fs-sm);font-weight:600;background:var(--well);box-shadow:var(--sink);color:var(--mut)}
-.gs-step.now .gs-n{background:var(--grad);color:#04121f;box-shadow:var(--glow-c)}
-.gs-step.done .gs-n{color:var(--lime)}
-.gs-step.done b{color:var(--mut)}
-.gs-prompt{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 8px}
-.gs-prompt code{background:var(--well);box-shadow:var(--sink);border-radius:8px;padding:6px 10px;overflow-wrap:anywhere}
-.gs-hint{color:var(--fg);border-left:2px solid var(--cyan);padding-left:10px}
+.tour-hint{color:var(--fg);border-left:2px solid var(--cyan);padding-left:10px}

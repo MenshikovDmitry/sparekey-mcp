@@ -1,12 +1,10 @@
 'use strict';
-// First-run help: a short spotlight tour of the nav and a "Getting started"
-// checklist on Services that reads live state. Loaded after app.js and uses
-// its h(), $, api(), toast() and me. Seen and hidden state is per user, in
+// First-run help: a short spotlight tour of the nav. Loaded after app.js and
+// uses its h(), $, api(), toast(), route() and me. Seen state is per user, in
 // localStorage only (no schema change). Anchors are nav links, so the tour
 // survives changes to the pages themselves.
 
 const TOUR_KEY = () => 'sk_tour_v1:' + (me?.user?.id || 'local');
-const GS_KEY = () => 'sk_gs_v1:' + (me?.user?.id || 'local');
 const narrowNav = () => matchMedia('(max-width:900px)').matches;
 
 const TOUR_STEPS = [
@@ -134,52 +132,7 @@ async function maybeStartTour() {
   startTour();
 }
 
-// Getting started: three steps to a first safe call, each ticked from real
-// data. Hides itself once all three are done, or on Hide.
-async function gettingStarted(svcs, use) {
-  if (localStorage.getItem(GS_KEY())) return null;
-  const [ks, gs, props] = await Promise.all([api('GET', '/api/keys').catch(() => []), me?.oauth ? api('GET', '/api/grants').catch(() => []) : [],
-    api('GET', '/api/service-suggestions').catch(() => [])]);
-  const agent = ks.some((k) => !k.revoked) || gs.length > 0;
-  const apiOK = svcs.some((s) => credOK(s));
-  const calls = Object.values(use?.services || {}).reduce((n, u) => n + (u.calls || 0), 0);
-  const first = calls > 0;
-  if (agent && apiOK && first) {
-    localStorage.setItem(GS_KEY(), 'done');
-    // only a list someone has seen before says well done
-    if (sessionStorage.getItem('sk_gs_seen')) toast('Your first call went through. The key stayed here.', 5000);
-    return null;
-  }
-  sessionStorage.setItem('sk_gs_seen', '1');
-  const copy = (text) => h('button', { class: 'sm', onclick: () => { navigator.clipboard?.writeText(text); toast('Copied. Paste it to your agent.'); } }, 'Copy');
-  const prompt = (text) => h('div', { class: 'gs-prompt' }, h('code', { class: 'mono' }, text), copy(text));
-  const todo = !agent ? 0 : !apiOK ? 1 : 2;
-  const step = (n, done, title, ...body) => h('li', { class: 'gs-step' + (done ? ' done' : '') + (n === todo ? ' now' : '') },
-    h('span', { class: 'gs-n', 'aria-hidden': 'true' }, done ? '✓' : String(n + 1)),
-    h('div', {}, h('b', {}, title), done ? h('span', { class: 'chip ok' }, 'done') : null, n === todo && !done ? h('div', { class: 'gs-body' }, ...body) : null));
-  const toAccess = () => { sessionStorage.setItem('sk_connect', '1'); location.hash = '#/access'; };
-  const hide = () => { localStorage.setItem(GS_KEY(), 'hidden'); box.remove(); toast('Hidden. Take the tour any time from Tour.'); };
-  const box = h('div', { class: 'panel gs', id: 'getting-started' },
-    h('div', { class: 'row gs-head' }, h('h3', {}, 'Getting started'), h('span', { class: 'mut' }, 'Three steps to a first safe call'), h('span', { class: 'sp' }),
-      h('button', { class: 'sm ghost', onclick: (e) => startTour(e.target) }, 'Take the tour'),
-      h('button', { class: 'sm ghost', onclick: hide }, 'Hide')),
-    h('ol', { class: 'gs-list' },
-      step(0, agent, 'Connect an agent',
-        h('p', { class: 'help' }, 'Give Claude, Cursor or any MCP client its own way in.'),
-        h('button', { class: 'sm pri', onclick: toAccess }, 'Connect an agent')),
-      step(1, apiOK, 'Add an API',
-        props.length ? h('div', { class: 'row' }, h('span', {}, 'Your agent proposed ', h('b', {}, props[0].name), '.'),
-          h('button', { class: 'sm pri', onclick: () => { location.hash = '#/proposal/' + props[0].id; } }, 'Review and add the key'))
-          : [h('p', { class: 'help' }, 'Ask your agent to set it up. It proposes the service, and you paste the key on the page it links.'),
-            prompt('Use sparekey to set up the <app name> API for me.'),
-            h('p', { class: 'help' }, h('a', { href: '#/service/new' }, 'Or add it yourself'))]),
-      step(2, first, 'Make a first call',
-        h('p', { class: 'help' }, 'Ask for something small. Changes wait for you in Approvals.'),
-        prompt('Use sparekey to read something small from <app name>.'))));
-  return box;
-}
-
-// Access opened from the tour or the checklist: put the cursor where a new
+// Access opened from the tour's last step: put the cursor where a new
 // client starts.
 function connectIntent() {
   if (!sessionStorage.getItem('sk_connect')) return;
@@ -189,7 +142,7 @@ function connectIntent() {
   const name = $('#main input[aria-label="Key name"]');
   if (!name) return;
   if (!name.value) name.value = 'my-agent';
-  name.closest('.row')?.after(h('p', { class: 'help gs-hint', id: 'connect-hint' },
+  name.closest('.row')?.after(h('p', { class: 'help tour-hint', id: 'connect-hint' },
     'Name it after the client, then Create key. You get the setup for Claude Code, Cursor and others, ready to copy.',
     app ? ' Using claude.ai or ChatGPT? Use Connect an app instead: no key needed.' : ''));
   name.focus(); name.select();
