@@ -60,19 +60,34 @@ func TestSuggestServiceReviewLinkAndWait(t *testing.T) {
 	if out = call(map[string]any{"name": "nosuch"}); !strings.Contains(out, "give base_url") {
 		t.Fatalf("check of unknown name: %s", out)
 	}
-	// suggest_paths links to the service page.
-	// suggest_paths links to the service page while something waits there,
-	// also when the path was already waiting; with nothing pending, no link.
+	// suggest_paths links to the service's review step while something
+	// waits there, also when the path was already waiting; with nothing
+	// pending, no link.
 	sp := func(path string) string {
 		r, _ := c.CallTool(context.Background(), &mcp.CallToolParams{Name: "suggest_paths", Arguments: map[string]any{"service": "gitea", "paths": []any{map[string]any{"method": "GET", "path": path}}}})
 		return r.Content[0].(*mcp.TextContent).Text
 	}
 	for i := 0; i < 2; i++ {
-		if txt := sp("/user"); !strings.Contains(txt, "https://sparekey.example.com/#/service/") {
+		if txt := sp("/user"); !strings.Contains(txt, "https://sparekey.example.com/#/service/") || !strings.Contains(txt, "/review") {
 			t.Fatalf("suggest_paths %d: %s", i, txt)
 		}
 	}
 	if txt := sp("/bad%2Fpath"); strings.Contains(txt, "review_url") {
 		t.Fatalf("suggest_paths with nothing pending: %s", txt)
+	}
+
+	// Deny keeps nothing: a waiting agent hears "denied" and may propose
+	// it again.
+	call(map[string]any{"name": "junk", "base_url": "https://junk.example.com"})
+	ps, _ = e.S.SuggestedServices("")
+	go func() {
+		time.Sleep(2 * time.Second)
+		e.S.DeleteSuggestedService("", ps[0].ID)
+	}()
+	if out = call(map[string]any{"name": "junk", "wait": 20}); !strings.Contains(out, "denied") {
+		t.Fatalf("after deny: %s", out)
+	}
+	if out = call(map[string]any{"name": "junk", "base_url": "https://junk.example.com"}); !strings.Contains(out, "pending") {
+		t.Fatalf("propose again after deny: %s", out)
 	}
 }

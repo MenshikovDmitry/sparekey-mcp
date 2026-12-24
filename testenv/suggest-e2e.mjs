@@ -40,11 +40,11 @@ if (phase === 'suggest') {
   // operations come as rows; take the path column
   const ops = r.t.split('\n').map(l => l.trim().split('\t').find(x => x.startsWith('/'))).filter(Boolean);
   ok('approved endpoints now listed', ops.includes('/notes') && ops.includes('/notes/{id}') && /method=GET/.test(r.t), JSON.stringify(ops));
-  ok('unapproved POST not listed', !r.t.split('\n').some(l => /^\s*POST\t\/notes/.test(l)) && /declined_by_user: \[[^\]]*"POST \/notes"/.test(r.t), r.t);
+  ok('denied POST not listed', !r.t.split('\n').some(l => /^\s*POST\t\/notes/.test(l)) && !/pending_user_review/.test(r.t), r.t);
   r = await call(...route({ service: 'notes-nospec', method: 'GET', path: '/notes/1' }));
   ok('approved template path works', !r.err && /^status: 200$/m.test(r.t), r.t.slice(0, 200));
   r = await call(...route({ service: 'notes-nospec', method: 'POST', path: '/notes', body: { text: 'x' } }));
-  ok('dismissed suggestion still denied', r.err, r.t);
+  ok('denied suggestion still denied', r.err, r.t);
 }
 console.log(`${pass} passed, ${fail} failed`);
 await c.close();

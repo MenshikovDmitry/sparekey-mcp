@@ -223,12 +223,17 @@ func TestMigrateLoginAndSuggestedServices(t *testing.T) {
 	if y, _ := s.SuggestedServiceByID("u2", x.ID); y != nil {
 		t.Fatal("another owner read the proposal")
 	}
-	s.DeclineSuggestedService("u1", x.ID)
-	if st, _ := s.AddSuggestedService(&SuggestedService{OwnerID: "u1", Name: "gitea", BaseURL: "https://git.example.com"}); st != "declined" || func() string { st, _ := s.SuggestedServiceStatus("u1", "gitea"); return st }() != "declined" {
-		t.Fatalf("after decline: %s", st)
+	// A row an older release declined blocks nothing: it is hidden and a
+	// new proposal with that name goes through.
+	s.DB.Exec(`UPDATE suggested_services SET declined=? WHERE id=?`, now(), x.ID)
+	if st, _ := s.SuggestedServiceStatus("u1", "gitea"); st != "" {
+		t.Fatalf("old decline still reported: %s", st)
 	}
-	if list, _ := s.SuggestedServices("u1"); len(list) != 0 {
-		t.Fatalf("declined still listed: %+v", list)
+	if y, _ := s.SuggestedServiceByID("u1", x.ID); y != nil {
+		t.Fatal("old declined row still readable")
+	}
+	if st, _ := s.AddSuggestedService(&SuggestedService{OwnerID: "u1", Name: "gitea", BaseURL: "https://git.example.com"}); st != "added" {
+		t.Fatalf("after an old decline: %s", st)
 	}
 	for i := 0; i < MaxSuggestedServices+1; i++ {
 		st, _ := s.AddSuggestedService(&SuggestedService{OwnerID: "u3", Name: fmt.Sprintf("s%d", i), BaseURL: "https://x.example"})

@@ -189,17 +189,6 @@ func search(ctx context.Context, e *core.Engine, in searchIn) (any, error) {
 			}
 			res = append(res, kv{"pending_user_review", list})
 		}
-		if dl, _ := e.S.DeclinedList(h.svc.ID); len(dl) > 0 {
-			list := []string{}
-			for i, x := range dl {
-				if i == 30 {
-					list = append(list, fmt.Sprintf("...%d more", len(dl)-30))
-					break
-				}
-				list = append(list, x.Method+" "+x.Path)
-			}
-			res = append(res, kv{"declined_by_user", list})
-		}
 		// Browsing (no keyword or pattern) a big service: show the tree.
 		if len(words) == 0 && pathRe == nil && len(h.ops) > leafLimit {
 			at, here, groups := browse(h.ops, prefix, "")
@@ -362,7 +351,7 @@ func waitForService(ctx context.Context, e *core.Engine, res *core.ServiceSugges
 	owner := core.Owner(ctx)
 	settled := func() bool {
 		x, err := e.S.SuggestedServiceByID(owner, res.ID)
-		return err == nil && (x == nil || x.Declined > 0)
+		return err == nil && x == nil
 	}
 	if !settled() {
 		select {
@@ -390,15 +379,20 @@ func waitForService(ctx context.Context, e *core.Engine, res *core.ServiceSugges
 			}
 		}
 	}
-	switch x, _ := e.S.SuggestedServiceByID(owner, res.ID); {
-	case x != nil && x.Declined > 0:
-		res.Status, res.Paths, res.Message = "declined", 0, "The user declined this service. If you really need it, ask them: they can press Review again next to it on the Services page."
-	case x == nil:
-		if svc, _ := e.Service(ctx, res.Name); svc != nil {
-			res.Status, res.Message = "created", "The user created the service. Use it as usual: search shows what is allowed; proposed paths wait for their review (search with wait=25)."
-		} else {
-			res.Status, res.Message = "reviewed", "The user reviewed the proposal, but this agent can't use a service named "+res.Name+" yet; list_services shows what it can use."
-		}
+	if x, _ := e.S.SuggestedServiceByID(owner, res.ID); x != nil {
+		return
+	}
+	// Gone from the list: created, or denied (Deny keeps nothing, so no
+	// service of that name is the only sign).
+	visible, _ := e.Service(ctx, res.Name)
+	exists, _ := e.S.Service(owner, res.Name)
+	switch {
+	case visible != nil:
+		res.Status, res.Message = "created", "The user created the service. Use it as usual: search shows what is allowed; proposed paths wait for their review (search with wait=25)."
+	case exists == nil:
+		res.Status, res.Paths, res.Message = "denied", 0, "The user denied this proposal. Don't propose it again unless they ask for it."
+	default:
+		res.Status, res.Message = "reviewed", "The user reviewed the proposal, but this agent can't use a service named "+res.Name+" yet; list_services shows what it can use."
 	}
 }
 
