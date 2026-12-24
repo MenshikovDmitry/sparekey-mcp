@@ -9,6 +9,7 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="app.css">
 <script src="app.js" defer></script>
+<script src="tour.js" defer></script>
 </head>
 <body>
 <header>
@@ -20,6 +21,7 @@
     <a href="#/usage">Usage</a>
     <a href="#/audit" class="wide">Audit log</a>
     <a href="#/users" id="nav-users" class="wide nav-users" hidden>Users</a>
+    <button class="wide link tourbtn" title="A short tour of sparekey">Tour</button>
     <span id="who" class="wide who mut"></span>
     <button id="logout" class="wide logout link">Log out</button>
     <details id="more" class="narrow more">
@@ -27,6 +29,7 @@
       <div class="menu">
         <a href="#/audit">Audit log</a>
         <a href="#/users" class="nav-users" hidden>Users</a>
+        <button class="link tourbtn">Show tour</button>
         <span class="who mut"></span>
         <button class="logout link">Log out</button>
       </div>

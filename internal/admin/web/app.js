@@ -198,6 +198,7 @@ function setMe(m) {
   document.querySelectorAll('.nav-users').forEach((e) => { e.hidden = me?.user?.role !== 'admin'; });
   document.querySelectorAll('.who').forEach((e) => { e.textContent = who; });
   showPending(me?.pending_approvals || 0);
+  if (me) setTimeout(() => window.maybeStartTour?.(), 0);
 }
 
 // ---------- expiry ----------
@@ -388,9 +389,10 @@ async function viewServices() {
           u?.calls ? h('span', { class: 'chip' }, `${fmtN(u.calls)} calls / 7d`) : null)));
   };
   $('#main').replaceChildren(...[
+    await window.gettingStarted?.(svcs, use),
     await proposalsPanel(),
     h('div', { class: 'head' }, h('h2', {}, 'Services'), h('span', { class: 'sp' }), h('button', { class: 'pri', onclick: () => location.hash = '#/service/new' }, '+ Add service')),
-    svcs.length ? null : h('p', { class: 'mut' }, 'No services yet. Add one: base URL, credential, then approve what the agent may call.'),
+    svcs.length ? null : h('p', { class: 'mut' }, 'No services yet. Ask your agent to propose one, or add it yourself.'),
     h('div', { class: 'cards' }, ...svcs.map(card), svcs.length ? null : h('a', { class: 'card add', href: '#/service/new' }, '+ Add a service'))].filter(Boolean));
 }
 
@@ -1423,6 +1425,7 @@ async function viewAccess() {
     signin);
   await load();
   if (me?.user?.role === 'admin') signin.replaceChildren(await appSignInPanel());
+  window.connectIntent?.();
 }
 
 // App sign-in (OAuth for MCP clients): read-only status from the server's
