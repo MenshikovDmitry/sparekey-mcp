@@ -127,7 +127,7 @@ async function passkeyAssert(method, path) {
 }
 
 async function passkeyPanel() {
-  const box = h('div', { class: 'panel' });
+  const box = h('div', { class: 'panel', 'data-tour': 'account-passkeys' });
   const list = await api('GET', '/api/passkeys').catch(() => null);
   if (!list) return box;
   const usable = window.isSecureContext && window.PublicKeyCredential;
@@ -157,11 +157,11 @@ async function passkeyPanel() {
   };
   box.replaceChildren(...[h('h3', {}, 'Confirm with a passkey'),
     h('p', { class: 'help' }, list.length
-      ? 'On: approving calls and giving agents more access (rules, keys, switching a service on) need your passkey. Notifications show Open instead of Allow.'
+      ? 'On: approving calls and giving agents more access (rules, keys, switching a service on) need your passkey. Notifications show Review instead of Allow once.'
       : 'Add a passkey so approving calls and giving agents more access need your device, not just this signed-in browser. An agent driving your browser can\'t approve its own calls.'),
     ...list.map((x) => h('div', { class: 'row' }, h('span', {}, x.name), h('span', { class: 'mut' }, 'added ' + ago(x.created) + (x.last_used ? ', last used ' + ago(x.last_used) : '')),
       h('button', { class: 'sm danger', onclick: () => del(x) }, 'Remove'))),
-    usable ? h('div', { class: 'row' }, h('button', { class: list.length ? 'sm' : 'pri', onclick: add }, list.length ? 'Add another passkey' : 'Add a passkey'))
+    usable ? h('div', { class: 'row' }, h('button', { class: list.length ? 'sm' : '', onclick: add }, list.length ? 'Add another passkey' : 'Add a passkey'))
       : h('p', { class: 'mut' }, 'Passkeys need sparekey on https (or localhost) in a browser that supports them.'),
     list.length ? h('p', { class: 'mut' }, 'Lost them all? On the server run: sparekey-mcp reset-passkeys <user>') : null].filter(Boolean));
   return box;
@@ -350,6 +350,7 @@ async function route() {
     else if (page === 'audit') await viewAudit();
     else if (page === 'usage') await viewUsage();
     else if (page === 'users') await viewUsers();
+    else if (page === 'account') await viewAccount();
     else await viewServices();
     if (same) window.scrollTo(0, y);
   } catch (e) { if (e.message !== 'login required') toast(e.message, 5000); }
@@ -1677,7 +1678,7 @@ async function viewAudit() {
 const until = (at) => { const s = Math.round((at - Date.now()) / 1000); return s <= 0 ? 'now' : s < 90 ? `${s} s` : `${Math.round(s / 60)} min`; };
 
 async function viewApprovals(focus) {
-  const { approvals: list, pending, timed = [], timed_max: tmax = 50 } = await api('GET', '/api/approvals');
+  const [{ approvals: list, pending, timed = [], timed_max: tmax = 50 }, nudge] = await Promise.all([api('GET', '/api/approvals'), pushNudge()]);
   showPending(pending); lastPending = pending;
   const said = { approve: 'Allowed: the agent can send that exact call once.', deny: 'Denied', always: 'Allowed, and from now on this call needs no approval.' };
   const mins = (m) => m >= 60 ? `${m / 60} h` : `${m} min`;
@@ -1725,16 +1726,16 @@ async function viewApprovals(focus) {
     h('span', { class: 'chip m ' + (methodCls[x.method] || '') }, x.method),
     h('code', { class: 'mono' }, x.path, x.query ? h('span', { class: 'mut' }, '?' + x.query) : null));
   const card = (x) => {
-    const yes = h('button', { class: 'pri' }, 'Allow');
-    const no = h('button', { class: 'danger deny' }, 'Deny');
+    const yes = h('button', { class: 'pri', 'data-tour': 'approval-allow-once' }, 'Allow once');
+    const no = h('button', { class: 'danger deny', 'data-tour': 'approval-deny' }, 'Deny');
     // One split button for every wider allow: the menu picks how long, only
     // the button approves. "Always" is the same idea with no end, so it lives
     // in the same menu, and the scope line says what the pick covers.
     const pat = x.rule.split(' ').slice(1).join(' ');
     const pick = h('select', { 'aria-label': 'For how long' }, h('option', { value: '10' }, '10 min'), h('option', { value: '60' }, '1 h'),
       x.can_always ? h('option', { value: 'always' }, 'Always') : null);
-    const like = h('button', {});
-    const split = h('span', { class: 'split' + (x.like ? ' pri' : '') }, like, h('span', { class: 'pick' }, h('span', { 'aria-hidden': 'true' }, '\u25be'), pick));
+    const like = h('button', { 'data-tour': 'approval-allow-like' });
+    const split = h('span', { class: 'split' + (x.like ? ' pri' : ''), 'data-tour': 'approval-allow-for' }, like, h('span', { class: 'pick' }, h('span', { 'aria-hidden': 'true' }, '\u25be'), pick));
     const scope = h('p', { class: 'scope' });
     const sync = () => {
       const ever = pick.value === 'always';
@@ -1760,7 +1761,7 @@ async function viewApprovals(focus) {
       bodyView(x),
       h('details', { class: 'reason' }, h('summary', { class: 'mut' }, 'Why am I asked?'),
         h('p', {}, 'The rule ', h('code', { class: 'mono' }, x.rule), ' asks you each time.', x.purpose ? ` It was added for: ${x.purpose}` : ''),
-        h('p', { class: 'mut' }, 'Allow lets this exact call through once; the agent sends it again within 10 minutes.' +
+        h('p', { class: 'mut' }, 'Allow once lets this exact call through once; the agent sends it again within 10 minutes.' +
           ` Allow like this lets ${x.agent}'s ${x.method} calls under ${pat} through for the time you pick in its menu, up to ${tmax} calls; it ends early if you change the rules or deny one of its calls.` +
           (x.can_always ? ` Always, the last choice in that menu, also adds a rule, so ${x.method} ${x.path} stops asking, for every agent.` : ''))),
       h('div', { class: 'acts-appr' }, yes, split, no, scope));
@@ -1791,12 +1792,12 @@ async function viewApprovals(focus) {
   $('#main').replaceChildren(...[
     h('div', { class: 'head' }, h('h2', {}, 'Approvals'), h('span', { class: 'sp' }), h('button', { onclick: route }, 'Refresh')),
     h('p', { class: 'help' }, 'Calls that match an "ask" rule wait here for you. Nothing is sent until you approve, and a call nobody answers expires after 15 minutes.'),
+    nudge ? h('p', { class: 'nudge' }, h('a', { href: '#/account', 'data-tour': 'approvals-notify' }, 'Turn on notifications'),
+      h('span', { class: 'mut' }, ' to hear about waiting calls with this tab closed.')) : null,
     focus && !open.some((x) => x.id === focus) ? h('div', { class: 'panel' }, h('p', { class: 'mut', style: 'margin:0' },
       gone ? `That request (${gone.summary || gone.action}: ${gone.method} ${gone.path}) ${goneSaid[gone.state] || gone.state}.` : 'That request is no longer here: it was answered or it expired.')) : null,
     timedPanel,
     ...(open.length ? open.map(card) : [h('div', { class: 'panel' }, h('p', { class: 'mut', style: 'margin:0' }, 'Nothing is waiting for you.'))]),
-    await pushPanel(),
-    await passkeyPanel(),
     done.length ? h('div', { class: 'panel scroll' }, h('h3', {}, 'Recent'),
       stack(h('table', {}, h('thead', {}, h('tr', {}, ...['When', 'Call', 'Service', 'Agent', 'Outcome'].map((x) => h('th', {}, x)))),
         h('tbody', {}, ...done.map((x) => h('tr', {},
@@ -1815,15 +1816,41 @@ function browserLabel() {
   return os ? `${b} on ${os}` : b;
 }
 
+// The server lists subscriptions by a hash of their endpoint.
+const epHash = async (endpoint) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', enc(endpoint)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+
+// True while the server sends notifications, this browser can take them and
+// they aren't on here yet. A browser that blocked them gets no nudge.
+async function pushNudge() {
+  if (!pushSupported() || !window.isSecureContext || Notification.permission === 'denied') return false;
+  const st = await api('GET', '/api/push').catch(() => null);
+  if (!st?.enabled) return false;
+  const reg = await navigator.serviceWorker.getRegistration().catch(() => null);
+  const mine = reg ? await reg.pushManager.getSubscription().catch(() => null) : null;
+  if (!mine) return true;
+  const ep = await epHash(mine.endpoint);
+  return !(st.subs || []).some((x) => x.ep === ep);
+}
+
+async function viewAccount() {
+  const u = me?.user;
+  $('#main').replaceChildren(...[
+    h('div', { class: 'head' }, h('h2', {}, 'Account')),
+    u ? h('p', { class: 'help' }, 'Signed in as ', h('b', {}, u.name), u.email && u.email !== u.name ? ` (${u.email})` : '', u.role === 'admin' && u.name !== 'admin' ? ', admin' : '') : null,
+    await pushPanel(),
+    await passkeyPanel()].filter(Boolean));
+}
+
 async function pushPanel() {
-  const box = h('div', { class: 'panel' });
+  const box = h('div', { class: 'panel', 'data-tour': 'account-notifications' });
   const st = await api('GET', '/api/push').catch(() => ({ enabled: false }));
-  const head = h('h3', {}, 'Notify me');
-  if (!st.enabled) return box.replaceChildren(head, h('p', { class: 'mut' }, 'Browser notifications are turned off on this server (SPAREKEY_PUSH=off).')), box;
-  const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const head = h('h3', {}, 'Notifications');
+  if (!st.enabled) return box.replaceChildren(head, h('p', { class: 'mut' }, 'Notifications are turned off on this server.')), box;
+  const supported = pushSupported();
   const reg = supported && window.isSecureContext ? await navigator.serviceWorker.register('sw.js').catch(() => null) : null;
   const mine = reg ? await reg.pushManager.getSubscription() : null;
-  const ep = mine ? [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(mine.endpoint)))].map((b) => b.toString(16).padStart(2, '0')).join('') : '';
+  const ep = mine ? await epHash(mine.endpoint) : '';
   const here = mine && st.subs.find((x) => x.ep === ep);
   const sugBox = h('input', { type: 'checkbox', checked: here ? here.suggestions : false });
   const status = h('span', { class: 'mut' });
@@ -1857,7 +1884,7 @@ async function pushPanel() {
     h('p', { class: 'help' }, 'Get a notification when a call waits for you, even with this tab closed. Your browser vendor delivers it (Google for Chrome), end-to-end encrypted.'),
     ctl,
     noButtons,
-    supported && reg ? h('label', { class: 'row mut' }, sugBox, 'Also when an agent suggests new paths or a new service') : null,
+    supported && reg ? h('label', { class: 'row mut check' }, sugBox, h('span', {}, 'Also when an agent suggests new paths or a new service')) : null,
     others.length ? h('div', {}, h('p', { class: 'mut', style: 'margin:10px 0 4px' }, 'Other browsers getting notifications:'),
       ...others.map((x) => h('div', { class: 'row' }, h('span', {}, x.label || x.host), h('span', { class: 'mut' }, x.host + (x.last_ok ? ', last sent ' + ago(x.last_ok) : '')),
         h('button', { class: 'sm ghost', onclick: () => test(x.id) }, 'Test'),

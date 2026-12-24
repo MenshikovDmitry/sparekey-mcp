@@ -25,7 +25,7 @@ Plan your rules and tokens around these.
 - **Your data.** sparekey hides the token, not what the agent reads.
 - **A compromised host.** Server control, or database + master key, reveals tokens.
 - **A compromised browser.** XSS or a bad extension in the admin UI.
-- **A browser agent on your admin UI, without a passkey.** An agent that drives your browser (Claude in Chrome, computer use) can click **Allow** on a signed-in sparekey tab, like you. Add a passkey: see [Browser agents](#browser-agents).
+- **A browser agent on your admin UI, without a passkey.** An agent that drives your browser (Claude in Chrome, computer use) can click **Allow once** on a signed-in sparekey tab, like you. Add a passkey: see [Browser agents](#browser-agents).
 - **Transformed tokens.** Hashed, split or double-encoded tokens aren't redacted.
 - **Very short secrets.** Under 6 characters, a secret is redacted only next to its label (`Bearer ab12`, `api_key=ab12`), not on its own. The admin UI warns when you save one.
 - **Loops.** No per-key rate limit yet.
@@ -37,22 +37,22 @@ An approval only means something if a human gave it. Without a passkey, sparekey
 
 **The risk**
 
-- An agent that controls your browser can open a signed-in sparekey tab and press **Allow**, **Always allow** or approve a proposed service.
+- An agent that controls your browser can open a signed-in sparekey tab and press **Allow once**, **Always allow** or approve a proposed service.
 - With your password manager unlocked in that browser, it could even sign in, add a service and paste a token.
 - Notification buttons too: a computer-use agent can click them.
 - The agent never sees the token, but it can approve its own calls.
 
-**Fix: add a passkey** (Approvals page, **Confirm with a passkey**)
+**Fix: add a passkey** (click your name at the top for the Account page, then **Confirm with a passkey**)
 
 - Then these need your device (fingerprint, face or PIN), not just the signed-in browser:
-  - **Allow**, **Allow like this** and **Always allow** on a waiting call
+  - **Allow once**, **Allow like this** and **Always allow** on a waiting call
   - allowing suggested or declined paths, accepting a proposed service
   - saving rules or key rules, editing a service, switching it on
   - new agent keys, changing which services a key or connected app can use
   - adding or removing a passkey
 - Each confirmation is bound to that one request and used once.
 - Deny, switching off and other narrowing steps stay one tap.
-- Notifications show **Review** and **Deny**; Allow opens the page.
+- Notifications show **Review** and **Deny**; Allow once is on the page.
 - Adding a passkey sends a notification to your browsers.
 - Lost every passkey? On the server: `sparekey-mcp reset-passkeys <user>`.
 

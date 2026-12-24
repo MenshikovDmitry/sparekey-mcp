@@ -4,6 +4,9 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Changed
+- New **Account** page (click your name at the top; on a phone **More → Account**) holds notifications and passkeys. **Approvals** now shows only approvals, with a **Turn on notifications** link while they are off in this browser. **Allow** on an approval card and notification is now **Allow once**.
+
 ## [0.11.0] - 2026-12-23
 
 **Upgrading:** back up `/data` first. This release moves the database to schema 15; 0.10.x can't open it.
