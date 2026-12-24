@@ -48,7 +48,7 @@ docker compose start
 ## 2. Create an agent key
 
 1. Open the admin UI at **http://localhost:8081**. Sign in as `admin` with the password from `secrets/admin_password`.
-2. **Access** > create a key, one per client (e.g. `claude-code-laptop`). Agent keys start with `kh_`.
+2. **Access** > **New key**, one per client (e.g. `claude-code-laptop`). Agent keys start with `kh_`.
 3. Copy it once:
 
 ```sh

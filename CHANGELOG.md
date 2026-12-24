@@ -4,6 +4,10 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Changed
+- First run: an empty **Services** page offers two paths, **Connect an agent** (recommended: the agent proposes services, you paste the key and approve) and **Add a service yourself**. Once a key or app exists, it shows a short prompt to paste into your agent instead.
+- **Access**: **New key** opens the create form. After a key is made, the reveal panel ends with that same next-step prompt. **Edit** saves name, services, read only and expiry with one **Save**, and **Revoke** (**Disconnect** for an app) moved inside **Edit**.
+
 ## [0.11.0] - 2026-12-23
 
 **Upgrading:** back up `/data` first. This release moves the database to schema 15; 0.10.x can't open it.
