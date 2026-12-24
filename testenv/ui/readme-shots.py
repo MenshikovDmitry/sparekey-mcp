@@ -55,7 +55,7 @@ with sync_playwright() as p:
         pg.wait_for_timeout(900); pg.evaluate("document.getElementById('toast').hidden = true")
         pg.screenshot(path=f"/out/{name}.png", full_page=full)
     pg.goto(B + "/#/services"); pg.reload(); pg.wait_for_selector("a.card"); shot("services")
-    pg.goto(B + "/#/service/" + fid); pg.wait_for_selector("text=Suggested endpoints"); shot("service")
+    pg.goto(B + "/#/service/" + fid); pg.wait_for_selector("[data-tour=review-banner]"); shot("service")
     pg.click("button:has-text('Expand all')"); pg.evaluate("document.querySelector('table.tree').scrollIntoView()"); pg.wait_for_timeout(300)
     pg.evaluate("window.scrollBy(0,-120)"); shot("rules")
     x = [s for s in r.get(B + "/api/service-suggestions").json() if s["name"] == "manyfold"][0]

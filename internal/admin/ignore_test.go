@@ -9,8 +9,8 @@ import (
 	"sparekey-mcp/internal/store"
 )
 
-// Ignore drops suggestions as if they were never made: no rule, no
-// decline, and the agent can suggest them again at once.
+// Ignore (Deny in the UI) drops suggestions as if they were never made: no
+// rule, nothing remembered, and the agent can suggest them again at once.
 func TestIgnoreSuggestions(t *testing.T) {
 	r := newRig(t, false)
 	boss, _, _ := r.browser(ssotest.User{Sub: "b", Email: "boss@example.com", Verified: true})
@@ -41,9 +41,6 @@ func TestIgnoreSuggestions(t *testing.T) {
 	if l, _ := r.s.E.S.SuggestedList(sid); len(l) != 0 {
 		t.Fatalf("left after ignore all: %+v", l)
 	}
-	if dl, _ := r.s.E.S.DeclinedList(sid); len(dl) != 0 {
-		t.Fatalf("ignore declined: %+v", dl)
-	}
 	if rs, _ := r.s.E.S.Rules(sid); len(rs) != 0 {
 		t.Fatalf("ignore made rules: %+v", rs)
 	}
@@ -65,9 +62,6 @@ func TestIgnoreSuggestions(t *testing.T) {
 	}
 	if st, _ := r.do(boss, "POST", "/api/service-suggestions/"+list[0].ID+"/ignore", `{}`); st != 200 {
 		t.Fatal("ignore proposal", st)
-	}
-	if d, _ := r.s.E.S.DeclinedServices(owner); len(d) != 0 {
-		t.Fatalf("ignore declined the proposal: %+v", d)
 	}
 	if res, err := r.s.E.SuggestService(ctx, "agent", core.ServiceSuggestInput{Name: "junk", BaseURL: "https://junk.example.com"}); err != nil || res.Status != "pending" {
 		t.Fatalf("propose again after ignore: %+v %v", res, err)

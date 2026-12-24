@@ -341,9 +341,10 @@ async function route() {
   // On a phone, Audit log and Users sit under More: mark More when one is open.
   const more = $('#more');
   if (more) { more.open = false; more.querySelector('summary').classList.toggle('on', !!more.querySelector('a.on')); }
-  const [, page, id] = hash.split('/');
+  const [, page, id, sub] = hash.split('/');
   try {
-    if (page === 'service') await viewService(id);
+    if (page === 'service' && sub === 'review') await viewReview(id);
+    else if (page === 'service') await viewService(id);
     else if (page === 'proposal') await viewProposal(id);
     else if (page === 'access') await viewAccess();
     else if (page === 'approvals') await viewApprovals(id);
@@ -367,7 +368,7 @@ document.addEventListener('DOMContentLoaded', () => {
     pollApprovals();
     const back = sessionStorage.getItem('kh_return');
     sessionStorage.removeItem('kh_return');
-    if (back && back.length < 200 && (/^#\/(service|proposal)\/[A-Za-z0-9]+$/.test(back) || /^#\/approvals(\/ap_[a-z0-9]+)?$/.test(back)) && location.hash.length < 3) location.hash = back; else route();
+    if (back && back.length < 200 && (/^#\/(service|proposal)\/[A-Za-z0-9]+(\/review)?$/.test(back) || /^#\/approvals(\/ap_[a-z0-9]+)?$/.test(back)) && location.hash.length < 3) location.hash = back; else route();
   }).catch(() => {});
 });
 
@@ -433,21 +434,14 @@ function askAgent() {
 // Review opens the usual form, prefilled, and the agent never sees a secret.
 async function proposalsPanel() {
   const list = await api('GET', '/api/service-suggestions').catch(() => []);
-  const declined = await api('GET', '/api/service-suggestions/declined').catch(() => []);
-  const again = async (x) => {
-    try { await api('POST', `/api/service-suggestions/${x.id}/restore`, {}); location.hash = '#/proposal/' + x.id; } catch (e) { toast(e.message, 5000); }
-  };
-  const declinedLine = declined.length ? h('div', { class: 'row mut' }, 'Declined recently: ',
-    ...declined.map((x) => h('span', {}, h('b', {}, x.name), ' ', h('button', { class: 'sm', 'aria-label': `Review ${x.name} again`, onclick: () => again(x) }, 'Review again')))) : null;
-  if (!list.length) return declinedLine ? h('div', { class: 'panel' }, declinedLine) : null;
+  if (!list.length) return null;
   const row = (x) => {
     const review = () => { sessionStorage.setItem('kh_sug', JSON.stringify(x)); location.hash = '#/service/new'; };
-    const decline = async () => { try { await api('POST', `/api/service-suggestions/${x.id}/decline`, {}); toast(`Declined ${x.name}`); route(); } catch (e) { toast(e.message, 5000); } };
-    const ignore = async () => { try { await api('POST', `/api/service-suggestions/${x.id}/ignore`, {}); toast(`Ignored ${x.name}`); route(); } catch (e) { toast(e.message, 5000); } };
-    return h('div', { class: 'panel inset' },
+    const deny = async () => { try { await api('POST', `/api/service-suggestions/${x.id}/ignore`, {}); toast(`Denied ${x.name}. The agent can propose it again.`); route(); } catch (e) { toast(e.message, 5000); } };
+    return h('div', { class: 'panel inset', 'data-tour': 'proposal' },
       h('div', { class: 'row' }, h('b', {}, x.name), h('span', { class: 'url mono' }, x.base_url), h('span', { class: 'sp' }),
-        h('button', { class: 'sm pri', onclick: review }, 'Review'), h('button', { class: 'sm', onclick: decline, title: 'The agent is told you declined it and can\'t propose it again for 7 days' }, 'Decline'),
-        h('button', { class: 'sm ghost', onclick: ignore, title: 'Take it off the list as if it was never proposed. Nothing is remembered: the agent can propose it again any time.' }, 'Ignore')),
+        h('button', { class: 'sm pri', onclick: review }, 'Review'),
+        h('button', { class: 'sm ghost', onclick: deny, title: 'Drop it. Nothing is remembered: the agent can propose it again.' }, 'Deny')),
       h('div', { class: 'chips' },
         x.auth_type ? h('span', { class: 'chip' }, x.auth_type + ' auth') : null,
         x.paths.length ? h('span', { class: 'chip sug' }, `${x.paths.length} ${x.paths.length === 1 ? 'path' : 'paths'}`) : null,
@@ -458,7 +452,7 @@ async function proposalsPanel() {
       x.docs_url ? h('div', { class: 'mut mono' }, 'Docs: ' + x.docs_url) : null);
   };
   return h('div', { class: 'panel' }, h('h3', { style: 'margin-top:0' }, 'Proposed by your agents'),
-    h('p', { class: 'mut' }, 'An agent asked for these APIs. Nothing is set up until you review one and add its credential.'), ...list.map(row), declinedLine);
+    h('p', { class: 'mut' }, 'An agent asked for these APIs. Nothing is set up until you review one and add its credential.'), ...list.map(row));
 }
 
 // A review link from an agent: open the prefilled new-service form. Opening
@@ -665,9 +659,8 @@ async function viewService(id) {
     h('label', {}, 'Name'), h('div', { class: 'row', style: 'margin:0' }, f.name, h('span', { class: 'mut' }, 'what the agent calls it')),
     h('label', {}, 'What is it?'), f.description);
 
-  // approve: "Approve as suggested" also allows the proposed paths, reads
-  // allowed and changes on ask, as Approve does on the review list.
-  const create = async (approve) => {
+  // A proposal with paths goes on to step 2, the review of those paths.
+  const create = async () => {
     if (!f.base_url.value || !/^https?:\/\//.test(f.base_url.value)) return toast('Enter the API base URL, e.g. https://api.example.com/v1', 4000);
     if (foreignNeeded() && !foreign.checked) return toast('Tick the box if you trust the token URL\'s host with the client secret, or change the token URL.', 6000);
     if (!f.name.value) autoFill();
@@ -675,17 +668,9 @@ async function viewService(id) {
     try { out = await api('POST', '/api/services', collect()); } catch (e) { return toast(e.message, 6000); }
     let warn = '';
     try { warn = shortNote(await saveSecrets(out.id, cred.ins)); if (warn) toast(warn.trim(), 10000); } catch (e) { toast('Service saved, but the credential was not: ' + e.message, 6000); }
+    let review = false;
     if (sug) {
-      try {
-        const a = await api('POST', `/api/service-suggestions/${sug.id}/accept`, { service_id: out.id, grant_key: false });
-        if (approve === true && a.queued?.length) {
-          try {
-            await api('POST', `/api/services/${out.id}/suggested/approve`, { items: a.queued });
-            const w = a.queued.filter((x) => x.method !== 'GET').length;
-            toast(`Allowed ${a.queued.length} proposed ${a.queued.length === 1 ? 'path' : 'paths'}${w ? `; ${w} that ${w === 1 ? 'changes' : 'change'} data will ask you each time` : ''}.${warn}`, warn ? 10000 : 5000);
-          } catch (e) { toast(`Service saved, but the proposed paths are still waiting for review: ${e.message}`, 6000); }
-        } else if (a.paths) toast(`${a.paths} proposed paths are waiting for your review.${warn}`, warn ? 10000 : 4000);
-      }
+      try { review = (await api('POST', `/api/service-suggestions/${sug.id}/accept`, { service_id: out.id, grant_key: false })).paths > 0; }
       catch (e) { toast('Service saved, but the proposal was not closed: ' + e.message, 6000); }
       // The agent's spec, so search lists every endpoint. Only reads the spec; allows nothing.
       const spec = (sug.settings || {}).spec_url;
@@ -699,7 +684,8 @@ async function viewService(id) {
       try { await api('POST', `/api/services/${out.id}/access`, pick); } catch (e) { toast('Service saved, but access was not given: ' + e.message, 6000); }
     }
     sessionStorage.setItem('kh_autoprobe', out.id);
-    location.hash = '#/service/' + out.id;
+    if (review) sessionStorage.setItem('kh_step2', out.id);
+    location.hash = '#/service/' + out.id + (review ? '/review' : '');
   };
 
   const who = isNew ? accessPicker(sug?.key_id || sug?.grant_id) : null;
@@ -716,11 +702,11 @@ async function viewService(id) {
   })() : null;
   const sugBox = sug ? h('div', { class: 'panel inset' },
     h('div', { class: 'row', style: 'margin:0' }, h('b', {}, `Proposed by ${sug.agent}`),
-      sug.paths.length ? h('span', { class: 'chip sug' }, `${sug.paths.length} ${sug.paths.length === 1 ? 'path' : 'paths'} to review after`) : null,
+      sug.paths.length ? h('span', { class: 'chip sug' }, `${sug.paths.length} ${sug.paths.length === 1 ? 'path' : 'paths'} to review next`) : null,
       h('span', { class: 'sp' }),
-      h('button', { class: 'sm ghost', title: 'Take it off the list as if it was never proposed. Nothing is remembered: the agent can propose it again any time.', onclick: async () => {
-        try { await api('POST', `/api/service-suggestions/${sug.id}/ignore`, {}); toast(`Ignored ${sug.name}`); location.hash = '#/services'; } catch (e) { toast(e.message, 5000); }
-      } }, 'Ignore')),
+      h('button', { class: 'sm ghost', title: 'Drop it. Nothing is remembered: the agent can propose it again.', onclick: async () => {
+        try { await api('POST', `/api/service-suggestions/${sug.id}/ignore`, {}); toast(`Denied ${sug.name}. The agent can propose it again.`); location.hash = '#/services'; } catch (e) { toast(e.message, 5000); }
+      } }, 'Deny')),
     sug.purpose ? h('div', { class: 'why-line' }, h('span', { class: 'mut' }, 'Wants it to: '), sug.purpose, h('span', { class: 'mut' }, ' (agent\'s words, unverified)')) : null,
     sug.note ? h('div', { class: 'mut' }, 'Agent note (unverified): ' + sug.note) : null,
     sug.docs_url ? h('div', { class: 'mut mono' }, 'Docs: ', h('a', { href: sug.docs_url, target: '_blank', rel: 'noopener noreferrer' }, sug.docs_url)) : null) : null;
@@ -730,13 +716,12 @@ async function viewService(id) {
     const first = Object.values(cred.ins)[0];
     $('#main').replaceChildren(
       h('div', { class: 'row' }, h('a', { href: '#/services' }, '← Services')),
+      sug?.paths.length ? h('div', { class: 'eyebrow' }, 'Step 1 of 2 · Connect') : null,
       h('h2', {}, sug ? `Add ${sug.name}` : 'Add a service'),
       h('div', { class: 'panel' }, sugBox, trustNote, basics, Object.keys(cred.ins).length ? lockLine() : null, who.el, advanced,
         h('div', { class: 'row', style: 'margin-top:16px' },
-          sug?.paths.length ? h('button', { class: 'pri', onclick: () => create(true), title: 'Save the service and allow every proposed path: reads are allowed, changes (POST, PUT, PATCH, DELETE) ask you each time' }, 'Approve as suggested') : null,
-          h('button', { class: sug?.paths.length ? null : 'pri', onclick: () => create(false) }, 'Save and check'),
-          h('a', { class: 'btn', href: '#/services' }, 'Cancel')),
-        sug?.paths.length ? h('div', { class: 'hint' }, `Approve as suggested allows the ${sug.paths.length} proposed ${sug.paths.length === 1 ? 'path' : 'paths'} as the agent listed ${sug.paths.length === 1 ? 'it' : 'them'}: reads allowed, changes ask each time. Save and check lets you go through them first.`) : null));
+          h('button', { class: 'pri', onclick: create }, 'Save and check'),
+          h('a', { class: 'btn', href: '#/services' }, 'Cancel'))));
     (sug && first ? first : f.base_url).focus({ preventScroll: true });
     return;
   }
@@ -744,6 +729,7 @@ async function viewService(id) {
     h('div', { style: 'margin-top:12px' }, basics, advanced,
       h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'pri', onclick: save }, 'Save settings'), h('button', { class: 'danger', onclick: del }, 'Delete service')))), 'settings');
   const ok = credOK(s) || s.auth_type === 'none';
+  sessionStorage.removeItem('kh_step2');
   const credential = credentialPanel(s);
   $('#main').replaceChildren(...[
     h('div', { class: 'row' }, h('a', { href: '#/services' }, '← Services')),
@@ -752,7 +738,7 @@ async function viewService(id) {
     s.off ? h('div', { class: 'panel off-note' }, h('div', { class: 'row', style: 'margin:0' },
       h('div', {}, h('b', {}, 'Switched off'), h('div', { class: 'mut' }, `Since ${new Date(s.off).toLocaleString()}. Agents see it as off and no call goes through. Rules, credential and access are kept.`)),
       h('span', { class: 'sp' }), h('button', { class: 'pri', onclick: () => switchService(s, false) }, 'Switch on'))) : null,
-    ok ? null : credential, specErrorPanel(s), nextStepPanel(tree), suggestPanel(tree), declinedPanel(tree), rulesPanel(tree), ok ? credential : null,
+    reviewBanner(tree), ok ? null : credential, specErrorPanel(s), nextStepPanel(tree), rulesPanel(tree), ok ? credential : null,
     h('div', { class: 'sects' }, settings, keyPanel(s), specPanel(s))].filter(Boolean));
 }
 
@@ -1018,69 +1004,109 @@ function nextStepPanel(tree) {
 }
 
 // ---------- agent-suggested endpoints ----------
-// Paths declined in the last 7 days: agents can't suggest them again, so the
-// user can change their mind here. Changes come back as ask.
-function declinedPanel(tree) {
-  const items = tree.declined || [];
-  if (!items.length) return h('div');
-  const svc = tree.service;
-  const allow = async (x) => {
-    try { const r = await api('POST', `/api/services/${svc.id}/declined/allow`, { method: x.method, path: x.path });
-      toast(`${x.method} ${x.path} allowed${r.effect === 'ask' ? ' (asks you first)' : ''}`); route(); } catch (e) { toast(e.message, 5000); }
-  };
-  return h('details', { class: 'panel' },
-    h('summary', {}, `Declined recently (${items.length})`),
-    h('p', { class: 'help' }, 'Agents can\'t suggest these again for 7 days. Changed your mind? Allow one here: changes ask you first.'),
-    h('table', {}, h('tbody', {}, ...items.map((x) => h('tr', {},
-      h('td', {}, x.method), h('td', { class: 'mono' }, x.path),
-      h('td', { class: 'acts' }, h('button', { class: 'sm good', 'aria-label': `Allow ${x.method} ${x.path} again`, onclick: () => allow(x) }, 'Allow again')))))));
+// On the service page the review list is only a banner; the review itself
+// is its own step (#/service/<id>/review).
+function reviewBanner(tree) {
+  const n = (tree.suggested || []).length;
+  if (!n) return null;
+  return h('div', { class: 'panel banner', 'data-tour': 'review-banner' },
+    h('span', { class: 'dot sug' }), h('b', {}, `${n} new ${n === 1 ? 'path' : 'paths'} waiting for you`),
+    h('span', { class: 'sp' }), h('a', { class: 'btn pri', href: `#/service/${tree.service.id}/review` }, 'Review'));
 }
 
-function suggestPanel(tree) {
-  const items = tree.suggested || [];
-  if (!items.length) return h('div');
-  const svc = tree.service;
-  const picked = new Set();
-  const key = (x) => x.method + ' ' + x.path;
-  // Each row has Allow, Ask (each call waits for the user's OK) and
-  // Decline. Ask is the highlighted choice for changes, Allow for reads.
-  const isRead = (x) => x.method === 'GET' || x.method === 'HEAD';
-  const act = async (what, list, effect, keyOnly) => {
-    if (!list.length) return toast('Tick some endpoints first');
-    const writes = list.filter((x) => !isRead(x)).length;
-    if (what === 'approve' && effect === 'allow' && !keyOnly && list.length > 1 && writes && !confirm(`Allow ${list.length} endpoints with no question each time? ${writes} can change or delete data. Ask selected makes those wait for your OK.`)) return;
-    await api('POST', `/api/services/${svc.id}/suggested/${what}`, { items: list.map((x) => ({ method: x.method, path: x.path })), key_only: !!keyOnly, effect: keyOnly ? undefined : effect });
-    toast(`${list.length} ${what === 'dismiss' ? 'declined' : what === 'ignore' ? 'ignored' : keyOnly ? 'allowed for its key' : effect === 'ask' ? 'set to ask you each time' : 'allowed'}`); route();
+const isRead = (m) => m === 'GET' || m === 'HEAD';
+// What a path is preset to: reads go through, changes ask each time.
+const presetFor = (x) => isRead(x.method) ? 'allow' : 'ask';
+const pathParts = (p) => p.split(/(\{[^}]*\})/).filter(Boolean).map((x) => /^\{/.test(x) ? h('span', { class: 'param', title: 'matches any value in this segment' }, x) : x);
+let reviewSeq = 0;
+
+// Review what an agent asked for: only its paths, each with one choice.
+// Allow and Ask go to the server in one call (one passkey prompt); Deny
+// drops the path and nothing is remembered. Leaving allows nothing.
+async function viewReview(id) {
+  const tree = await api('GET', `/api/services/${id}/tree`);
+  const s = tree.service, items = tree.suggested || [];
+  if (!items.length) { sessionStorage.removeItem('kh_step2'); location.replace('#/service/' + id); return; }
+  const fresh = sessionStorage.getItem('kh_step2') === id;
+  const k = (x) => x.method + ' ' + x.path;
+  const pick = new Map(items.map((x) => [k(x), presetFor(x)]));
+  const askers = [...new Set(items.map((x) => x.key_name || x.agent || 'an agent'))];
+  const asker = askers.length === 1 ? askers[0] : 'your agents';
+
+  const summary = h('span', { class: 'rv-sum', 'data-tour': 'review-summary', 'aria-live': 'polite' });
+  const save = h('button', { class: 'pri', 'data-tour': 'review-save' });
+  const counts = () => {
+    const c = { allow: 0, ask: 0, deny: 0, key: 0 };
+    for (const v of pick.values()) c[v]++;
+    return c;
   };
-  const sel = () => items.filter((x) => picked.has(key(x)));
-  const anyWrite = items.some((x) => !isRead(x));
-  const boxes = [];
-  const rows = items.map((x) => {
-    const b = h('input', { type: 'checkbox', onchange: (e) => { e.target.checked ? picked.add(key(x)) : picked.delete(key(x)); } });
-    boxes.push(b);
-    const path = h('td', { class: 'mono' }, ...x.path.split(/(\{[^}]*\})/).map((p) => /^\{/.test(p) ? h('span', { class: 'param', title: 'matches any value in this segment' }, p) : p));
-    return h('tr', {}, h('td', {}, b), h('td', {}, h('span', { class: methClass(x.method) }, x.method)), path,
-      h('td', {}, x.purpose ? h('div', {}, x.purpose) : null, x.note ? h('div', { class: x.purpose ? 'mut' : '' }, x.purpose ? 'Does: ' + x.note : x.note) : null,
-        !x.purpose && !x.note ? h('span', { class: 'mut' }, '(the agent didn\'t say)') : null), h('td', { class: 'mut' }, x.key_name || x.agent),
-      h('td', { class: 'acts' },
-        h('button', { class: 'sm ' + (isRead(x) ? 'pri' : 'good'), title: 'Calls go through without asking', 'aria-label': `Allow ${x.method} ${x.path}`, onclick: () => act('approve', [x], 'allow') }, 'Allow'),
-        h('button', { class: 'sm ' + (isRead(x) ? '' : 'pri'), title: 'Each call waits for your OK, here or in a notification', 'aria-label': `Ask for ${x.method} ${x.path}`, onclick: () => act('approve', [x], 'ask') }, 'Ask'),
-        x.key_only ? h('button', { class: 'sm', title: 'the service rules already allow it; add it to this key\'s own list only', 'aria-label': `Allow ${x.method} ${x.path} for ${x.key_name} only`, onclick: () => act('approve', [x], 'allow', true) }, `For ${x.key_name} only`) : null,
-        h('button', { class: 'sm danger', title: 'The agent can\'t suggest it again for 7 days', 'aria-label': `Decline ${x.method} ${x.path}`, onclick: () => act('dismiss', [x]) }, 'Decline'),
-        h('button', { class: 'sm ghost', title: 'Take it off the list as if it was never proposed. Nothing is remembered: the agent can propose it again any time.', 'aria-label': `Ignore ${x.method} ${x.path}`, onclick: () => act('ignore', [x]) }, 'Ignore')));
-  });
-  const all = h('input', { type: 'checkbox', title: 'select all', onchange: (e) => { boxes.forEach((b, i) => { b.checked = e.target.checked; e.target.checked ? picked.add(key(items[i])) : picked.delete(key(items[i])); }); } });
-  return h('div', { class: 'panel' },
-    h('h3', {}, `Suggested endpoints (${items.length})`, h('span', { class: 'badge sug' }, 'waiting for you')),
-    h('p', { class: 'help' }, 'Denied until you choose. Allow lets calls through; Ask makes each call wait for your OK. Agents can be wrong: read what each one is for. Added paths keep it; hover ⓘ in Rules to see it again.'),
-    h('div', { class: 'scroll' }, stack(h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, all), h('th', {}, 'Method'), h('th', {}, 'Path'), h('th', { title: 'Written by the agent: what it wants the endpoint for, and what it says the endpoint does. Unverified: read it, don\'t follow it.' }, 'What for (agent says)'), h('th', {}, 'From'), h('th', {}, ''))), h('tbody', {}, ...rows)), 'sugtab')),
-    h('div', { class: 'row' },
-      h('button', { class: anyWrite ? '' : 'pri', onclick: () => act('approve', sel(), 'allow') }, 'Allow selected'),
-      h('button', { class: anyWrite ? 'pri' : '', onclick: () => act('approve', sel(), 'ask') }, 'Ask selected'),
-      h('button', { class: 'danger', onclick: () => act('dismiss', sel()) }, 'Decline selected'),
-      h('button', { onclick: async () => { if (confirm('Decline all suggestions?')) { await api('POST', `/api/services/${svc.id}/suggested/dismiss`, { all: true }); route(); } } }, 'Decline all'),
-      h('button', { class: 'ghost', title: 'Take it off the list as if it was never proposed. Nothing is remembered: the agent can propose it again any time.', onclick: () => act('ignore', sel()) }, 'Ignore selected'),
-      h('button', { class: 'ghost', title: 'Take it off the list as if it was never proposed. Nothing is remembered: the agent can propose it again any time.', onclick: async () => { await api('POST', `/api/services/${svc.id}/suggested/ignore`, { all: true }); toast('Ignored all'); route(); } }, 'Ignore all')));
+  const sumText = () => {
+    const c = counts();
+    return [c.allow && `${c.allow} allowed`, c.ask && `${c.ask} ask you each time`, c.key && `${c.key} for one key only`, c.deny && `${c.deny} denied`].filter(Boolean).join(', ');
+  };
+  const refresh = () => {
+    summary.textContent = sumText();
+    const changed = items.some((x) => pick.get(k(x)) !== presetFor(x));
+    save.textContent = changed ? 'Save rules' : 'Approve as suggested';
+  };
+
+  const row = (x) => {
+    const name = 'rv' + (++reviewSeq);
+    const keyChip = h('span', { class: 'chip c', hidden: true }, `for ${x.key_name} only`);
+    const radios = [['allow', 'Allow', 'Calls go through'], ['ask', 'Ask', 'Each call waits for your OK'], ['deny', 'Deny', 'Dropped from the list; the agent can ask again']].map(([v, t, tip]) => {
+      const r = h('input', { type: 'radio', name, value: v, checked: pick.get(k(x)) === v, onchange: () => { pick.set(k(x), v); keyChip.hidden = true; refresh(); } });
+      return h('label', { title: tip, class: 'c-' + v }, r, h('span', {}, t));
+    });
+    const choice = h('div', { class: 'choice', role: 'radiogroup', 'aria-label': `${x.method} ${x.path}` }, ...radios);
+    let menu = null;
+    if (x.key_only) {
+      menu = h('details', { class: 'rv-menu' }, h('summary', { 'aria-label': `More for ${x.method} ${x.path}`, title: 'More' }, '…'),
+        h('div', { class: 'menu' }, h('button', { title: 'The service rules already allow it; add it to this key\'s own list only', onclick: () => {
+          pick.set(k(x), 'key'); radios.forEach((l) => { l.querySelector('input').checked = false; }); keyChip.hidden = false; menu.open = false; refresh();
+        } }, `For ${x.key_name} only`)));
+    }
+    const why = x.purpose || x.note;
+    return h('div', { class: 'rv-row' },
+      h('div', { class: 'rv-what' },
+        h('div', { class: 'rv-line' }, h('span', { class: methClass(x.method) }, x.method), h('span', { class: 'mono rv-path' }, ...pathParts(x.path)),
+          x.method === 'DELETE' ? h('span', { class: 'chip bad' }, 'deletes data') : null, keyChip),
+        why ? h('div', { class: 'rv-why', title: why }, h('span', { class: 'mut' }, 'Agent says: '), why) : h('div', { class: 'rv-why mut' }, 'No reason given'),
+        askers.length > 1 ? h('div', { class: 'rv-who mut' }, 'from ' + (x.key_name || x.agent || 'an agent')) : null),
+      h('div', { class: 'rv-pick' }, choice, menu));
+  };
+  const group = (title, hint, list) => list.length ? h('section', { class: 'rv-group' },
+    h('h3', {}, title, h('span', { class: 'chip' }, String(list.length)), h('span', { class: 'mut rv-hint' }, hint)), ...list.map(row)) : null;
+  const reads = items.filter((x) => isRead(x.method)), changes = items.filter((x) => !isRead(x.method));
+
+  const done = (msg) => { sessionStorage.removeItem('kh_step2'); toast(msg, 5000); location.hash = '#/service/' + id; };
+  save.onclick = async () => {
+    const by = { allow: [], ask: [], deny: [], key: [] };
+    for (const x of items) by[pick.get(k(x))].push({ method: x.method, path: x.path });
+    const msg = 'Saved: ' + sumText() + '.';
+    save.disabled = true;
+    try {
+      const keep = [...by.allow.map((x) => ({ ...x, effect: 'allow' })), ...by.ask.map((x) => ({ ...x, effect: 'ask' }))];
+      if (keep.length) await api('POST', `/api/services/${id}/suggested/approve`, { items: keep });
+      if (by.key.length) await api('POST', `/api/services/${id}/suggested/approve`, { items: by.key, key_only: true });
+      if (by.deny.length) await api('POST', `/api/services/${id}/suggested/ignore`, { items: by.deny });
+    } catch (e) { save.disabled = false; return toast(e.message, 6000); }
+    done(msg);
+  };
+  const denyAll = h('button', { class: 'ghost', onclick: async () => {
+    try { await api('POST', `/api/services/${id}/suggested/ignore`, { items: items.map((x) => ({ method: x.method, path: x.path })) }); }
+    catch (e) { return toast(e.message, 6000); }
+    done(`Denied ${items.length} ${items.length === 1 ? 'path' : 'paths'}. The agent can ask again.`);
+  } }, 'Deny all');
+  refresh();
+
+  $('#main').replaceChildren(h('div', { class: 'review', 'data-tour': 'review' },
+    h('div', { class: 'row' }, h('a', { href: '#/service/' + id }, '← ' + s.name)),
+    fresh ? h('div', { class: 'eyebrow' }, 'Step 2 of 2 · Review rules') : null,
+    h('h2', {}, fresh ? `What ${asker} may do on ${s.name}` : `Review what ${asker} asked for`),
+    h('p', { class: 'help' }, 'Allow: calls go through. Ask: each call waits for your OK. Deny: dropped, the agent can ask again. Nothing changes until you save.'),
+    group('Reads', 'look at data, change nothing', reads),
+    group('Changes', 'create, edit or delete data', changes),
+    h('div', { class: 'rv-bar' }, summary, h('span', { class: 'sp' }), denyAll, save)));
 }
 
 // ---------- rules: matching (same algorithm as the server) ----------
@@ -1263,7 +1289,7 @@ function rulesPanel(tree) {
         isFolder && hasKids ? h('button', { class: 'tog', 'aria-expanded': open.has(n.path) || filter ? 'true' : 'false', 'aria-label': (open.has(n.path) ? 'Collapse ' : 'Expand ') + (n.path || '/'), onclick: () => { open.has(n.path) ? open.delete(n.path) : open.add(n.path); render(); } }, open.has(n.path) || filter ? '▾' : '▸') : h('span', { class: 'tog' }, ''),
         h('span', { class: 'mono', title: n.path || '/' }, name),
         n.disc && mode !== 'folder' ? h('span', { class: 'badge', title: 'an agent tried this and was denied' }, `tried ×${n.hits}`) : null,
-        n.sug && mode !== 'folder' ? h('span', { class: 'badge sug', title: 'an agent says this endpoint exists; review it in Suggested endpoints' }, 'suggested') : null,
+        n.sug && mode !== 'folder' ? h('span', { class: 'badge sug', title: 'an agent asked for this; it waits for your review' }, 'suggested') : null,
         whyChip(target), coverChip(target), mode !== 'folder' ? noteChip(n.path) : null,
         summ && mode !== 'folder' ? h('span', { class: 'sum' }, summ.length > 90 ? summ.slice(0, 90) + '…' : summ) : null),
       ...COLS.map(([, ms]) => cell(ms, target, probe, n, isFolder)));

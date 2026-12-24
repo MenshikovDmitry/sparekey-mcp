@@ -41,8 +41,8 @@ func TestServiceSuggestions(t *testing.T) {
 		t.Fatalf("list: %s", b)
 	}
 	other, _, _ := r.browser(ssotest.User{Sub: "o", Email: "o@example.com", Verified: true, Groups: []string{"users"}})
-	if st, _ := r.do(other, "POST", "/api/service-suggestions/"+list[0].ID+"/decline", `{}`); st != 404 {
-		t.Fatalf("another user declined it: %d", st)
+	if st, _ := r.do(other, "POST", "/api/service-suggestions/"+list[0].ID+"/ignore", `{}`); st != 404 {
+		t.Fatalf("another user denied it: %d", st)
 	}
 	if st, _ := r.do(boss, "POST", "/api/service-suggestions/"+list[0].ID+"/accept", `{"service_id":"nope"}`); st != 400 {
 		t.Fatalf("accept with no service: %d", st)
@@ -60,8 +60,8 @@ func TestServiceSuggestions(t *testing.T) {
 	if st != 200 || out["paths"].(float64) != 1 {
 		t.Fatalf("accept: %d %v", st, out)
 	}
-	// queued is what "Approve as suggested" sends back to approve: the
-	// login path is not in it.
+	// queued lists the paths now on the review list: the login path is
+	// not in it.
 	q, _ := out["queued"].([]any)
 	if len(q) != 1 || q[0].(map[string]any)["path"] != "/repos/search" {
 		t.Fatalf("queued: %v", out["queued"])
@@ -79,59 +79,20 @@ func TestServiceSuggestions(t *testing.T) {
 	if rs, _ := r.s.E.S.Rules(sid); len(rs) != 1 || rs[0].Effect != "allow" {
 		t.Fatalf("rules after approve as suggested: %+v", rs)
 	}
-	if st, _ := r.do(boss, "POST", "/api/service-suggestions/"+list[1].ID+"/decline", `{}`); st != 200 {
-		t.Fatal("decline", st)
+	// Deny keeps nothing: the agent may propose it again.
+	if st, _ := r.do(boss, "POST", "/api/service-suggestions/"+list[1].ID+"/ignore", `{}`); st != 200 {
+		t.Fatal("deny", st)
 	}
 	if left, _ := r.s.E.S.SuggestedServices(owner); len(left) != 0 {
 		t.Fatalf("left: %+v", left)
 	}
-	if res, _ := r.s.E.SuggestService(ctx, "agent", core.ServiceSuggestInput{Name: "junk", BaseURL: "https://junk.example.com"}); res.Status != "declined" {
-		t.Fatalf("re-proposed after decline: %+v", res)
+	if res, _ := r.s.E.SuggestService(ctx, "agent", core.ServiceSuggestInput{Name: "junk", BaseURL: "https://junk.example.com"}); res.Status != "pending" {
+		t.Fatalf("re-proposed after deny: %+v", res)
 	}
-	// Review again: the declined proposal is listed and can be put back.
-	resp, _ = boss.Get(r.srv.URL + "/api/service-suggestions/declined")
-	b, _ = io.ReadAll(resp.Body)
-	resp.Body.Close()
-	var dl []store.SuggestedService
-	json.Unmarshal(b, &dl)
-	if len(dl) != 1 || dl[0].Name != "junk" {
-		t.Fatalf("declined list: %s", b)
-	}
-	if st, _ := r.do(other, "POST", "/api/service-suggestions/"+dl[0].ID+"/restore", `{}`); st != 404 {
-		t.Fatalf("another user restored it: %d", st)
-	}
-	if st, _ := r.do(boss, "POST", "/api/service-suggestions/"+dl[0].ID+"/restore", `{}`); st != 200 {
-		t.Fatal("restore", st)
-	}
-	if left, _ := r.s.E.S.SuggestedServices(owner); len(left) != 1 || left[0].Name != "junk" {
-		t.Fatalf("not back for review: %+v", left)
-	}
-}
-
-// A declined path can be allowed again from the service page: reads allow,
-// changes ask.
-func TestAllowDeclinedPath(t *testing.T) {
-	r := newRig(t, false)
-	boss, _, _ := r.browser(ssotest.User{Sub: "b", Email: "boss@example.com", Verified: true})
-	_, svc := r.do(boss, "POST", "/api/services", `{"name":"notes","base_url":"https://notes.example.com","auth_type":"bearer"}`)
-	sid := svc["id"].(string)
-	r.s.E.S.AddSuggested(sid, "agent", "", []store.Suggested{{Method: "GET", Path: "/notes"}, {Method: "DELETE", Path: "/notes/{id}"}})
-	if st, _ := r.do(boss, "POST", "/api/services/"+sid+"/suggested/dismiss", `{"all":true}`); st != 200 {
-		t.Fatal("dismiss", st)
-	}
-	if st, _ := r.do(boss, "POST", "/api/services/"+sid+"/declined/allow", `{"method":"POST","path":"/other"}`); st != 400 {
-		t.Fatalf("allowed a path that was never declined: %d", st)
-	}
-	for _, c := range []struct{ m, p, eff string }{{"GET", "/notes", "allow"}, {"DELETE", "/notes/{id}", "ask"}} {
-		if st, out := r.do(boss, "POST", "/api/services/"+sid+"/declined/allow", `{"method":"`+c.m+`","path":"`+c.p+`"}`); st != 200 || out["effect"] != c.eff {
-			t.Fatalf("%s %s: %d %v", c.m, c.p, st, out)
+	for _, gone := range []string{"/decline", "/restore"} {
+		if st, _ := r.do(boss, "POST", "/api/service-suggestions/"+list[1].ID+gone, `{}`); st != 404 && st != 405 {
+			t.Fatalf("%s still answers: %d", gone, st)
 		}
-	}
-	if dl, _ := r.s.E.S.DeclinedList(sid); len(dl) != 0 {
-		t.Fatalf("still declined: %+v", dl)
-	}
-	if rs, _ := r.s.E.S.Rules(sid); len(rs) != 2 {
-		t.Fatalf("rules: %+v", rs)
 	}
 }
 
