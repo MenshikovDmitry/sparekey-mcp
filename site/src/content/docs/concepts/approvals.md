@@ -17,7 +17,7 @@ An **ask** rule lets the agent make a call, but only after you say yes to that o
 
 | button | allows |
 |---|---|
-| **Allow** | this exact call, once |
+| **Allow once** | this exact call, once |
 | **Allow like this for 10 min** (menu: 10 min, 1 h) | this call, plus this agent's calls with the same method under the same rule (say `DELETE /models/*`), for the time you pick |
 | **Always allow** (menu: Always) | this call, plus a rule so this method and path stop asking, for every agent |
 | **Deny** | nothing |
@@ -29,7 +29,7 @@ The menu only changes the button; nothing is approved until you press it. The gr
 ## Rules of the hold
 
 - One approval = one call. The next call asks again, unless you chose **Allow like this**.
-- The rules must still be the ones the call was held under. If you changed them, **Allow like this** and **Always allow** refuse; **Allow** still works.
+- The rules must still be the ones the call was held under. If you changed them, **Allow like this** and **Always allow** refuse; **Allow once** still works.
 - At most 20 waiting per agent, so one busy agent can't hold up the rest.
 - Bound to the exact request (method, path, query, headers, body) and to the same key or app. A changed call asks again.
 - The summary is not part of the request: a resent call with other words is the same approval, and the card keeps the first summary. Trust the call line, not the words.
@@ -51,12 +51,12 @@ For batches, like 20 uploads in a row: one press instead of 20.
 
 ## Get notified
 
-**Approvals → Notify me in this browser**.
+Click your name at the top (on a phone: **More → Account**), then **Notify me in this browser**. Approvals shows a **Turn on notifications** link until you do.
 
 - Works with the tab closed, also on Android Chrome. On iPhone, add sparekey to the Home Screen first.
 - Needs https (or localhost).
 - Optional: also notify on new suggestions.
-- One subscription per browser, up to 10. Remove old ones on the same page.
+- One subscription per browser, up to 10. Remove old ones on the Account page.
 - Delivered by the browser's own push service (Google for Chrome, Mozilla for Firefox, Apple for Safari). The message is end-to-end encrypted; no third-party service and no webhooks.
 - Keys (VAPID) are made on first start and stored sealed in the database.
 
@@ -64,17 +64,17 @@ For batches, like 20 uploads in a row: one press instead of 20.
 
 | button | does |
 |---|---|
-| **Allow** | approves this call, using this browser's sign-in, then shows "Allowed: …" with what it was |
+| **Allow once** | approves this call, using this browser's sign-in, then shows "Allowed: …" with what it was |
 | **Deny** | refuses this call, then shows "Denied: …" |
 | **Review** | opens this request, with every answer |
 
-- You get **Allow** and **Deny** when the notification shows the whole call: no query, no body, path not cut off. Otherwise **Review** and **Deny**, so you never allow what you haven't seen.
+- You get **Allow once** and **Deny** when the notification shows the whole call: no query, no body, path not cut off. Otherwise **Review** and **Deny**, so you never allow what you haven't seen.
 - With a passkey: always **Review** and **Deny**. Allow on the page, with the passkey.
 - The title says what the call does (the agent's summary, or sparekey's reading); the text shows who asked and the method and path.
 - Tapping the notification itself opens the request.
-- Signed out or session expired: **Allow** and **Deny** open sparekey instead.
+- Signed out or session expired: **Allow once** and **Deny** open sparekey instead.
 - Notifications stay on screen until you answer (Chrome and Edge; Firefox on Windows).
-- **Send a test** (under Notify me) shows a test notification with a button, so you can check this browser draws them.
+- **Send a test** (Account page) shows a test notification with a button, so you can check this browser draws them.
 
 | browser | buttons |
 |---|---|

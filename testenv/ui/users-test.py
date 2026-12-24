@@ -1,10 +1,13 @@
-"""Browser test of the Users page: invite links and Sign out. Runs against
+"""Browser test of the Users page (invite links, Sign out) and the Account
+page (notifications, passkeys). Runs against
 testenv/uiserver (fake identity provider, dummy data); CI runs it on every
 push. Locally:
   go run ./testenv/uiserver &   # then
   python3 testenv/ui/users-test.py [base-url] [out-dir]
+Start uiserver with -push to also check the notifications nudge (CI does).
+PW_CHROMIUM=/path/to/chromium picks a local browser.
 """
-import os, sys, urllib.request
+import json, os, sys, urllib.request
 from playwright.sync_api import sync_playwright
 
 B = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:18081"
@@ -18,7 +21,8 @@ def as_user(sub, email, name, groups=""):
     urllib.request.urlopen(urllib.request.Request(f"{B}/__test/as?{q}", method="POST")).read()
 
 with sync_playwright() as p:
-    br = p.chromium.launch()
+    exe = os.environ.get("PW_CHROMIUM")
+    br = p.chromium.launch(executable_path=exe, args=["--no-sandbox", "--headless=new"]) if exe else p.chromium.launch()
     errs, csp = [], []
     def page():
         ctx = br.new_context(viewport={"width": 1280, "height": 900})
@@ -79,6 +83,54 @@ with sync_playwright() as p:
     friend.wait_for_selector("a.sso", timeout=10000)
     ok("signed-out person sees the sign-in page", friend.is_visible("a.sso"))
     shot(friend, "users-4-signed-out")
+
+    # Account page: notifications and passkeys live there, not on Approvals
+    push_on = json.loads(admin.request.get(B + "/api/push").text()).get("enabled") is True
+    # headless browsers block notifications unless granted
+    admin.context.grant_permissions(["notifications"], origin=B)
+    admin.goto(B + "/#/approvals")
+    admin.wait_for_selector("h2:has-text('Approvals')", timeout=10000)
+    admin.wait_for_timeout(500)
+    ok("Approvals has no notifications panel", admin.locator("h3:has-text('Notifications'), h3:has-text('Notify me')").count() == 0)
+    ok("Approvals has no passkey panel", admin.locator("h3:has-text('Confirm with a passkey')").count() == 0)
+    nudge = admin.locator("a[data-tour='approvals-notify']")
+    blocked = admin.evaluate("Notification.permission") == "denied"
+    if blocked:
+        ok("no nudge where the browser blocks notifications", nudge.count() == 0)
+    elif push_on:
+        ok("Approvals nudges to turn notifications on", nudge.count() == 1 and nudge.inner_text() == "Turn on notifications")
+    else:
+        ok("no nudge when the server has notifications off", nudge.count() == 0)
+    shot(admin, "account-1-approvals")
+    admin.click("#who")
+    admin.wait_for_selector("h2:has-text('Account')", timeout=10000)
+    ok("header name opens the Account page", admin.url.endswith("#/account"), admin.url)
+    ok("header name is marked as the open page", "on" in (admin.get_attribute("#who", "class") or ""))
+    ok("Account shows the passkey section", admin.locator("[data-tour='account-passkeys'] h3:has-text('Confirm with a passkey')").count() == 1)
+    ok("Account shows the notifications section", admin.locator("[data-tour='account-notifications'] h3:has-text('Notifications')").count() == 1)
+    main = admin.inner_text("#main")
+    ok("no env var names on the Account page", "SPAREKEY_" not in main, main[:300])
+    if push_on:
+        ok("notifications can be turned on here", admin.locator("button:has-text('Notify me in this browser')").count() == 1)
+    else:
+        ok("server off is said plainly", "Notifications are turned off on this server." in main, main[:300])
+    shot(admin, "account-2-desktop")
+    if push_on and not blocked:
+        admin.click("a[href='#/approvals'][data-tour='nav-approvals']")
+        admin.wait_for_selector("a[data-tour='approvals-notify']", timeout=10000)
+        admin.click("a[data-tour='approvals-notify']")
+        admin.wait_for_selector("h2:has-text('Account')", timeout=10000)
+        ok("the nudge opens the Account page", admin.url.endswith("#/account"), admin.url)
+    # phone: Account sits under More
+    admin.set_viewport_size({"width": 390, "height": 844})
+    admin.goto(B + "/#/services")
+    admin.wait_for_selector("h2:has-text('Services')", timeout=10000)
+    admin.click("#more > summary")
+    admin.click("#more a[data-tour='nav-account-more']")
+    admin.wait_for_selector("h2:has-text('Account')", timeout=10000)
+    ok("More menu opens the Account page on a phone", admin.url.endswith("#/account"), admin.url)
+    ok("phone width: no sideways scroll", admin.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+    shot(admin, "account-3-phone")
 
     ok("no page errors", not errs, errs)
     ok("no CSP violations", not csp, csp)
