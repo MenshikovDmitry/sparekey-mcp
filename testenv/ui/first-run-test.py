@@ -27,6 +27,7 @@ with sync_playwright() as p:
         br = p.chromium.launch(executable_path=exe, args=["--no-sandbox", "--headless=new", "--no-zygote", "--single-process"]) if exe else p.chromium.launch()
         ctx = br.new_context(viewport=vp)
         pg = ctx.new_page()
+        pg.add_init_script("localStorage.setItem('sk_tour_v1:*', 'off')")  # the tour has its own test
         pg.on("pageerror", lambda e: errs.append(str(e)))
         pg.on("console", lambda m: csp.append(m.text) if "Content Security Policy" in m.text else None)
         pg.on("dialog", lambda d: d.accept())

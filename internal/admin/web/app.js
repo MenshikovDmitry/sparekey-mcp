@@ -198,6 +198,7 @@ function setMe(m) {
   document.querySelectorAll('.nav-users').forEach((e) => { e.hidden = me?.user?.role !== 'admin'; });
   document.querySelectorAll('.who').forEach((e) => { e.textContent = who; });
   showPending(me?.pending_approvals || 0);
+  if (me) setTimeout(() => window.maybeStartTour?.(), 0);
 }
 
 // ---------- expiry ----------

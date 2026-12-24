@@ -24,6 +24,7 @@ import atexit
 atexit.register(lambda: print("\n".join(res)))
 with sync_playwright() as p:
     br = p.chromium.launch(); pg = br.new_page(viewport={"width": 1280, "height": 900})
+    pg.add_init_script("localStorage.setItem('sk_tour_v1:*', 'off')")  # the tour has its own test
     errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
     csp = []; pg.on("console", lambda m: csp.append(m.text) if "Content Security Policy" in m.text else None)
     bodies = []; pg.on("request", lambda r: bodies.append(r.post_data or "") if "/secret/" in r.url else None)

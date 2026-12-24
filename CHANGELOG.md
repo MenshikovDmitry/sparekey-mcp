@@ -7,6 +7,7 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 ### Added
 - Review step for an agent's paths (`#/service/<id>/review`): only the paths it asked for, grouped Reads and Changes, one **Allow / Ask / Deny** choice each (preset: reads Allow, changes Ask, DELETE tagged "deletes data"), a live summary, and one button: **Approve as suggested**, or **Save rules** once you change something. A proposed service goes there right after **Save and check** (step 2 of 2).
 - `POST /api/services/{id}/suggested/approve` takes an optional `effect` (`allow` or `ask`) per item; it wins over the batch `effect`. One call, one passkey prompt.
+- First-run tour in the admin UI: five quick highlights of the nav (Services, Access, Approvals, Audit log) that end at connecting an agent. It shows once to every user, new and existing, never on a review or approval link; **Tour** in the nav (**More, Show tour** on a phone) replays it. Seen state lives in the browser, no schema change.
 
 ### Changed
 - New **Account** page (click your name at the top; on a phone **More → Account**) holds notifications and passkeys. **Approvals** now shows only approvals, with a **Turn on notifications** link while they are off in this browser. **Allow** on an approval card and notification is now **Allow once**.

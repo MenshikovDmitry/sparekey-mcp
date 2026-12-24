@@ -1,0 +1,133 @@
+'use strict';
+// First-run help: a short spotlight tour of the nav. Loaded after app.js and
+// uses its h(), $, api(), toast(), route() and me. Seen state is per user, in
+// localStorage only (no schema change). Anchors are nav links, so the tour
+// survives changes to the pages themselves.
+
+const TOUR_KEY = () => 'sk_tour_v1:' + (me?.user?.id || 'local');
+const narrowNav = () => matchMedia('(max-width:900px)').matches;
+
+const TOUR_STEPS = [
+  { at: () => $('nav a[href="#/services"]'), title: 'Your APIs live here',
+    text: 'Each API you connect is a service. Its key stays on this server, and agents never see it.' },
+  { at: () => $('nav a[href="#/access"]'), title: 'Your agents connect here',
+    text: 'Claude, Cursor or any MCP client gets its own key or sign-in. Revoke one any time.' },
+  { at: () => $('nav a[href="#/approvals"]'), title: 'You stay in charge',
+    text: 'Agents can only call what you allow. Calls you set to Ask wait here for your OK.' },
+  { at: () => narrowNav() ? $('#more .menu a[href="#/audit"]') : $('nav > a[href="#/audit"]'), more: true, title: 'Every call is logged',
+    text: 'See what each agent called and when. Tokens and bodies are never stored.' },
+  { at: () => $('nav a[href="#/access"]'), title: 'Start with your agent', last: true,
+    text: 'Connect Claude or another client, then ask it to add an API. It proposes the setup, and you paste the key.' },
+];
+
+let tourOpen = null;
+function startTour(from) {
+  if (tourOpen) return;
+  const prevFocus = from || document.activeElement;
+  const scrim = h('div', { class: 'tour tour-scrim' });
+  const hole = h('div', { class: 'tour tour-hole', 'aria-hidden': 'true' });
+  const card = h('div', { class: 'tour panel tour-card', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'tour-title' });
+  const more = $('#more');
+  const inertEls = [$('header'), $('#main'), $('#toast')].filter(Boolean);
+  inertEls.forEach((e) => { e.inert = true; });
+  document.body.append(scrim, hole, card);
+  // a click in the card must not reach the close-More handler (step 4 opens it)
+  card.addEventListener('click', (e) => e.stopPropagation());
+  let i = 0, raf = 0;
+
+  const anchor = () => { const el = TOUR_STEPS[i].at(); const r = el?.getBoundingClientRect(); return r && r.width && r.height ? r : null; };
+  const place = () => {
+    raf = 0;
+    const r = anchor(), sheet = matchMedia('(max-width:700px)').matches;
+    card.classList.toggle('sheet', sheet);
+    card.classList.toggle('center', !r && !sheet);
+    hole.hidden = !r;
+    if (r) {
+      const pad = 5;
+      Object.assign(hole.style, { left: r.left - pad + 'px', top: r.top - pad + 'px', width: r.width + pad * 2 + 'px', height: r.height + pad * 2 + 'px' });
+      hole.classList.toggle('tour-row', !!TOUR_STEPS[i].more && narrowNav());
+    }
+    if (sheet || !r) { card.style.left = card.style.top = ''; return; }
+    const w = card.offsetWidth, vw = document.documentElement.clientWidth;
+    const left = Math.max(12, Math.min(r.left + r.width / 2 - w / 2, vw - w - 12));
+    card.style.left = left + 'px';
+    card.style.top = r.bottom + 16 + 'px';
+    card.style.setProperty('--ax', Math.max(18, Math.min(r.left + r.width / 2 - left, w - 18)) + 'px');
+  };
+  const later = () => { if (!raf) raf = requestAnimationFrame(place); };
+  const ro = 'ResizeObserver' in window ? new ResizeObserver(later) : null;
+  ro?.observe($('header'));
+  addEventListener('resize', later);
+  addEventListener('scroll', later, { capture: true, passive: true });
+  window.visualViewport?.addEventListener('resize', later);
+
+  const close = (how) => {
+    // leaving by a link or Back isn't a choice: it comes back on a later plain visit
+    if (how !== 'left') localStorage.setItem(TOUR_KEY(), how);
+    ro?.disconnect();
+    removeEventListener('resize', later);
+    removeEventListener('scroll', later, { capture: true });
+    window.visualViewport?.removeEventListener('resize', later);
+    removeEventListener('keydown', keys, true);
+    removeEventListener('hashchange', left);
+    if (raf) cancelAnimationFrame(raf);
+    if (more) more.open = false;
+    scrim.remove(); hole.remove(); card.remove();
+    inertEls.forEach((e) => { e.inert = false; });
+    tourOpen = null;
+    if (prevFocus?.isConnected) prevFocus.focus();
+    if (how === 'skipped') toast(narrowNav() ? 'Replay it any time from More, Show tour.' : 'Replay it any time from Tour.', 4000);
+  };
+  const go = (n) => { i = n; draw(); };
+  const draw = () => {
+    const s = TOUR_STEPS[i];
+    if (more) more.open = !!s.more && narrowNav();
+    const next = s.last
+      ? h('button', { class: 'sm pri', onclick: () => { close('done'); location.hash = '#/access/new'; } }, 'Connect an agent')
+      : h('button', { class: 'sm pri', onclick: () => go(i + 1) }, 'Next');
+    card.replaceChildren(
+      h('button', { class: 'sm ghost tour-skip', onclick: () => close('skipped') }, 'Skip tour'),
+      h('h3', { id: 'tour-title' }, s.title),
+      h('p', { class: 'help', 'aria-live': 'polite' }, h('span', { class: 'sr' }, `Step ${i + 1} of ${TOUR_STEPS.length}. `), s.text),
+      h('div', { class: 'tour-foot' },
+        h('span', { class: 'tour-dots', 'aria-hidden': 'true' }, ...TOUR_STEPS.map((_, j) => h('i', { class: j === i ? 'on' : '' }))),
+        h('span', { class: 'mut tour-n', 'aria-hidden': 'true' }, `${i + 1} of ${TOUR_STEPS.length}`),
+        h('span', { class: 'sp' }),
+        i ? h('button', { class: 'sm ghost', onclick: () => go(i - 1) }, 'Back') : null,
+        s.last ? h('button', { class: 'sm', onclick: () => { close('done'); location.hash = '#/service/new'; } }, 'Add a service myself') : null,
+        next));
+    card.classList.remove('in'); void card.offsetWidth; card.classList.add('in');
+    // the More menu opens a frame later; measure after it has laid out
+    place(); requestAnimationFrame(place);
+    next.focus();
+  };
+  const keys = (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); close('skipped'); }
+    else if (e.key === 'ArrowRight' && !TOUR_STEPS[i].last) { e.preventDefault(); go(i + 1); }
+    else if (e.key === 'ArrowLeft' && i) { e.preventDefault(); go(i - 1); }
+    else if (e.key === 'Tab') {
+      const b = [...card.querySelectorAll('button')];
+      const at = b.indexOf(document.activeElement);
+      e.preventDefault(); b[(at + (e.shiftKey ? -1 : 1) + b.length) % b.length].focus();
+    }
+  };
+  // moving to another page (a link, Back, a notification) ends the tour
+  const left = () => close('left');
+  addEventListener('keydown', keys, true);
+  addEventListener('hashchange', left);
+  tourOpen = { close };
+  draw();
+}
+
+// Starts once by itself for every user, new or existing, on a plain visit to
+// Services (where sign-in lands). A review link from an agent, an approval,
+// a post-login return or a call waiting for the user wins.
+const TOUR_PAGES = /^(#\/?(services)?)?$/;
+function maybeStartTour() {
+  // sk_tour_v1:* turns it off for every user of this browser (scripted UI tests)
+  if (localStorage.getItem(TOUR_KEY()) || localStorage.getItem('sk_tour_v1:*') || sessionStorage.getItem('kh_return') || me?.pending_approvals) return;
+  if (!TOUR_PAGES.test(location.hash)) return;
+  startTour();
+}
+
+document.querySelectorAll('.tourbtn').forEach((b) => b.addEventListener('click', (e) => { const m = $('#more'); if (m) m.open = false; startTour(e.currentTarget); }));
