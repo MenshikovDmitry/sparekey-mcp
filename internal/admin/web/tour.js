@@ -119,16 +119,13 @@ function startTour(from) {
   draw();
 }
 
-// Starts once by itself, for someone with nothing set up yet, and only on a
-// plain visit: a review link from an agent or a waiting approval wins.
-async function maybeStartTour() {
-  if (localStorage.getItem(TOUR_KEY()) || sessionStorage.getItem('kh_return')) return;
-  if (location.hash && location.hash !== '#/services' && location.hash !== '#/') return;
-  try {
-    const [svcs, ks, gs] = await Promise.all([api('GET', '/api/services'), api('GET', '/api/keys'), me?.oauth ? api('GET', '/api/grants') : []]);
-    if (svcs.length || ks.some((k) => !k.revoked) || gs.length || me?.pending_approvals) return;
-  } catch { return; }
-  if (location.hash && location.hash !== '#/services' && location.hash !== '#/') return;
+// Starts once by itself for every user, new or existing, on a plain visit to
+// Services (where sign-in lands). A review link from an agent, an approval,
+// a post-login return or a call waiting for the user wins.
+const TOUR_PAGES = /^(#\/?(services)?)?$/;
+function maybeStartTour() {
+  if (localStorage.getItem(TOUR_KEY()) || sessionStorage.getItem('kh_return') || me?.pending_approvals) return;
+  if (!TOUR_PAGES.test(location.hash)) return;
   startTour();
 }
 

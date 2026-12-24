@@ -3,7 +3,7 @@ Runs against testenv/uiserver (fake identity provider, dummy data); CI runs
 it on every push. Locally:
   go run ./testenv/uiserver &   # then
   python3 testenv/ui/tour-test.py [base-url] [out-dir]
-Set CHROMIUM to use a Chromium binary other than Playwright's own.
+Set PW_CHROMIUM to use a Chromium binary other than Playwright's own.
 """
 import os, sys, urllib.request
 from playwright.sync_api import sync_playwright
@@ -22,7 +22,7 @@ CARD = ".tour-card"
 def title(pg): return pg.inner_text(f"{CARD} h3")
 
 with sync_playwright() as p:
-    exe = os.environ.get("CHROMIUM")
+    exe = os.environ.get("PW_CHROMIUM")
     br = p.chromium.launch(executable_path=exe, args=["--no-sandbox"] if exe else [])
     errs, csp = [], []
     def page(w=1280, hgt=900, motion="no-preference"):
@@ -99,8 +99,13 @@ with sync_playwright() as p:
     ph.goto(B)
     ph.click("a.sso")
     ph.wait_for_selector("h2:has-text('Services')", timeout=10000)
+    ph.wait_for_selector(CARD, timeout=10000)
+    ok("existing user with a key gets the tour once too", "APIs" in title(ph))
+    ph.keyboard.press("Escape")
+    ph.reload()
+    ph.wait_for_selector("h2:has-text('Services')", timeout=10000)
     ph.wait_for_timeout(500)
-    ok("no auto tour once there is a key", ph.locator(CARD).count() == 0)
+    ok("and only once", ph.locator(CARD).count() == 0)
     ph.click("#more > summary")
     ph.click("#more .tourbtn")
     ph.wait_for_selector(CARD)

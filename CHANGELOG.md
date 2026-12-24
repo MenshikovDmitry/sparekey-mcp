@@ -5,7 +5,15 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 ## [Unreleased]
 
 ### Added
-- First-run tour in the admin UI: five quick highlights of the nav (Services, Access, Approvals, Audit log) that end at connecting an agent. It starts once for someone with nothing set up, never on a review link; **Tour** in the nav (**More, Show tour** on a phone) replays it. Seen state lives in the browser, no schema change.
+- Review step for an agent's paths (`#/service/<id>/review`): only the paths it asked for, grouped Reads and Changes, one **Allow / Ask / Deny** choice each (preset: reads Allow, changes Ask, DELETE tagged "deletes data"), a live summary, and one button: **Approve as suggested**, or **Save rules** once you change something. A proposed service goes there right after **Save and check** (step 2 of 2).
+- `POST /api/services/{id}/suggested/approve` takes an optional `effect` (`allow` or `ask`) per item; it wins over the batch `effect`. One call, one passkey prompt.
+- First-run tour in the admin UI: five quick highlights of the nav (Services, Access, Approvals, Audit log) that end at connecting an agent. It shows once to every user, new and existing, never on a review or approval link; **Tour** in the nav (**More, Show tour** on a phone) replays it. Seen state lives in the browser, no schema change.
+
+### Changed
+- The service page shows a one-line banner "N new paths waiting for you · Review" instead of the Suggested endpoints table.
+- Proposed services offer **Review** and **Deny** only. The add form no longer has **Approve as suggested**.
+- **Breaking** (agents): Deny drops a path or a proposal and remembers nothing, so the agent may suggest it again; there is no 7-day block. `search` no longer lists `declined_by_user`; `suggest_service` with `wait` reports `denied` when the user turns a proposal down. `review_url` from `suggest_paths` opens the review step.
+- **Breaking** (admin API): `suggested/dismiss`, `service-suggestions/{id}/decline`, `/restore`, `service-suggestions/declined` and `declined/allow` are gone. Declines saved by older releases are ignored.
 
 ## [0.11.0] - 2026-12-23
 

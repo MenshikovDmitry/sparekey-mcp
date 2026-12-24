@@ -272,15 +272,10 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/services/{id}/probe-plan", s.probePlan)
 	api.HandleFunc("POST /api/services/{id}/probe", s.probe)
 	api.HandleFunc("POST /api/services/{id}/suggested/approve", s.confirmed(s.approveSuggested))
-	api.HandleFunc("POST /api/services/{id}/suggested/dismiss", s.dropSuggested(true))
-	api.HandleFunc("POST /api/services/{id}/suggested/ignore", s.dropSuggested(false))
+	api.HandleFunc("POST /api/services/{id}/suggested/ignore", s.ignoreSuggested)
 	api.HandleFunc("GET /api/service-suggestions", s.listServiceSuggestions)
 	api.HandleFunc("POST /api/service-suggestions/{id}/accept", s.confirmed(s.acceptServiceSuggestion))
-	api.HandleFunc("POST /api/service-suggestions/{id}/decline", s.declineServiceSuggestion)
 	api.HandleFunc("POST /api/service-suggestions/{id}/ignore", s.ignoreServiceSuggestion)
-	api.HandleFunc("GET /api/service-suggestions/declined", s.listDeclinedServices)
-	api.HandleFunc("POST /api/service-suggestions/{id}/restore", s.restoreServiceSuggestion)
-	api.HandleFunc("POST /api/services/{id}/declined/allow", s.confirmed(s.allowDeclined))
 	api.HandleFunc("GET /api/keys", s.listKeys)
 	api.HandleFunc("POST /api/keys", s.confirmed(s.createKey))
 	api.HandleFunc("DELETE /api/keys/{id}", s.revokeKey)
@@ -786,12 +781,11 @@ func (s *Server) tree(w http.ResponseWriter, r *http.Request) {
 		}
 		sugs = append(sugs, it)
 	}
-	declined, _ := s.E.S.DeclinedList(v.ID)
 	notes, _ := s.E.S.PathNotes(v.ID)
 	if notes == nil {
 		notes = []store.PathNote{}
 	}
-	writeJSON(w, 200, map[string]any{"service": v, "ops": ops, "rules": rs, "discovered": disc, "suggested": sugs, "declined": declined, "notes": notes})
+	writeJSON(w, 200, map[string]any{"service": v, "ops": ops, "rules": rs, "discovered": disc, "suggested": sugs, "notes": notes})
 }
 
 // putNote writes, replaces or (blank) clears a path note as the user. A note
@@ -1149,7 +1143,6 @@ func (s *Server) acceptServiceSuggestion(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	s.E.S.DeleteSuggestedService(s.owner(r), x.ID)
-	// queued lets the UI's "Approve as suggested" allow exactly these.
 	queued := make([]map[string]string, 0, len(paths))
 	for _, p := range paths {
 		queued = append(queued, map[string]string{"method": p.Method, "path": p.Path})
@@ -1157,15 +1150,8 @@ func (s *Server) acceptServiceSuggestion(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, 200, map[string]any{"ok": true, "paths": len(paths), "queued": queued})
 }
 
-func (s *Server) declineServiceSuggestion(w http.ResponseWriter, r *http.Request) {
-	if x := s.serviceSuggestion(w, r); x != nil {
-		s.E.S.DeclineSuggestedService(s.owner(r), x.ID)
-		writeJSON(w, 200, map[string]bool{"ok": true})
-	}
-}
-
-// ignoreServiceSuggestion drops a proposal as if it was never made: no
-// decline is kept, so the agent may propose it again any time.
+// ignoreServiceSuggestion drops a proposal (Deny in the UI). Nothing is
+// remembered, so the agent may propose it again any time.
 func (s *Server) ignoreServiceSuggestion(w http.ResponseWriter, r *http.Request) {
 	if x := s.serviceSuggestion(w, r); x != nil {
 		if err := s.E.S.DeleteSuggestedService(s.owner(r), x.ID); err != nil {
@@ -1174,82 +1160,6 @@ func (s *Server) ignoreServiceSuggestion(w http.ResponseWriter, r *http.Request)
 		}
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	}
-}
-
-func (s *Server) listDeclinedServices(w http.ResponseWriter, r *http.Request) {
-	list, err := s.E.S.DeclinedServices(s.owner(r))
-	if err != nil {
-		fail(w, 500, err)
-		return
-	}
-	writeJSON(w, 200, list)
-}
-
-// restoreServiceSuggestion undoes a decline: the proposal is back for review.
-func (s *Server) restoreServiceSuggestion(w http.ResponseWriter, r *http.Request) {
-	if x := s.serviceSuggestion(w, r); x != nil {
-		s.E.S.RestoreSuggestedService(s.owner(r), x.ID)
-		writeJSON(w, 200, map[string]bool{"ok": true})
-	}
-}
-
-// allowDeclined allows a path the user declined earlier: reads as allow,
-// changes as ask unless writes is "allow".
-func (s *Server) allowDeclined(w http.ResponseWriter, r *http.Request) {
-	v := s.svc(w, r)
-	if v == nil {
-		return
-	}
-	var in struct {
-		Method string `json:"method"`
-		Path   string `json:"path"`
-		Writes string `json:"writes"`
-	}
-	if err := readJSON(r, &in); err != nil {
-		fail(w, 400, err)
-		return
-	}
-	if in.Writes != "" && in.Writes != "ask" && in.Writes != "allow" {
-		fail(w, 400, errors.New("writes must be ask or allow"))
-		return
-	}
-	dl, err := s.E.S.DeclinedList(v.ID)
-	if err != nil {
-		fail(w, 500, err)
-		return
-	}
-	found := false
-	for _, x := range dl {
-		found = found || (x.Method == in.Method && x.Path == in.Path)
-	}
-	if !found {
-		fail(w, 400, fmt.Errorf("%s %s was not declined recently", in.Method, in.Path))
-		return
-	}
-	rs, err := s.E.S.Rules(v.ID)
-	if err != nil {
-		fail(w, 500, err)
-		return
-	}
-	eff := rules.Ask
-	if core.ReadMethod(in.Method) || in.Writes == "allow" {
-		eff = rules.Allow
-	}
-	replaced := false
-	for i := range rs {
-		if rs[i].Method == in.Method && rs[i].Pattern == in.Path {
-			rs[i].Effect, replaced = eff, true
-		}
-	}
-	if !replaced {
-		rs = append(rs, rules.Rule{Method: in.Method, Pattern: in.Path, Effect: eff})
-	}
-	if err := s.E.S.ReplaceRules(r.Context(), v.ID, rs); err != nil {
-		fail(w, 500, err)
-		return
-	}
-	s.E.S.Undecline(v.ID, in.Method, in.Path)
-	writeJSON(w, 200, map[string]string{"effect": string(eff)})
 }
 
 func (s *Server) clearDiscovered(w http.ResponseWriter, r *http.Request) {
@@ -1366,9 +1276,25 @@ func BootstrapFile(e *core.Engine, user, password, saveTo string) (*store.User, 
 	return u, err
 }
 
+// suggestedItem is one path on the review list. Effect, when set ("allow"
+// or "ask"), is the choice the user made for this path and wins over the
+// batch's Effect and Writes, so one call saves a whole review.
+type suggestedItem struct {
+	store.Suggested
+	Effect string `json:"effect,omitempty"`
+}
+
+func plainItems(xs []suggestedItem) []store.Suggested {
+	out := make([]store.Suggested, len(xs))
+	for i, x := range xs {
+		out[i] = x.Suggested
+	}
+	return out
+}
+
 type suggestedReq struct {
-	Items []store.Suggested `json:"items"`
-	All   bool              `json:"all"`
+	Items []suggestedItem `json:"items"`
+	All   bool            `json:"all"`
 	// KeyOnly allows each item only for the agent key that proposed it,
 	// which works when the service rules already allow it.
 	KeyOnly bool `json:"key_only"`
@@ -1397,15 +1323,25 @@ func (s *Server) approveSuggested(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, errors.New("writes must be ask or allow"))
 		return
 	}
-	if in.Effect != "" && in.Effect != "ask" && in.Effect != "allow" {
+	okEffect := func(e string) bool { return e == "" || e == "ask" || e == "allow" }
+	if !okEffect(in.Effect) {
 		fail(w, 400, errors.New("effect must be ask or allow"))
 		return
 	}
-	effect := func(m string) rules.Effect {
+	for _, x := range in.Items {
+		if !okEffect(x.Effect) {
+			fail(w, 400, fmt.Errorf("%s %s: effect must be ask or allow", x.Method, x.Path))
+			return
+		}
+	}
+	effect := func(x suggestedItem) rules.Effect {
+		if x.Effect != "" {
+			return rules.Effect(x.Effect)
+		}
 		if in.Effect != "" {
 			return rules.Effect(in.Effect)
 		}
-		if core.ReadMethod(m) || in.Writes == "allow" {
+		if core.ReadMethod(x.Method) || in.Writes == "allow" {
 			return rules.Allow
 		}
 		return rules.Ask
@@ -1456,14 +1392,14 @@ func (s *Server) approveSuggested(w http.ResponseWriter, r *http.Request) {
 		replaced := false
 		for i := range rs {
 			if rs[i].Method == x.Method && rs[i].Pattern == x.Path {
-				rs[i].Effect, replaced = effect(x.Method), true
+				rs[i].Effect, replaced = effect(x), true
 				if rs[i].Purpose == "" && why != "" {
 					rs[i].Purpose, rs[i].PurposeBy = why, by
 				}
 			}
 		}
 		if !replaced {
-			rs = append(rs, rules.Rule{Method: x.Method, Pattern: x.Path, Effect: effect(x.Method), Purpose: why, PurposeBy: by})
+			rs = append(rs, rules.Rule{Method: x.Method, Pattern: x.Path, Effect: effect(x), Purpose: why, PurposeBy: by})
 		}
 		// The agent's note on how to call it becomes the path note, unless
 		// one is there already.
@@ -1516,46 +1452,35 @@ func (s *Server) approveSuggested(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.E.S.RemoveSuggested(v.ID, in.Items)
-	for _, x := range in.Items {
-		s.E.S.Undecline(v.ID, x.Method, x.Path)
-	}
+	s.E.S.RemoveSuggested(v.ID, plainItems(in.Items))
 	writeJSON(w, 200, map[string]int{"approved": len(in.Items)})
 }
 
-// dropSuggested takes suggestions off the review list. Declining also
-// remembers them for DeclinedFor, so the agent can't propose them again
-// meanwhile; ignoring drops them as if they were never made.
-func (s *Server) dropSuggested(decline bool) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		v := s.svc(w, r)
-		if v == nil {
-			return
-		}
-		var in suggestedReq
-		if err := readJSON(r, &in); err != nil {
-			fail(w, 400, err)
-			return
-		}
-		items := in.Items
-		if in.All {
-			items = nil
-		} else if len(items) == 0 {
-			fail(w, 400, errors.New("items or all required"))
-			return
-		}
-		if decline {
-			if err := s.E.S.Decline(v.ID, items); err != nil {
-				fail(w, 500, err)
-				return
-			}
-		}
-		if err := s.E.S.RemoveSuggested(v.ID, items); err != nil {
-			fail(w, 500, err)
-			return
-		}
-		writeJSON(w, 200, map[string]bool{"ok": true})
+// ignoreSuggested takes suggestions off the review list (Deny in the UI).
+// Nothing is remembered: the agent may suggest them again, and the user can
+// still allow them by hand.
+func (s *Server) ignoreSuggested(w http.ResponseWriter, r *http.Request) {
+	v := s.svc(w, r)
+	if v == nil {
+		return
 	}
+	var in suggestedReq
+	if err := readJSON(r, &in); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	items := plainItems(in.Items)
+	if in.All {
+		items = nil
+	} else if len(items) == 0 {
+		fail(w, 400, errors.New("items or all required"))
+		return
+	}
+	if err := s.E.S.RemoveSuggested(v.ID, items); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
 // probePlan lists the GETs "Test connection" may make, in order.

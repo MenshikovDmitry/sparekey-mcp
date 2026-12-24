@@ -82,8 +82,9 @@ Ask: *"List my sparekey services."* None yet. That's expected.
 Ask: *"Set up my Gitea at https://gitea.example.com and list my repositories."*
 
 1. The agent calls `suggest_service`, filled in from the API's docs.
-2. **Services** > review it > paste the token > **Approve as suggested** (saves it, allows the endpoints the agent listed with changes on ask, and tests the connection), or **Save and check** to go through the endpoints first.
-3. The agent never sends or sees the token.
+2. **Services** > review it > paste the token > **Save and check**.
+3. Step 2 lists the endpoints the agent asked for: reads preset to Allow, changes to Ask. **Approve as suggested**, or change some and **Save rules**.
+4. The agent never sends or sees the token.
 
 Or add it yourself: **Services** > add, with the values from the app's [recipe](../../services/).
 
@@ -96,11 +97,11 @@ Or add it yourself: **Services** > add, with the values from the app's [recipe](
 ## 5. Approve the first call
 
 1. The agent asks for endpoints with `suggest_paths` (e.g. `GET /user/repos`).
-2. Open the service > **Suggested endpoints** > **Allow**, **Ask**, **Decline** or **Ignore**. **Ask** makes each call wait for your OK; it is the highlighted choice for changes (POST, PUT, PATCH, DELETE). **Decline** blocks it for 7 days; **Ignore** just drops it.
+2. Open the service > **Review** on the banner > **Allow**, **Ask** or **Deny** each path. **Ask** makes each call wait for your OK (preset for changes). **Deny** drops it; nothing is remembered.
 3. While you decide, the agent can wait up to 25 s (`wait` on `search`), no polling. Once allowed, it gets a compact table.
 4. **Audit log** shows the call. Bodies and tokens are never logged.
 
-![Suggested endpoints waiting above the rules tree, each with Allow and Decline](../../../assets/service.webp)
+![The service page with new paths waiting for review](../../../assets/service.webp)
 
 ## Next
 

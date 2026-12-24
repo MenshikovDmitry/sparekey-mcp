@@ -10,7 +10,7 @@ echo -n 'test-admin-pass-1' > secrets/admin_password
 docker compose up -d && ./setup.sh          # sample notes API + an agent key
 KEY=<agent-key> node mcp-e2e.mjs             # MCP end-to-end checks
 KEY=<agent-key> node files-e2e.mjs           # files, images, uploads, file URLs
-KEY=<agent-key> node suggest-e2e.mjs suggest  # then approve GET /notes and GET /notes/{id}, decline POST /notes, and:
+KEY=<agent-key> node suggest-e2e.mjs suggest  # then allow GET /notes and GET /notes/{id}, deny POST /notes, and:
 KEY=<agent-key> node suggest-e2e.mjs verify
 ```
 

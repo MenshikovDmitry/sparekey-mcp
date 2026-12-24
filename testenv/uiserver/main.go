@@ -1,10 +1,16 @@
 // Command uiserver runs the admin UI with a fake identity provider, for
 // the browser tests in testenv/ui (users-test.py) and CI. Dummy data only.
 // POST /__test/as?sub=&email=&name=&groups=a,b sets who the next sign-in is.
-// Never run it anywhere real: anyone who can reach it can sign in.
+// POST /__test/suggest adds agent suggestions for the signed-in user, as if
+// an agent had called suggest_paths or suggest_service (body: service +
+// paths, or proposal). Never run it anywhere real: anyone who can reach it
+// can sign in.
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"flag"
 	"log"
 	"net"
@@ -59,6 +65,56 @@ func main() {
 			u.Groups = strings.Split(g, ",")
 		}
 		idp.SignIn(u)
+		w.Write([]byte("ok"))
+	})
+	mux.HandleFunc("POST /__test/suggest", func(w http.ResponseWriter, r *http.Request) {
+		c, err := r.Cookie("kh_session")
+		if err != nil {
+			http.Error(w, "sign in first", 401)
+			return
+		}
+		h := sha256.Sum256([]byte(c.Value))
+		ss, _ := st.UISession(hex.EncodeToString(h[:]))
+		if ss == nil {
+			http.Error(w, "sign in first", 401)
+			return
+		}
+		var in struct {
+			Agent    string                  `json:"agent"`
+			KeyID    string                  `json:"key_id"`
+			Service  string                  `json:"service"`
+			Paths    []store.Suggested       `json:"paths"`
+			Proposal *store.SuggestedService `json:"proposal"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		if in.Agent == "" {
+			in.Agent = "claude-code"
+		}
+		if in.Proposal != nil {
+			x := in.Proposal
+			x.OwnerID, x.Agent = ss.UserID, in.Agent
+			for i := range x.Paths {
+				x.Paths[i].Agent = in.Agent
+			}
+			if _, err := st.AddSuggestedService(x); err != nil {
+				http.Error(w, err.Error(), 500)
+				return
+			}
+			w.Write([]byte(x.ID))
+			return
+		}
+		svc, _ := st.Service(ss.UserID, in.Service)
+		if svc == nil {
+			http.Error(w, "no such service", 404)
+			return
+		}
+		if _, _, err := st.AddSuggested(svc.ID, in.Agent, in.KeyID, in.Paths); err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
 		w.Write([]byte("ok"))
 	})
 	mux.Handle("/", s.Handler())
