@@ -4,6 +4,10 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Changed
+- **Access** is app-first: one **+ Connect** opens tiles for **Claude**, **ChatGPT**, **Other app** (OAuth sign-in) and **Use an agent key**, plus chips for coding tools (Claude Code, Codex, Cursor, VS Code). A sign-in panel shows the MCP URL, up to three steps (Claude: **Open Claude connectors**) and waits for the app to sign in. With nothing connected the choices show right away; afterwards the list comes first. The key flow shows setup for the chosen client only. **New key**, the **Connect an app** disclosure and per-row **Connect a client** are gone. `#/access/connect` opens the choices (`#/access/new` still works).
+- claude.ai and ChatGPT steps in the quickstart follow their current menus (**+ Add**, **Add custom connector**; **Plugins**, **+**, **Add custom MCP server**; choose OAuth).
+
 ## [0.12.0] - 2026-12-24
 
 **Upgrading:** no schema change. Agents get new tool text: reconnect the connector (claude.ai) or restart the client, then start a new session.

@@ -88,7 +88,7 @@ docker run -d --name sparekey \
 | **Leak protection** | Token echoes redacted in every encoding (raw, URL, JSON, hex, base64), signed URLs masked, `Set-Cookie` dropped, redirects not followed, SSRF guards. |
 | **Output for agents** | Compact tables instead of pretty JSON (25–60% of the tokens), budgets and handles for big answers, `select` and `where` to shape and filter, errors the agent can act on. |
 | **Files and images** | Images shown to the agent; other files move between APIs by id without passing through the model; upload links for agents with a shell. |
-| **Access** | Agent keys and OAuth apps in one list; limit each to some services or to read-only. Single sign-on through any OpenID Connect provider; one vault per user. |
+| **Access** | One **+ Connect** for Claude, ChatGPT, other OAuth apps and agent keys; keys and apps in one list; limit each to some services or to read-only. Single sign-on through any OpenID Connect provider; one vault per user. |
 | **Visibility** | Audit log of every call, usage charts, and connection checks that find the right base URL and an OpenAPI spec by themselves. |
 
 ## Screenshots

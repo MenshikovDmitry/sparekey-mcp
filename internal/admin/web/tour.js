@@ -11,7 +11,7 @@ const TOUR_STEPS = [
   { at: () => $('nav a[href="#/services"]'), title: 'Your APIs live here',
     text: 'Each API you connect is a service. Its key stays on this server, and agents never see it.' },
   { at: () => $('nav a[href="#/access"]'), title: 'Your agents connect here',
-    text: 'Claude, Cursor or any MCP client gets its own key or sign-in. Revoke one any time.' },
+    text: 'Claude, ChatGPT or any MCP client signs in here. No key needed.' },
   { at: () => $('nav a[href="#/approvals"]'), title: 'You stay in charge',
     text: 'Agents can only call what you allow. Calls you set to Ask wait here for your OK.' },
   { at: () => narrowNav() ? $('#more .menu a[href="#/audit"]') : $('nav > a[href="#/audit"]'), more: true, title: 'Every call is logged',
@@ -83,7 +83,7 @@ function startTour(from) {
     const s = TOUR_STEPS[i];
     if (more) more.open = !!s.more && narrowNav();
     const next = s.last
-      ? h('button', { class: 'sm pri', onclick: () => { close('done'); location.hash = '#/access/new'; } }, 'Connect an agent')
+      ? h('button', { class: 'sm pri', onclick: () => { close('done'); location.hash = '#/access/connect'; } }, 'Connect an agent')
       : h('button', { class: 'sm pri', onclick: () => go(i + 1) }, 'Next');
     card.replaceChildren(
       h('button', { class: 'sm ghost tour-skip', onclick: () => close('skipped') }, 'Skip tour'),

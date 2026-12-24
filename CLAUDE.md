@@ -35,7 +35,7 @@ browser ─▶ admin (API + embedded web UI) ─▶ core / store
 | `internal/sso` | OpenID Connect sign-in (code + PKCE), who may sign in and who is admin (`Decide`), mapping identities to users; `ssotest` is a fake provider for tests |
 | `internal/clientip` | real client address behind `SPAREKEY_TRUSTED_PROXIES` (`X-Forwarded-For` read from trusted peers only, right to left) |
 | `internal/oauth` | OAuth authorization server for MCP clients: metadata, dynamic client registration and client metadata documents (`cimd.go`, fetched through `proxy.PublicClient`), known-client names for consent (`known.go`), authorize (through `sso`) and consent, token and refresh rotation, revoke; tokens stored as SHA-256 |
-| `testenv/` | docker compose test environment: sample API with nasty endpoints, MCP e2e, suggestion e2e, Playwright UI test; `ab/`: agent A/B test for tool changes; `uiserver/` + `ui/users-test.py`, `ui/tour-test.py`: browser tests CI runs |
+| `testenv/` | docker compose test environment: sample API with nasty endpoints, MCP e2e, suggestion e2e, Playwright UI test; `ab/`: agent A/B test for tool changes; `uiserver/` + `ui/users-test.py`, `ui/tour-test.py`, `ui/access-test.py` (`-oauth`): browser tests CI runs |
 | `deploy/compose/` | Docker Compose install (tested: up, sealed secrets, Gitea smoke, restart keeps data) |
 | `deploy/kubernetes/` | example manifest (tested on k3s: apply, then create the secret) |
 | `CONTRIBUTING.md`, `LICENSE` | AGPL-3.0-only; contributions need a CLA (not wired up yet) |
@@ -140,7 +140,7 @@ review suggested paths and services, and SSO sign-in (`ui-sso-test.py`).
 Report which scenarios ran and attach the relevant screenshots.
 
 CI runs `testenv/ui/users-test.py` (Users page: invite links, Sign out) and
-`first-run-test.py` (empty Services page, New key, the key editor) on every push, against `testenv/uiserver` (admin UI plus a fake identity
+`first-run-test.py` (empty Services page, the Access chooser and key flow, the key editor) and `access-test.py` (app sign-in on: Claude and ChatGPT panels, an app signing in) on every push, against `testenv/uiserver` (admin UI plus a fake identity
 provider, no Docker); screenshots are the `ui-screenshots` artifact. Add a
 scenario there when it needs no upstream API, so it runs without an agent.
 

@@ -17,7 +17,7 @@ agent ──MCP──▶ sparekey ─▶ rules: method + path (+ query) allowed?
 | | OAuth sign-in | Agent key (`kh_...`) |
 |---|---|---|
 | For | claude.ai, Claude Desktop and mobile, ChatGPT | Claude Code, Codex, Cursor, scripts, CI |
-| Setup | paste MCP URL, sign in, pick services | **Access** > **New key** > env variable |
+| Setup | **Access** > **+ Connect** > the app: paste MCP URL, sign in, pick services | **Access** > **+ Connect** > **Use an agent key** > env variable |
 | Needs | public https + single sign-on | nothing |
 
 - The agent only ever holds a sparekey credential. Leaked? Revoke it under **Access**.

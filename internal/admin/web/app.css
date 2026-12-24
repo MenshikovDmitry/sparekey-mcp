@@ -268,7 +268,41 @@ details.more .menu .who:empty{display:none}
 .access tr.editing td{background:var(--well)}
 .newform .grid input{width:280px;max-width:100%}
 .newkey>input.mono{width:100%}
-details.appconnect{margin:0 0 8px}
+/* access: + Connect opens the chooser (four tiles, coding tool chips, one panel) */
+.chooser .tiles{display:grid;grid-template-columns:repeat(4,minmax(0,220px));gap:10px}
+.chooser .cpanel>*{max-width:760px}
+.chooser .tile{height:56px;display:flex;align-items:center;justify-content:center;gap:8px;border-radius:12px;background:rgba(13,20,43,.45);font-weight:600}
+.chooser .tile img{width:20px;height:20px}
+.chooser .tile.alt{font-weight:500;color:var(--mut);border-style:dashed}
+.chooser .tile[aria-pressed=true]{border-color:rgba(34,211,238,.7);color:var(--fg);box-shadow:0 0 0 1px rgba(34,211,238,.35),var(--glow-c)}
+.chooser .tile:disabled{opacity:.4;cursor:not-allowed}
+.chooser .signin-off{font-size:var(--fs-sm);margin:10px 0 0}
+.chooser .coding{align-items:center;margin-top:14px;gap:8px}
+.chooser .coding>.mut{font-size:var(--fs-xs);margin-right:2px}
+.chooser button.chip{height:auto;border:1px solid transparent;cursor:pointer;padding:3px 11px}
+.chooser button.chip:hover{color:var(--fg)}
+.chooser button.chip[aria-pressed=true]{color:var(--cyan);border-color:rgba(34,211,238,.5)}
+.cpanel{margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
+.cpanel .url input{flex:1;min-width:0}
+.cpanel a.btn{margin-top:10px}
+.cpanel ol.steps{margin:12px 0 0;padding-left:20px;line-height:22px}
+.cpanel a.btn{border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:6px 14px}
+.cpanel a.btn:hover{border-color:rgba(34,211,238,.45)}
+.cpanel .wait{display:flex;align-items:center;gap:8px;color:var(--mut);font-size:var(--fs-sm);margin:14px 0 0}
+.cpanel .pulse{width:8px;height:8px;border-radius:50%;background:var(--cyan);box-shadow:var(--glow-c);animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.25}}
+.cpanel button.link.inline{padding:0;height:auto;color:var(--cyan)}
+.cpanel .keyform .grid{grid-template-columns:70px 1fr;max-width:460px}
+.cpanel .keyform .grid input,.cpanel .keyform .grid select{width:280px;max-width:100%}
+.newkey .addr select{max-width:100%}.newkey .addr input{flex:1;min-width:220px}
+.access tr.fresh td{background:rgba(163,230,53,.12)}
+.access tr td{transition:background .6s}
+@media (max-width:700px){
+  .chooser .tiles{grid-template-columns:1fr 1fr}
+  .cpanel .keyform .grid{grid-template-columns:1fr}
+  .newkey .addr input{min-width:0;width:100%}
+  .connect .snip-h{flex-wrap:wrap}.connect .snip-h .mut{order:3;flex-basis:100%}
+}
 /* first run: two ways to add a service, the agent first */
 .firstrun>h3{margin-bottom:14px}
 .firstrun .paths{display:grid;grid-template-columns:3fr 2fr;gap:16px}
