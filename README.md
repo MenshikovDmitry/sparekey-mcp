@@ -74,7 +74,7 @@ docker run -d --name sparekey \
 
 1. Open **http://localhost:8081** and log in as `admin`.
 2. **Connect your agent.** Under **Access**, create an agent key and follow **Connect a client** (Claude Code, Codex, Cursor, VS Code…). Cloud apps like claude.ai and ChatGPT sign in with OAuth instead; see [docs/quickstart.md](docs/quickstart.md).
-3. **Let it add services.** Ask the agent to work with an API, for example "set up my Gitea". It proposes the service, filled in from the API's docs; you review it, paste the secret and click **Approve as suggested** to allow the endpoints it listed too (changes still ask you each time), or **Save and check** to go through them first. (You can also add a service yourself under **Services**.)
+3. **Let it add services.** Ask the agent to work with an API, for example "set up my Gitea". It proposes the service, filled in from the API's docs; you review it, paste the secret and click **Save and check**, then **Approve as suggested** on the endpoints it listed (reads allowed, changes ask you each time), or **Save and check** to go through them first. (You can also add a service yourself under **Services**.)
 
 **Back up the master key.** Without it the stored tokens can't be decrypted.
 
@@ -154,12 +154,12 @@ MCP tools over Streamable HTTP (stateless, JSON responses):
 | tool | what it does |
 |---|---|
 | `list_services` | the services the agent can use, with how many operations are allowed |
-| `search` | the operations it is *allowed* to call. Optional `service`, `path` and `keyword` filters take `*` wildcards; a big service is browsed as a tree of path groups. Also shows what is waiting for your review and what you declined. `wait` (up to 25 s) waits for your review. |
+| `search` | the operations it is *allowed* to call. Optional `service`, `path` and `keyword` filters take `*` wildcards; a big service is browsed as a tree of path groups. Also shows what is waiting for your review. `wait` (up to 25 s) waits for your review. |
 | `http_get` | reads: `service`, `path`, optional `query`, `headers` → status, safe headers, body. Marked read-only, so clients such as ChatGPT don't ask before each call. |
 | `http_write` | changes data: `service`, `method` (POST, PUT, PATCH, DELETE), `path`, optional `query`, `headers`, `body`, `summary` (what the call does in plain words, shown to you if it needs your OK). Marked as able to change data, so clients may ask you first. |
 | both | `select` returns part of a JSON body (`data.0:10.name`, or several fields as a table: `data.{id,attributes.name}`; `*` flattens nested lists into one row each: `items.*.lines.*.{sku,qty}`). `tidy` (on by default) shortens decimal strings and midnight datetimes. `pick` is the old name of `select`. |
 | `http_get` | `where` keeps the list rows that match, before `select`: `data.*.status=fault AND data.*.size>10` (`=`, `!=`, `contains`, `>`, `<`). The reply says how many matched. |
-| `suggest_paths` | proposes endpoints not allowed yet, each with a `purpose`. You press **Allow**, **Ask** (each call waits for your OK), **Decline** (blocked for 7 days) or **Ignore**. A `note` on a path the agent can already call (how to call it) is saved at once; search shows it. |
+| `suggest_paths` | proposes endpoints not allowed yet, each with a `purpose`. You pick **Allow**, **Ask** (each call waits for your OK) or **Deny** (dropped; the agent may ask again) for each. A `note` on a path the agent can already call (how to call it) is saved at once; search shows it. |
 | `suggest_service` | proposes an API you have not set up yet: name, base URL, auth type, the endpoints it needs, and where you get the key (`key_help`, `key_url`, shown next to the key box). You create it in the UI and add the credential there; the agent never sends or sees one. `wait` (up to 25 s) waits for you. |
 | `upload_url` | for agents with a shell: a URL to send local files to sparekey (`curl -T model.stl <url>`, or several with `-F`). Up to 50 files in 15 minutes. Gives file ids. |
 | `check_approval` | after a call held by an ask rule: waits (up to 25 s) for your answer; once approved, the agent resends the identical call. |

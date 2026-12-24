@@ -140,7 +140,7 @@ with sync_playwright() as p:
     for sv in pg.request.get(B + "/api/services").json():
         if sv["name"] == "kuma-ui": pg.request.delete(B + "/api/services/" + sv["id"])
     for x in pg.request.get(B + "/api/service-suggestions").json():
-        if x["name"] == "kuma-ui": pg.request.post(B + f"/api/service-suggestions/{x['id']}/decline")
+        if x["name"] == "kuma-ui": pg.request.post(B + f"/api/service-suggestions/{x['id']}/ignore")
     out = suggest("", [], "suggest_service", {"name": "kuma-ui", "base_url": "http://notes-api:9000", "auth_type": "session", "note": "log in with the admin user",
                                               "key_help": "Settings > Users > Add a user for sparekey", "key_url": "http://notes-api:9000/settings",
                                               "default_headers": ["accept: application/json"],
@@ -166,8 +166,9 @@ with sync_playwright() as p:
     pg.fill("input[aria-label=Username]", "dummy-ui-user"); pg.fill("input[aria-label=Password]", "dummy-ui-pass")
     shot("9-session-form")
     pg.click("button:has-text('Save and check')")
-    try: pg.wait_for_selector(".probe b", timeout=20000)
-    except Exception: print("toast:", pg.locator("#toast").inner_text(), pg.url); raise
+    # A proposal with paths goes on to step 2, the review of its paths.
+    pg.wait_for_selector("[data-tour=review]", timeout=20000)
+    ok("Save and check opens step 2", "Step 2 of 2" in pg.inner_text("#main") and pg.url.endswith("/review"), pg.url)
     kuma = [x for x in pg.request.get(B + "/api/services").json() if x["name"] == "kuma-ui"]
     lg = (kuma[0].get("login") or {}) if kuma else {}
     ok("session service saved with its login", kuma and kuma[0]["auth_type"] == "session" and lg.get("path") == "/auth/login" and lg.get("token_key") == "data.token" and lg.get("send_value") == "Bearer {{token}}" and lg.get("renew_on") == [401], kuma)
@@ -176,6 +177,11 @@ with sync_playwright() as p:
        not any(x["name"] == "kuma-ui" for x in pg.request.get(B + "/api/service-suggestions").json()) and queued == [("GET", "/notes")], queued)
     k = [x for x in pg.request.get(B + "/api/services").json() if x["name"] == "kuma-ui"][0]
     ok("username and password stored, sent sealed", sorted(k["secrets_set"]) == ["password", "username"] and bodies and all("dummy-ui-" not in b for b in bodies), (k, bodies))
+    # Leaving step 2 allows nothing; the check runs on the service page.
+    pg.click("a:has-text('← kuma-ui')")
+    try: pg.wait_for_selector(".probe b", timeout=20000)
+    except Exception: print("toast:", pg.locator("#toast").inner_text(), pg.url); raise
+    ok("leaving the review allows nothing", not pg.request.get(B + f"/api/services/{k['id']}/tree").json()["rules"])
     pg.wait_for_timeout(2500); shot("10-session-check")
     ok("login failure explained in the check", "could not log in" in pg.locator(".probe").inner_text(), pg.locator(".probe").inner_text())
     pg.request.delete(B + "/api/services/" + k["id"])
@@ -187,33 +193,27 @@ with sync_playwright() as p:
     suggest("notes-ui", [{"method": "GET", "path": "/notes", "note": "list notes", "purpose": "read my notes for the weekly summary"},
                          {"method": "POST", "path": "/notes", "note": "create a note"},
                          {"method": "DELETE", "path": "/notes/{id}", "note": "delete a note"}])
-    pg.wait_for_selector("text=Suggested endpoints (3)", timeout=15000)
+    pg.wait_for_selector("[data-tour=review-banner]:has-text('3 new paths')", timeout=15000)
     ok("suggestions appear without reload", True)
+    pg.click("[data-tour=review-banner] a:has-text('Review')"); pg.wait_for_selector("[data-tour=review]", timeout=8000)
     ok("{id} highlighted", pg.locator("span.param").count() == 1)
-    ok("review shows what the agent wants it for", "read my notes for the weekly summary" in pg.inner_text("#main") and "what for (agent says)" in pg.inner_text("#main").lower())
-    ok("Ask is the highlighted choice for writes, Allow for reads",
-       "pri" in (pg.get_attribute("button[aria-label='Ask for POST /notes']", "class") or "")
-       and "pri" in (pg.get_attribute("button[aria-label='Allow GET /notes']", "class") or ""))
+    ok("review shows what the agent wants it for", "read my notes for the weekly summary" in pg.inner_text("#main"))
+    rv = lambda m, p: pg.locator(".rv-row").filter(has=pg.locator(".meth", has_text=re.compile("^" + m + "$"))).filter(has=pg.locator(".rv-path", has_text=re.compile("^" + re.escape(p) + "$")))
+    ok("presets: Allow for reads, Ask for writes",
+       rv("GET", "/notes").locator("input:checked").get_attribute("value") == "allow" and rv("POST", "/notes").locator("input:checked").get_attribute("value") == "ask")
     shot("3-suggested")
-    pg.click("button[aria-label='Allow GET /notes']"); pg.wait_for_selector("text=Suggested endpoints (2)", timeout=8000)
-    pg.click("button[aria-label='Ask for POST /notes']"); pg.wait_for_selector("text=Suggested endpoints (1)", timeout=8000)
-    for i in range(pg.locator("tbody tr").count()):
-        r = pg.locator("tbody tr").nth(i)
-        if r.locator("td").nth(1).inner_text() == "DELETE": r.locator("input").check()
-    pg.click("button:has-text('Decline selected')"); pg.wait_for_timeout(800)
+    rv("DELETE", "/notes/{id}").locator("label.c-deny").click()
+    pg.click("[data-tour=review-save]:has-text('Save rules')"); pg.wait_for_selector("h2:has-text('notes-ui')", timeout=8000)
     t = pg.request.get(B + f"/api/services/{sid}/tree").json()
     ok("GET allowed, POST asks", sorted((x["method"], x["pattern"], x["effect"]) for x in t["rules"]) == [("GET", "/notes", "allow"), ("POST", "/notes", "ask")], t["rules"])
-    ok("DELETE declined, queue empty", not t["suggested"], t["suggested"])
+    ok("DELETE denied, queue empty", not t["suggested"], t["suggested"])
     out = suggest("notes-ui", [{"method": "DELETE", "path": "/notes/{id}"}])
-    ok("declined path refused when suggested again", "declined this recently" in out, out[:300])
-    # Ignore drops it with no decline: the agent can suggest it again
-    suggest("notes-ui", [{"method": "PATCH", "path": "/notes/{id}"}])
-    pg.goto(B + "/#/service/" + sid); pg.wait_for_selector("text=Suggested endpoints (1)", timeout=15000)
-    pg.click("button[aria-label='Ignore PATCH /notes/{id}']"); pg.wait_for_timeout(800)
+    ok("denied path can be suggested again", "added: 1" in out, out[:300])
+    # Deny all drops them too, adding no rule
+    pg.goto(B + "/#/service/" + sid + "/review"); pg.wait_for_selector("[data-tour=review]", timeout=15000)
+    pg.click("button:has-text('Deny all')"); pg.wait_for_selector("h2:has-text('notes-ui')", timeout=8000)
     t = pg.request.get(B + f"/api/services/{sid}/tree").json()
-    ok("Ignore empties the queue, adds no rule", not t["suggested"] and len(t["rules"]) == 2, t)
-    out = suggest("notes-ui", [{"method": "PATCH", "path": "/notes/{id}"}])
-    ok("ignored path can be suggested again", "added: 1" in out and "declined this recently" not in out, out[:300])
+    ok("Deny all empties the queue, adds no rule", not t["suggested"] and len(t["rules"]) == 2, t)
     # spec import + read-only preset
     pg.goto(B + "/#/service/" + sid); pg.wait_for_timeout(800)
     pg.click("summary:has-text('API spec')")

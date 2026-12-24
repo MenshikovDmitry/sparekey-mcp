@@ -851,7 +851,7 @@ type SuggestedService struct {
 	Agent       string             `json:"agent"`
 	KeyID       string             `json:"key_id,omitempty"`
 	Created     int64              `json:"created"`
-	Declined    int64              `json:"declined,omitempty"`
+	Declined    int64              `json:"-"` // set by releases before 0.12; such rows are ignored
 	Settings    *SuggestedSettings `json:"settings,omitempty"`
 }
 
@@ -877,8 +877,9 @@ type SuggestedSettings struct {
 }
 
 // AddSuggestedService records a proposed service. It reports "added",
-// "pending" (already waiting, left as it was), "declined" (the user said no
-// within DeclinedFor) or "full".
+// "pending" (already waiting, left as it was) or "full". Declines are no
+// longer made; rows an older release declined are dropped here, so they
+// never block a new proposal.
 func (s *Store) AddSuggestedService(x *SuggestedService) (string, error) {
 	tx, err := s.DB.Begin()
 	if err != nil {
@@ -886,12 +887,9 @@ func (s *Store) AddSuggestedService(x *SuggestedService) (string, error) {
 	}
 	defer tx.Rollback()
 	t := now()
-	tx.Exec(`DELETE FROM suggested_services WHERE declined > 0 AND declined < ?`, t-DeclinedFor)
-	var declined int64
+	tx.Exec(`DELETE FROM suggested_services WHERE owner_id=? AND declined > 0`, x.OwnerID)
 	var id string
-	switch err := tx.QueryRow(`SELECT id, declined FROM suggested_services WHERE owner_id=? AND name=?`, x.OwnerID, x.Name).Scan(&id, &declined); {
-	case err == nil && declined > 0:
-		return "declined", nil
+	switch err := tx.QueryRow(`SELECT id FROM suggested_services WHERE owner_id=? AND name=?`, x.OwnerID, x.Name).Scan(&id); {
 	case err == nil:
 		x.ID = id
 		return "pending", nil
@@ -958,7 +956,7 @@ func (s *Store) SuggestedServices(owner string) ([]*SuggestedService, error) {
 
 // SuggestedServiceByID returns one of owner's proposals, nil if none.
 func (s *Store) SuggestedServiceByID(owner, id string) (*SuggestedService, error) {
-	x, err := scanSS(s.DB.QueryRow(`SELECT `+ssCols+` FROM suggested_services WHERE owner_id=? AND id=?`, owner, id))
+	x, err := scanSS(s.DB.QueryRow(`SELECT `+ssCols+` FROM suggested_services WHERE owner_id=? AND id=? AND declined=0`, owner, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -966,101 +964,19 @@ func (s *Store) SuggestedServiceByID(owner, id string) (*SuggestedService, error
 }
 
 // SuggestedServiceStatus says whether owner's proposal named name is
-// waiting ("pending"), was declined recently ("declined"), or neither (""),
-// with the proposal's id.
+// waiting ("pending") or not (""), with the proposal's id.
 func (s *Store) SuggestedServiceStatus(owner, name string) (string, string) {
 	var id string
-	var d int64
-	if s.DB.QueryRow(`SELECT id, declined FROM suggested_services WHERE owner_id=? AND name=?`, owner, name).Scan(&id, &d) != nil {
+	if s.DB.QueryRow(`SELECT id FROM suggested_services WHERE owner_id=? AND name=? AND declined=0`, owner, name).Scan(&id) != nil {
 		return "", ""
 	}
-	if d == 0 {
-		return "pending", id
-	}
-	if d >= now()-DeclinedFor {
-		return "declined", id
-	}
-	return "", ""
-}
-
-// DeclineSuggestedService keeps the name for DeclinedFor so the agent is told.
-func (s *Store) DeclineSuggestedService(owner, id string) error {
-	_, err := s.DB.Exec(`UPDATE suggested_services SET declined=? WHERE owner_id=? AND id=?`, now(), owner, id)
-	return err
-}
-
-// DeclinedServices lists an owner's proposals declined within DeclinedFor.
-func (s *Store) DeclinedServices(owner string) ([]*SuggestedService, error) {
-	rows, err := s.DB.Query(`SELECT `+ssCols+` FROM suggested_services WHERE owner_id=? AND declined >= ? ORDER BY declined DESC`, owner, now()-DeclinedFor)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []*SuggestedService{}
-	for rows.Next() {
-		x, err := scanSS(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, x)
-	}
-	return out, rows.Err()
-}
-
-// RestoreSuggestedService puts a declined proposal back up for review.
-func (s *Store) RestoreSuggestedService(owner, id string) error {
-	_, err := s.DB.Exec(`UPDATE suggested_services SET declined=0 WHERE owner_id=? AND id=? AND declined > 0`, owner, id)
-	return err
+	return "pending", id
 }
 
 // DeleteSuggestedService drops a proposal (the user created the service).
 func (s *Store) DeleteSuggestedService(owner, id string) error {
 	_, err := s.DB.Exec(`DELETE FROM suggested_services WHERE owner_id=? AND id=?`, owner, id)
 	return err
-}
-
-// DeclinedFor is how long a dismissed suggestion is reported back to agents
-// and refused if suggested again.
-const DeclinedFor = 7 * 24 * 3600 * 1000 // ms, like now()
-
-// Decline records dismissed suggestions so agents stop waiting for them.
-func (s *Store) Decline(svc string, items []Suggested) error {
-	if items == nil {
-		var err error
-		if items, err = s.SuggestedList(svc); err != nil {
-			return err
-		}
-	}
-	t := now()
-	s.DB.Exec(`DELETE FROM declined WHERE at < ?`, t-DeclinedFor)
-	for _, x := range items {
-		if _, err := s.DB.Exec(`INSERT INTO declined(service_id,method,path,at) VALUES(?,?,?,?)
-			ON CONFLICT(service_id,method,path) DO UPDATE SET at=excluded.at`, svc, x.Method, x.Path, t); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// Undecline forgets a decline (the user allowed the path after all).
-func (s *Store) Undecline(svc, method, path string) {
-	s.DB.Exec(`DELETE FROM declined WHERE service_id=? AND method=? AND path=?`, svc, method, path)
-}
-
-// DeclinedList returns recent declines, newest first.
-func (s *Store) DeclinedList(svc string) ([]Suggested, error) {
-	rows, err := s.DB.Query(`SELECT method,path,at FROM declined WHERE service_id=? AND at >= ? ORDER BY at DESC, path`, svc, now()-DeclinedFor)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Suggested{}
-	for rows.Next() {
-		var x Suggested
-		rows.Scan(&x.Method, &x.Path, &x.Created)
-		out = append(out, x)
-	}
-	return out, nil
 }
 
 // RemoveSuggested deletes the given (method, path) pairs, or all suggestions when items is nil.

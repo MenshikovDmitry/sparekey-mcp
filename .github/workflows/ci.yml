@@ -28,7 +28,7 @@ jobs:
       - name: build
         run: CGO_ENABLED=0 go build -trimpath -o sparekey-mcp ./cmd/sparekey-mcp
   ui:
-    # Browser test of the admin UI (testenv/ui/users-test.py) against a
+    # Browser tests of the admin UI (testenv/ui/users-test.py, review-test.py) against a
     # local server with a fake identity provider; screenshots are kept as
     # an artifact.
     runs-on: ubuntu-latest
@@ -48,6 +48,11 @@ jobs:
           /tmp/uiserver -addr 127.0.0.1:18081 &
           for i in $(seq 30); do curl -sf http://127.0.0.1:18081/healthz && break; sleep 1; done
           python testenv/ui/users-test.py http://127.0.0.1:18081 ui-out
+      - name: review step
+        run: |
+          /tmp/uiserver -addr 127.0.0.1:18082 &
+          for i in $(seq 30); do curl -sf http://127.0.0.1:18082/healthz && break; sleep 1; done
+          python testenv/ui/review-test.py http://127.0.0.1:18082 ui-out
       - uses: actions/upload-artifact@v4
         if: always()
         with:
