@@ -4,6 +4,10 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-24
+
+**Upgrading:** no schema change. Agents get new tool text: reconnect the connector (claude.ai) or restart the client, then start a new session.
+
 ### Added
 - Review step for an agent's paths (`#/service/<id>/review`): only the paths it asked for, grouped Reads and Changes, one **Allow / Ask / Deny** choice each (preset: reads Allow, changes Ask, DELETE tagged "deletes data"), a live summary, and one button: **Approve as suggested**, or **Save rules** once you change something. A proposed service goes there right after **Save and check** (step 2 of 2).
 - `POST /api/services/{id}/suggested/approve` takes an optional `effect` (`allow` or `ask`) per item; it wins over the batch `effect`. One call, one passkey prompt.
