@@ -5,7 +5,7 @@ description: Rename agent keys and connected apps, and set when credentials and 
 
 ## Keys and apps
 
-**Access** lists every agent key and connected app. **+ Connect** adds one: Claude, ChatGPT or another app signs in (OAuth), or you make an agent key. With nothing connected yet, those choices show right away.
+**Access** lists every agent key and connected app. **+ Connect** adds one: Claude, ChatGPT or another OAuth app signs in, or you make an agent key. With nothing connected yet, those choices show right away.
 
 - Each sign-in is its own row: three Claudes = three apps, each with its own services and expiry.
 - **Edit**: name, services, read only and expiry, saved with one **Save**. **Revoke** (an app: **Disconnect**) is in there too.

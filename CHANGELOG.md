@@ -4,6 +4,19 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+**Upgrading:** no schema change.
+
+### Changed
+- Rules tree redesign. Each method is a three-position switch: green ✓ allow (right), orange ? ask (middle), red ✕ deny (left); solid when set on the row, hollow and dashed when it comes from a folder above, a quiet dot where the API spec has no such method.
+- Folder rows sum up every path under them and show **mixed** (the ✓ ? ✕ that occur below) when those differ, so a collapsed `/ (everything)` no longer looks denied while paths under it are allowed. The folder's own `/**` rule moves to an **anything else under /x** row when expanded.
+- A click still cycles inherit → allow → ask → deny; Shift-click steps back, and the tooltip names the next click. On a folder it cycles allow all → ask all → deny all → reset (replacing the rules below for that method), then back to how it was if it was mixed.
+- **In use** (default) and **Full API** views: In use shows only paths with a rule, a note or a blocked call, and counts the rest; Full API shows the whole spec with counts. A folder with one child shares its row (`/Users/{userId}/Items`).
+- **Undo** (also Ctrl+Z) and **Discard** in the unsaved bar, until **Save rules**.
+- **Check a path** moved into the filter box: type a concrete path to see what each method gets and which rule decides it.
+- Legend cut to five items. The "an agent suggested it" ring is gone (the Review step covers it); "an agent tried it" is now a grey **⊘ blocked ×N** note on the row.
+- Tour: step 2 no longer says "No key needed", and the last step offers only **Connect an agent**.
+- Access tile **Other app** is now **Other OAuth app**.
+
 ## [0.13.0] - 2026-12-24
 
 **Upgrading:** no schema change.

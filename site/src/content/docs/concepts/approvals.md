@@ -7,7 +7,7 @@ An **ask** rule lets the agent make a call, but only after you say yes to that o
 
 ## How it works
 
-1. Set a rule to **ask**: press **Ask** on a suggested endpoint (the highlighted choice for POST, PUT, PATCH, DELETE), or click a toggle in the rules tree until it shows `?` (inherit → allow → ask → deny).
+1. Set a rule to **ask**: press **Ask** on a suggested endpoint (the highlighted choice for POST, PUT, PATCH, DELETE), or click a switch in the rules tree until it shows the orange `?` (inherit → allow → ask → deny; Shift-click steps back).
 2. The agent's matching call is held. Nothing is sent upstream.
 3. The agent gets an `approval_url` to send you: it opens that request. The card leads with what the call does in plain words, then the exact call:
    - **Headline**: the agent's `summary` (labelled as its words), else sparekey's own reading from the API docs or the path, such as "Delete a model".

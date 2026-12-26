@@ -1162,60 +1162,228 @@ function decide(rules, method, path, fold) {
 }
 
 // ---------- rules tree ----------
+// One switch per row and method column. Three effects, each set on the row
+// (solid knob) or inherited from a folder above (hollow knob); a folder row
+// sums up every path under it and shows "mixed" when they differ. A click
+// cycles inherit -> allow -> ask -> deny; on a folder it sets the whole
+// folder (replacing the rules below) and comes back round to how it was.
 const COLS = [['GET', ['GET']], ['POST', ['POST']], ['PUT/PATCH', ['PUT', 'PATCH']], ['DELETE', ['DELETE']]];
+const ALL_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
+const GLYPH = { allow: '✓', ask: '?', deny: '✕' };
+const EFF_ORDER = ['allow', 'ask', 'deny'];
+const COUNT_WORD = { allow: 'allowed', ask: 'ask', deny: 'denied' };
+const STEP_NAME = (e) => e === 'restore' ? 'back to mixed' : e || 'inherit';
+
+// A switch's face: solid (set here), hollow (inherited), mixed (glyphs of what
+// is below) or a quiet dot (the API spec has no such method there).
+function ruleSwitch(st) {
+  if (st.none) return h('span', { class: 'sw none' + (st.chg ? ' chg' : '') }, '·');
+  if (st.mixed) return h('span', { class: 'sw mix' + (st.chg ? ' chg' : '') }, ...EFF_ORDER.filter((e) => st.mixed.has(e)).map((e) => h('i', { class: 'g-' + e }, GLYPH[e])));
+  return h('span', { class: `sw ${st.set ? 'x' : 'i'} ${st.eff}` + (st.chg ? ' chg' : '') }, h('span', { class: 'k' }, GLYPH[st.eff]));
+}
+const legendLine = () => h('div', { class: 'keyline' },
+  h('span', {}, ruleSwitch({ eff: 'allow', set: true }), 'Allow'),
+  h('span', {}, ruleSwitch({ eff: 'ask', set: true }), 'Ask'),
+  h('span', {}, ruleSwitch({ eff: 'deny', set: true }), 'Deny'),
+  h('span', { class: 'sep' }),
+  h('span', {}, ruleSwitch({ eff: 'allow' }), 'from the folder above'),
+  h('span', {}, ruleSwitch({ mixed: new Set(['allow', 'deny']) }), 'mixed below'));
 
 function rulesPanel(tree) {
   const svc = tree.service;
-  let rules = tree.rules.map((r) => ({ method: r.method, pattern: r.pattern, effect: r.effect, purpose: r.purpose || '', purpose_by: r.purpose_by || '' }));
-  let dirty = false;
+  const copy = (rs) => rs.map((r) => ({ method: r.method, pattern: r.pattern, effect: r.effect, purpose: r.purpose || '', purpose_by: r.purpose_by || '' }));
+  let base = copy(tree.rules); // what is saved
+  let rules = copy(base);
   const fold = svc.case_insensitive;
   const open = new Set(['']);
   let filter = '';
+  const viewKey = `sk_rules_view:${svc.id}`;
+  let view = localStorage.getItem(viewKey) || 'use';
+  const history = []; // undo stack, until Save rules
+  let cyc = null; // a folder switch's round: { key, snap, list, pos }
 
-  // build node map from spec ops, rule patterns and discovered paths
+  // build node map from spec ops, rule patterns, tried paths and notes
   const nodes = new Map();
   const node = (path) => {
     if (nodes.has(path)) return nodes.get(path);
-    const n = { path, kids: new Set(), ops: {}, tried: {}, hits: 0, exact: false };
+    const n = { path, kids: new Set(), ops: {}, tried: {}, hits: 0, exact: false, used: false };
     nodes.set(path, n);
     if (path !== '') { const parent = path.slice(0, path.lastIndexOf('/')); node(parent).kids.add(path); }
     return n;
   };
   node('');
-  const addPath = (p) => { const s = segs(p); return node(s.length ? '/' + s.join('/') : ''); };
+  const addPath = (p) => { const s = segs(splitQ(p)[0]); return node(s.length ? '/' + s.join('/') : ''); };
+  // a rule with query conditions gets its own row under its path
+  const addQuery = (pat) => {
+    if (nodes.has(pat)) return nodes.get(pat);
+    const parent = addPath(pat);
+    const n = { path: pat, kids: new Set(), ops: {}, tried: {}, hits: 0, exact: true, used: false, query: true };
+    nodes.set(pat, n); parent.kids.add(pat);
+    return n;
+  };
   for (const op of tree.ops) { const n = addPath(op.path); n.exact = true; n.ops[op.method] = op.summary || '-'; }
-  for (const x of tree.suggested || []) { const n = addPath(x.path); n.exact = true; n.sug = n.sug || {}; n.sug[x.method] = x.purpose || x.note || 'suggested'; }
-  for (const x of tree.notes || []) addPath(x.path).exact = true;
+  for (const x of tree.notes || []) { const n = addPath(x.path); n.exact = true; n.noted = true; }
   for (const d of tree.discovered) { const n = addPath(d.path); n.exact = true; n.tried[d.method] = true; n.hits += d.hits; n.disc = true; }
-  for (const r of rules) { const s = segs(r.pattern); if (s[s.length - 1] === '**') addPath('/' + s.slice(0, -1).join('/')).folderRule = true; else addPath(r.pattern).exact = true; }
+  // in use: a rule, a note or a blocked call (counted as rules stand). A row
+  // once shown stays (seen) until the page reloads, so it doesn't vanish
+  // while you change it.
+  const markRules = () => {
+    for (const n of nodes.values()) n.used = !!(n.noted || n.disc);
+    for (const r of rules) {
+      const s = segs(splitQ(r.pattern)[0]);
+      if (s[s.length - 1] === '**') { const n = addPath('/' + s.slice(0, -1).join('/')); n.folderRule = true; n.used = true; }
+      else if (splitQ(r.pattern)[1]) addQuery(r.pattern).used = true;
+      else { const n = addPath(r.pattern); n.exact = true; n.used = true; }
+    }
+    for (const n of nodes.values()) if (n.used) n.seen = true;
+  };
+  markRules();
+  const hasSpec = tree.ops.length > 0;
 
-  const findRule = (m, pat) => rules.find((r) => r.method === m && r.pattern === pat);
+  // ---- rule lookups ----
+  const under = (pat, path) => { const p = splitQ(pat)[0]; return path === '' ? p.startsWith('/') : p === path || p.startsWith(path + '/'); };
+  const explicitIn = (rs, m, pat) => rs.find((r) => r.method === m && r.pattern === pat) || rs.find((r) => r.method === '*' && r.pattern === pat);
+  const explicit = (ms, pat, rs = rules) => { const e = ms.map((m) => explicitIn(rs, m, pat)?.effect || null); return e.every((x) => x === e[0]) ? e[0] : 'mixed'; };
+  let effMemo = new Map();
+  const eff = (m, probe) => {
+    const key = m + '\u0001' + probe;
+    if (!effMemo.has(key)) effMemo.set(key, decide(rules, m, probe, fold)?.effect || 'deny');
+    return effMemo.get(key);
+  };
+  // a '*' rule on these patterns becomes one rule per method, so one method can change alone
+  const splitStar = (ms, test) => {
+    const out = [];
+    for (const r of rules) {
+      if (r.method !== '*' || !test(r.pattern)) { out.push(r); continue; }
+      for (const m of ALL_METHODS) if (!ms.includes(m) && !rules.some((x) => x.method === m && x.pattern === r.pattern)) out.push({ ...r, method: m });
+    }
+    rules = out;
+  };
+  const changed = () => {
+    const k = (rs) => JSON.stringify(rs.map((r) => [r.method, r.pattern, r.effect, r.purpose]).sort());
+    return k(rules) !== k(base);
+  };
+  const changeCount = () => {
+    const m = (rs) => new Map(rs.map((r) => [r.method + ' ' + r.pattern, r.effect + '|' + r.purpose]));
+    const a = m(base), b = m(rules); let n = 0;
+    for (const [k, v] of b) if (a.get(k) !== v) n++;
+    for (const k of a.keys()) if (!b.has(k)) n++;
+    return n;
+  };
+  const cellChanged = (ms, pat) => ms.some((m) => (explicitIn(rules, m, pat)?.effect || null) !== (explicitIn(base, m, pat)?.effect || null));
+  const changedBelow = (ms, path) => {
+    const pick = (rs) => rs.filter((r) => (ms.includes(r.method) || r.method === '*') && under(r.pattern, path)).map((r) => r.method + r.pattern + r.effect).sort().join();
+    return pick(rules) !== pick(base);
+  };
+  const remember = () => { history.push(JSON.stringify(rules)); if (history.length > 200) history.shift(); };
+
+  // Does this cell stand for a real endpoint? Without a spec, every cell does.
+  const real = (n, m) => !hasSpec || !!n.ops[m] || !!n.tried[m] || !!explicitIn(rules, m, n.path);
+  const isFolder = (n) => n.path === '' || n.kids.size > 0 || n.folderRule;
+  // What applies under a folder, per method, for every real endpoint and for
+  // anything not listed. Memoised per render.
+  let memo = new Map();
+  const below = (n, m) => {
+    const key = n.path + '\u0000' + m;
+    if (memo.has(key)) return memo.get(key);
+    const c = { allow: 0, ask: 0, deny: 0 };
+    if (isFolder(n)) c[eff(m, (n.path || '') + '/\u0000any')]++;
+    if (n.exact && n.path !== '' && real(n, m)) c[eff(m, n.path)]++;
+    for (const k of n.kids) { const s = below(nodes.get(k), m); for (const e of EFF_ORDER) c[e] += s[e]; }
+    memo.set(key, c);
+    return c;
+  };
+  // paths (endpoints) and paths in use under a node
+  let pathsMemo = new Map(), usedMemo = new Map();
+  const countPaths = (n) => {
+    if (pathsMemo.has(n.path)) return pathsMemo.get(n.path);
+    const ep = n.exact && n.path !== '' && !n.query; // a query rule is not a path of its own
+    let t = ep ? 1 : 0, u = ep && n.used ? 1 : 0;
+    for (const k of n.kids) { const [a, b] = countPaths(nodes.get(k)); t += a; u += b; }
+    pathsMemo.set(n.path, [t, u]);
+    return [t, u];
+  };
+  const usedBelow = (n) => {
+    if (!usedMemo.has(n.path)) usedMemo.set(n.path, n.seen || [...n.kids].some((k) => usedBelow(nodes.get(k))));
+    return usedMemo.get(n.path);
+  };
+
+  // ---- changes ----
+  const commit = () => { winners = null; markRules(); render(); };
   const setRule = (ms, pat, effect) => {
+    remember(); cyc = null;
+    const star = rules.find((r) => r.method === '*' && r.pattern === pat);
+    splitStar(ms, (p) => p === pat);
     for (const m of ms) {
-      const old = findRule(m, pat);
+      const old = rules.find((r) => r.method === m && r.pattern === pat) || star;
       rules = rules.filter((r) => r !== old);
       // A changed effect keeps what the rule is for; inherit drops the rule.
       if (effect) rules.push({ method: m, pattern: pat, effect, purpose: old?.purpose || '', purpose_by: old?.purpose_by || '' });
     }
-    dirty = true; render();
+    commit();
   };
-  // a row targets either "path/**" (folder) or the exact path
-  const cellState = (ms, target, probe) => {
-    const explicit = ms.map((m) => findRule(m, target)?.effect || null);
-    const eff = ms.map((m) => decide(rules, m, probe, fold)?.effect || 'deny');
-    const same = (a) => a.every((x) => x === a[0]);
-    return { explicit: same(explicit) ? explicit[0] : 'mixed', eff: same(eff) ? eff[0] : 'mixed' };
+  const PATH_CYCLE = [null, 'allow', 'ask', 'deny'];
+  const nextOf = (cur, back) => PATH_CYCLE[(PATH_CYCLE.indexOf(cur === 'mixed' ? null : cur) + (back ? 3 : 1)) % 4];
+  // A folder switch: allow all / ask all / deny all / reset, then back to how it was if it was mixed.
+  const FOLDER_LIST = ['allow', 'ask', 'deny', null, 'restore'];
+  const folderStep = (ms, n, st, back) => {
+    const key = ms.join() + '|' + n.path;
+    const target = (n.path || '') + '/**';
+    if (!cyc || cyc.key !== key) cyc = { key, snap: JSON.stringify(rules), list: FOLDER_LIST, pos: 4, mixed: !!st.mixed };
+    const c = cyc;
+    c.pos = (c.pos + (back ? c.list.length - 1 : 1)) % c.list.length;
+    remember();
+    rules = JSON.parse(c.snap);
+    const step = c.list[c.pos];
+    if (step !== 'restore') {
+      splitStar(ms, (p) => under(p, n.path));
+      rules = rules.filter((r) => !(ms.includes(r.method) && under(r.pattern, n.path)));
+      const keep = JSON.parse(c.snap).find((r) => r.pattern === target && (r.method === '*' || ms.includes(r.method)) && r.purpose);
+      if (step) for (const m of ms) rules.push({ method: m, pattern: target, effect: step, purpose: keep?.purpose || '', purpose_by: keep?.purpose_by || '' });
+    }
+    cyc = c; // remember() and setRule cleared nothing here; keep the round going
+    commit();
+    return step;
   };
-  const cell = (ms, target, probe, n, isFolder) => {
-    const st = cellState(ms, target, probe);
-    const label = st.eff === 'allow' ? '✓' : st.eff === 'deny' ? '✕' : st.eff === 'ask' ? '?' : '~';
-    const cls = ['cell', st.eff, st.explicit && st.explicit !== 'mixed' ? 'x' : '',
-      !isFolder && tree.ops.length && n.exact && !ms.some((m) => n.ops[m]) && !ms.some((m) => n.tried[m]) && !(n.sug && ms.some((m) => n.sug[m])) ? 'nospec' : '',
-      !isFolder && ms.some((m) => n.tried[m]) ? 'tried' : '',
-      !isFolder && n.sug && ms.some((m) => n.sug[m]) ? 'sug' : ''].join(' ');
-    const title = `${ms.join('/')} ${target}: ${st.explicit && st.explicit !== 'mixed' ? 'explicit ' + st.explicit : 'inherited (' + st.eff + ')'}. Click: inherit → allow → ask → deny`;
-    const next = st.explicit === 'allow' ? 'ask' : st.explicit === 'ask' ? 'deny' : st.explicit === 'deny' ? null : 'allow';
-    return h('td', { class: 'm' }, h('button', { class: cls, title, 'aria-label': title, onclick: () => setRule(ms, target, next) }, label));
+  const replacedBelow = (ms, n, rs = rules) => rs.filter((r) => (ms.includes(r.method) || r.method === '*') && under(r.pattern, n.path) && r.pattern !== (n.path || '') + '/**').length;
+  const undo = () => { if (!history.length) return; rules = JSON.parse(history.pop()); cyc = null; commit(); };
+  const discard = () => { history.length = 0; rules = copy(base); cyc = null; commit(); };
+  const narrow = () => matchMedia('(max-width:700px)').matches;
+
+  // ---- cells ----
+  const plainCell = (ms, col, target, probe, n, quiet) => {
+    const ex = explicit(ms, target);
+    const effs = ms.map((m) => eff(m, probe));
+    const e = effs.every((x) => x === effs[0]) ? effs[0] : null;
+    const chg = cellChanged(ms, target);
+    const st = quiet && !ex ? { none: true, chg } : e ? { eff: e, set: !!ex && ex !== 'mixed', chg } : { mixed: new Set(effs), chg };
+    const shown = target.endsWith('/**') ? (target === '/**' ? 'anything not listed' : `anything else under ${target.slice(0, -3)}`) : target;
+    const from = ex && ex !== 'mixed' ? 'set here' : quiet ? 'not in the API spec' : 'from the folder above';
+    const title = `${col} ${shown}: ${st.none ? 'denied' : e || 'mixed'} · ${from}. Click: ${STEP_NAME(nextOf(ex))} · Shift-click: ${STEP_NAME(nextOf(ex, true))}`;
+    const go = (back) => { const nx = nextOf(ex, back); setRule(ms, target, nx); if (narrow()) toast(`${col} ${shown}: ${STEP_NAME(nx)}`); };
+    return h('td', { class: 'm' }, h('button', { class: 'swb', title, 'aria-label': title, onclick: (ev) => go(ev.shiftKey),
+      onkeydown: (ev) => { if (ev.key === ' ' && ev.shiftKey) { ev.preventDefault(); go(true); } } }, ruleSwitch(st)));
+  };
+  const folderCell = (ms, col, n) => {
+    const target = (n.path || '') + '/**';
+    const c = { allow: 0, ask: 0, deny: 0 };
+    for (const m of ms) { const s = below(n, m); for (const e of EFF_ORDER) c[e] += s[e]; }
+    const present = EFF_ORDER.filter((e) => c[e]);
+    const ex = explicit(ms, target);
+    const st = present.length > 1 ? { mixed: new Set(present) } : { eff: present[0] || 'deny', set: !!ex && ex !== 'mixed' };
+    st.chg = changedBelow(ms, n.path);
+    const key = ms.join() + '|' + n.path;
+    const live = cyc && cyc.key === key;
+    const list = FOLDER_LIST, pos = live ? cyc.pos : 4;
+    const nx = list[(pos + 1) % list.length], pv = list[(pos + list.length - 1) % list.length];
+    const wasMixed = live ? cyc.mixed : !!st.mixed;
+    const word = (s) => s === 'restore' ? (wasMixed ? 'back to mixed' : 'back as it was') : s ? s + ' all' : 'reset';
+    const k = replacedBelow(ms, n, live ? JSON.parse(cyc.snap) : rules);
+    const shown = n.path || '/';
+    const title = `${col} on ${shown}: ${st.mixed ? 'mixed · ' + present.map((e) => `${c[e]} ${COUNT_WORD[e]}`).join(', ') : st.eff + (st.set ? ' · set here' : ' · from the folder above')}. Click: ${word(nx)}${nx !== 'restore' && k ? ` (replaces ${k} ${k === 1 ? 'rule' : 'rules'} below)` : ''} · Shift-click: ${word(pv)}`;
+    const go = (back) => { const s = folderStep(ms, n, st, back); if (narrow()) toast(`${col} on ${shown}: ${word(s)}`); };
+    return h('td', { class: 'm' }, h('button', { class: 'swb', title, 'aria-label': title, onclick: (ev) => go(ev.shiftKey),
+      onkeydown: (ev) => { if (ev.key === ' ' && ev.shiftKey) { ev.preventDefault(); go(true); } } }, ruleSwitch(st)));
   };
 
   // What each rule on a row is for: a hover popup on ⓘ, and ✎ to write or
@@ -1227,8 +1395,9 @@ function rulesPanel(tree) {
     const edit = h('button', { class: 'why-edit', title: 'Say what this rule is for', 'aria-label': `Say what the rules on ${target} are for`, onclick: () => {
       const v = prompt(`What are the rules on ${target} for? (shown on hover; blank to clear)`, said[0]?.purpose || '');
       if (v === null) return;
+      remember(); cyc = null;
       for (const r of here) { if (r.purpose !== v.trim()) { r.purpose = v.trim().slice(0, 200); r.purpose_by = ''; } }
-      dirty = true; render();
+      commit();
     } }, '✎');
     if (!said.length) return edit;
     const lines = () => said.map((r) => h('div', {}, h('b', {}, r.method === '*' ? 'Any method' : r.method), ': ', r.purpose,
@@ -1262,79 +1431,151 @@ function rulesPanel(tree) {
   };
   // Which spec endpoints the wildcard rules on a row decide, so "/repos/**"
   // isn't a guess. Only endpoints where this exact rule is the one that wins.
+  let winners = null; // the rule that decides each spec op, until the rules change
   const coverChip = (target) => {
     const wild = rules.filter((r) => r.pattern === target && /[*{]/.test(r.pattern));
-    if (!wild.length || !tree.ops.length) return null;
-    const hits = [];
-    for (const op of tree.ops) {
-      const r = decide(rules, op.method, op.path, fold);
-      if (r && wild.includes(r) && op.path !== target) hits.push({ op, r });
-    }
+    if (!wild.length || !hasSpec) return null;
+    if (!winners) winners = tree.ops.map((op) => ({ op, r: decide(rules, op.method, op.path, fold) }));
+    const hits = winners.filter(({ op, r }) => r && wild.includes(r) && op.path !== target);
     if (!hits.length) return null;
     const lines = () => [h('div', { class: 'mut' }, `Spec endpoints these rules decide (${hits.length}):`),
       ...hits.slice(0, 40).map(({ op, r }) => h('div', { class: 'mono' }, h('span', { class: r.effect === 'allow' ? 'ok' : r.effect === 'ask' ? 'warn' : 'bad' }, r.effect.padEnd(5)), ' ', op.method.padEnd(6), ' ', op.path)),
       hits.length > 40 ? h('div', { class: 'mut' }, `…and ${hits.length - 40} more`) : null].filter(Boolean);
     return hoverTip(h('span', { class: 'badge cover', tabindex: '0', role: 'note', 'aria-label': `Covers ${hits.length} spec endpoints` }, `covers ${hits.length}`), lines);
   };
+  const blockedChip = (n) => n.disc ? h('span', { class: 'blk', title: `An agent called this (${Object.keys(n.tried).join(', ')}) and was blocked. Allow it here if that's fine.` }, `⊘ blocked ×${n.hits}`) : null;
+
+  // ---- check a path: a concrete path in the filter box ----
+  const checkPath = () => (filter.startsWith('/') && !/[*\s{}]/.test(filter)) ? filter : null;
+  const tmplPrefix = (nodePath, path) => {
+    const a = segs(nodePath), b = segs(path);
+    if (a.length > b.length) return false;
+    return a.every((s, i) => /^\{.*\}$/.test(s) || (fold ? s.toLowerCase() === b[i].toLowerCase() : s === b[i]));
+  };
+  const checkRow = (path) => {
+    const parts = new Map();
+    for (const m of ALL_METHODS) {
+      const r = decide(rules, m, path, fold);
+      const k = (r?.effect || 'deny') + '|' + (r ? r.pattern : '');
+      if (!parts.has(k)) parts.set(k, []);
+      parts.get(k).push(m);
+    }
+    const line = h('span', { class: 'verdict' }, ...[...parts].flatMap(([k, ms], i) => {
+      const [e, pat] = k.split('|');
+      return [i ? ' · ' : '', h('b', { class: e === 'allow' ? 'ok' : e === 'ask' ? 'warn' : 'bad' }, `${ms.join(', ')} ${e === 'ask' ? 'asks you' : e === 'allow' ? 'allowed' : 'denied'}`), pat ? ` by ${pat}` : ', nothing listed'];
+    }));
+    return h('tr', { class: 'check' },
+      h('td', { class: 'pth' }, h('span', { class: 'tog' }, ''), h('span', { class: 'mono' }, path), line),
+      ...COLS.map(([, ms]) => {
+        const effs = ms.map((m) => eff(m, path));
+        const e = effs.every((x) => x === effs[0]) ? effs[0] : null;
+        return h('td', { class: 'm' }, h('span', { class: 'swb ro' }, ruleSwitch(e ? { eff: e } : { mixed: new Set(effs) })));
+      }));
+  };
+
+  // ---- rows ----
   const body = h('tbody');
-  const visible = (n) => !filter || n.path.toLowerCase().includes(filter) || [...n.kids].some((k) => visible(nodes.get(k)));
-  const rowFor = (n, depth, mode) => {
-    // mode: 'folder' (path/**), 'exact' (path only)
-    const isFolder = mode === 'folder';
-    const target = isFolder ? (n.path || '') + '/**' : n.path;
-    const probe = isFolder ? (n.path || '') + '/\u0000any' : n.path;
-    const name = n.path === '' ? '/ (everything)' : (mode === 'exact' && (n.kids.size || n.folderRule) ? '· this path only' : '/' + segs(n.path).pop());
-    const hasKids = n.kids.size > 0;
-    const summ = Object.entries(n.ops).map(([m, s]) => `${m}: ${s}`).concat(Object.entries(n.sug || {}).filter(([m]) => !n.ops[m]).map(([m, s]) => `${m}: ${s} (suggested)`)).join(' · ');
+  const showAll = () => view === 'all' || !hasSpec || !!filter;
+  const visible = (n) => {
+    const cp = checkPath();
+    if (cp) return tmplPrefix(n.path, cp);
+    if (filter) return n.path.toLowerCase().includes(filter.toLowerCase()) || [...n.kids].some((k) => visible(nodes.get(k)));
+    return showAll() || n.path === '' || usedBelow(n);
+  };
+  const countLabel = (n) => {
+    const [t, u] = countPaths(n);
+    if (!t) return null;
+    const txt = !hasSpec ? `${t} ${t === 1 ? 'path' : 'paths'}` : view === 'use' && !filter ? `${u} of ${t} in use` : `${t} ${t === 1 ? 'path' : 'paths'}${u ? ` · ${u} in use` : ''}`;
+    return h('span', { class: 'cnt' }, txt);
+  };
+  const pathCells = (n, name, depth, opts = {}) => {
+    const summ = Object.entries(n.ops).map(([m, s]) => `${m}: ${s}`).join(' · ');
     return h('tr', {},
+      h('td', { class: 'pth', style: `padding-left:${6 + depth * 16}px` }, h('span', { class: 'tog' }, ''),
+        h('span', { class: 'mono' + (opts.rest ? ' rest' : ''), title: n.path || '/' }, name),
+        opts.rest ? null : blockedChip(n), whyChip(opts.target), coverChip(opts.target), opts.rest ? null : noteChip(n.path),
+        summ && !opts.rest ? h('span', { class: 'sum' }, summ.length > 90 ? summ.slice(0, 90) + '…' : summ) : null),
+      ...COLS.map(([col, ms]) => plainCell(ms, col, opts.target, opts.probe, n, !opts.rest && !ms.some((m) => real(n, m)))));
+  };
+  const walk = (path, depth, prefix = '') => {
+    let n = nodes.get(path);
+    // compact chains: a folder with one child and nothing of its own shares its row
+    while (n.path !== '' && n.kids.size === 1 && !n.exact && !n.folderRule) {
+      prefix += '/' + segs(n.path).pop();
+      n = nodes.get([...n.kids][0]);
+    }
+    if (!visible(n)) return;
+    const name = n.path === '' ? '/ (everything)' : n.query ? '?' + splitQ(n.path)[1] : prefix + '/' + segs(n.path).pop();
+    if (!isFolder(n)) { body.append(pathCells(n, name, depth, { target: n.path, probe: n.path })); return; }
+    const canOpen = n.kids.size > 0 || (n.exact && n.path !== '');
+    const opened = canOpen && (open.has(n.path) || !!filter);
+    body.append(h('tr', { class: 'fold' },
       h('td', { class: 'pth', style: `padding-left:${6 + depth * 16}px` },
-        isFolder && hasKids ? h('button', { class: 'tog', 'aria-expanded': open.has(n.path) || filter ? 'true' : 'false', 'aria-label': (open.has(n.path) ? 'Collapse ' : 'Expand ') + (n.path || '/'), onclick: () => { open.has(n.path) ? open.delete(n.path) : open.add(n.path); render(); } }, open.has(n.path) || filter ? '▾' : '▸') : h('span', { class: 'tog' }, ''),
-        h('span', { class: 'mono', title: n.path || '/' }, name),
-        n.disc && mode !== 'folder' ? h('span', { class: 'badge', title: 'an agent tried this and was denied' }, `tried ×${n.hits}`) : null,
-        n.sug && mode !== 'folder' ? h('span', { class: 'badge sug', title: 'an agent asked for this; it waits for your review' }, 'suggested') : null,
-        whyChip(target), coverChip(target), mode !== 'folder' ? noteChip(n.path) : null,
-        summ && mode !== 'folder' ? h('span', { class: 'sum' }, summ.length > 90 ? summ.slice(0, 90) + '…' : summ) : null),
-      ...COLS.map(([, ms]) => cell(ms, target, probe, n, isFolder)));
+        canOpen ? h('button', { class: 'tog', 'aria-expanded': opened ? 'true' : 'false', 'aria-label': (opened ? 'Collapse ' : 'Expand ') + (n.path || '/'),
+          onclick: () => { open.has(n.path) ? open.delete(n.path) : open.add(n.path); render(); } }, opened ? '▾' : '▸') : h('span', { class: 'tog' }, ''),
+        h('span', { class: 'mono', title: n.path || '/' }, name), countLabel(n),
+        canOpen ? null : whyChip((n.path || '') + '/**')),
+      ...COLS.map(([col, ms]) => folderCell(ms, col, n))));
+    if (!opened) return;
+    body.append(pathCells(n, n.path === '' ? '· anything not listed' : `· anything else under ${name}`, depth + 1,
+      { rest: true, target: (n.path || '') + '/**', probe: (n.path || '') + '/\u0000any' }));
+    if (n.exact && n.path !== '') body.append(pathCells(n, '· this path only', depth + 1, { target: n.path, probe: n.path }));
+    [...n.kids].sort().forEach((k) => walk(k, depth + 1));
   };
-  const walk = (path, depth) => {
-    const n = nodes.get(path); if (!visible(n)) return;
-    const hasKids = n.kids.size > 0;
-    if (hasKids || n.folderRule || path === '') {
-      body.append(rowFor(n, depth, 'folder'));
-      if (hasKids && !(open.has(path) || filter)) return;
-      if (n.exact && path !== '') body.append(rowFor(n, depth + 1, 'exact'));
-      [...n.kids].sort().forEach((k) => walk(k, depth + 1));
-    } else body.append(rowFor(n, depth, 'exact'));
-  };
+
+  // ---- toolbar ----
   const status = h('span', { class: 'mut' });
-  const tester = h('span');
-  const tm = h('select', {}, ...['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((m) => h('option', {}, m)));
-  const tp = h('input', { placeholder: '/path/to/test', class: 'mono', style: 'width:260px', oninput: () => test() });
-  tm.addEventListener('change', () => test());
-  const test = () => {
-    if (!tp.value) { tester.textContent = ''; return; }
-    const r = decide(rules, tm.value, tp.value, fold);
-    tester.className = r?.effect === 'allow' ? 'ok' : r?.effect === 'ask' ? 'warn' : 'bad';
-    tester.textContent = r ? `${r.effect === 'ask' ? 'ask you first' : r.effect} (${r.method} ${r.pattern})` : 'deny (no rule)';
-  };
+  const undoBtn = h('button', { class: 'ghost', title: 'Undo the last change (Ctrl+Z)', onclick: () => undo() }, '↶ Undo');
+  const discardBtn = h('button', { class: 'ghost', onclick: () => discard() }, 'Discard');
   const saveBtn = h('button', { class: 'pri', onclick: () => save() }, 'Save rules');
-  const bar = h('div', { class: 'zone' }, status, saveBtn);
+  const bar = h('div', { class: 'zone' }, status, undoBtn, discardBtn, saveBtn);
+  const expandBtn = h('button', { class: 'ghost', onclick: () => {
+    const allOpen = [...nodes.values()].every((n) => !n.kids.size || open.has(n.path));
+    if (allOpen) { open.clear(); open.add(''); } else [...nodes.keys()].forEach((k) => open.add(k));
+    render();
+  } }, 'Expand all');
+  let typing = 0;
+  const segBtn = (v, label) => h('button', { 'aria-pressed': String(view === v), onclick: () => { view = v; localStorage.setItem(viewKey, v); render(); } }, label);
+  const seg = h('span', { class: 'seg', role: 'group', 'aria-label': 'Which paths to show' });
   const render = () => {
-    body.replaceChildren(); walk('', 0);
-    status.textContent = dirty ? `● unsaved changes · ${rules.length} rules` : `${rules.length} ${rules.length === 1 ? 'rule' : 'rules'} saved`;
-    status.className = dirty ? 'warn' : 'mut'; saveBtn.disabled = !dirty;
+    memo = new Map(); effMemo = new Map(); pathsMemo = new Map(); usedMemo = new Map();
+    body.replaceChildren();
+    const cp = checkPath();
+    if (cp) body.append(checkRow(cp));
+    walk('', 0);
+    const [total, used] = countPaths(nodes.get(''));
+    seg.hidden = !hasSpec || total === used;
+    seg.replaceChildren(segBtn('use', `In use ${used}`), segBtn('all', `Full API ${total}`));
+    if (!showAll() && total > used) {
+      // endpoints the In use view leaves out: nothing in use at or below them
+      const hidden = [...nodes.values()].filter((n) => n.exact && n.path !== '' && !n.query && !usedBelow(n));
+      const allDenied = hidden.every((n) => ALL_METHODS.every((m) => !real(n, m) || eff(m, n.path) === 'deny'));
+      body.append(h('tr', { class: 'more' }, h('td', { colspan: 5 },
+        `${hidden.length} more ${hidden.length === 1 ? 'path' : 'paths'} in the spec${allDenied ? ', all denied by default' : ''}. `,
+        h('button', { class: 'link', onclick: () => { view = 'all'; localStorage.setItem(viewKey, 'all'); render(); } }, 'Show full API'))));
+    }
+    const dirty = changed(), n = changeCount();
+    status.textContent = dirty ? `● ${n || 1} unsaved ${n === 1 ? 'change' : 'changes'}` : `${rules.length} ${rules.length === 1 ? 'rule' : 'rules'} saved`;
+    status.className = dirty ? 'unsaved' : 'mut';
+    saveBtn.disabled = !dirty; undoBtn.hidden = !history.length; discardBtn.hidden = !dirty;
     bar.className = dirty ? 'savebar' : 'zone';
-    test();
+    expandBtn.textContent = [...nodes.values()].every((x) => !x.kids.size || open.has(x.path)) ? 'Collapse all' : 'Expand all';
   };
   const preset = (name) => {
     const next = { allow: [{ method: '*', pattern: '/**', effect: 'allow' }], deny: [{ method: '*', pattern: '/**', effect: 'deny' }],
       read: [{ method: '*', pattern: '/**', effect: 'deny' }, { method: 'GET', pattern: '/**', effect: 'allow' }], clear: [] }[name];
     if (!next) return;
     if (rules.length && !confirm(`Replace ${rules.length} ${rules.length === 1 ? 'rule' : 'rules'}? Nothing is saved until you press Save rules.`)) return;
-    rules = next; dirty = true; render();
+    remember(); cyc = null;
+    rules = copy(next); commit();
   };
   const save = async () => {
-    try { await api('PUT', `/api/services/${svc.id}/rules`, rules); dirty = false; render(); toast('Rules saved'); } catch (e) { toast(e.message, 5000); }
+    try {
+      const now = (await api('GET', `/api/services/${svc.id}/tree`)).rules;
+      const k = (rs) => JSON.stringify(rs.map((r) => [r.method, r.pattern, r.effect, r.purpose || '']).sort());
+      if (k(now) !== k(base) && !confirm('The rules changed elsewhere since this page opened (for example, approved in Review). Save yours over them?')) return;
+    } catch { /* check is best effort; the save below reports errors */ }
+    try { await api('PUT', `/api/services/${svc.id}/rules`, rules); base = copy(rules); history.length = 0; cyc = null; render(); toast('Rules saved'); } catch (e) { toast(e.message, 5000); }
   };
   const templates = h('div');
   const generalise = () => {
@@ -1348,28 +1589,34 @@ function rulesPanel(tree) {
     const m = h('select', { 'aria-label': label, onchange: () => { const v = m.value; m.value = ''; onpick(v); } }, h('option', { value: '' }, label + ' ▾'), ...opts.map(([v, t]) => h('option', { value: v }, t)));
     return m;
   };
-  render();
-  return h('div', { class: 'panel' },
-    h('h3', { title: 'Default is deny. Click a toggle: inherit → allow → ask → deny. Ask holds each call until you approve it. Folder rows cover everything under them; deeper, more exact rows win.' }, 'Rules ', h('span', { class: 'mut', style: 'font-size:var(--fs-xs);font-weight:400' }, 'default deny · click a toggle: inherit → allow → ask → deny')),
+  const panel = h('div', { class: 'panel rules' },
+    h('h3', { title: 'Default is deny. Click a switch: inherit → allow → ask → deny; Shift-click steps back. Ask holds each call until you approve it. Folder rows sum up everything under them; deeper, more exact rows win.' }, 'Rules'),
+    h('p', { class: 'help' }, 'Anything not listed is denied. Click a switch to change it.'),
+    legendLine(),
     h('div', { class: 'toolbar' },
-      h('div', { class: 'zone' },
-        h('input', { placeholder: '🔍 filter paths', 'aria-label': 'Filter paths', style: 'width:200px', oninput: (e) => { filter = e.target.value.toLowerCase(); render(); } }),
-        h('button', { class: 'ghost', onclick: () => { [...nodes.keys()].forEach((k) => open.add(k)); render(); } }, 'Expand all'),
-        h('button', { class: 'ghost', onclick: () => { open.clear(); open.add(''); render(); } }, 'Collapse all')),
+      h('div', { class: 'zone' }, seg,
+        h('input', { placeholder: '🔍 filter or check a path', 'aria-label': 'Filter paths, or type a path to check it', class: 'mono', style: 'width:240px', oninput: (e) => { clearTimeout(typing); typing = setTimeout(() => { filter = e.target.value.trim(); render(); }, 120); } }),
+        expandBtn),
       h('div', { class: 'zone' },
         menu('Presets', [['allow', 'Allow everything'], ['read', 'Read-only (GET)'], ['deny', 'Deny everything'], ['clear', 'Clear all rules']], preset),
         tree.discovered.length ? menu('Tried paths', [['tpl', 'Show {id} templates'], ['forget', 'Forget tried paths']], async (v) => {
           if (v === 'tpl') generalise();
-          if (v === 'forget') { await api('DELETE', `/api/services/${svc.id}/discovered`); route(); }
+          if (v === 'forget') {
+            if (changed() && !confirm('Forget tried paths? This reloads the page and drops your unsaved rule changes.')) return;
+            await api('DELETE', `/api/services/${svc.id}/discovered`); route();
+          }
         }) : null),
       bar),
     templates,
-    h('div', { class: 'scroll' }, stack(h('table', { class: 'tree' }, h('thead', {}, h('tr', {}, h('th', {}, 'Path'), ...COLS.map(([l]) => h('th', { class: 'm' }, l)))), body))),
-    h('div', { class: 'keyline' },
-      h('span', {}, h('i', { class: 'cell x allow' }), 'allowed'), h('span', {}, h('i', { class: 'cell x ask' }), 'asks you each time'), h('span', {}, h('i', { class: 'cell x deny' }), 'denied'),
-      h('span', {}, h('i', { class: 'cell allow' }), h('i', { class: 'cell deny' }), 'inherited'),
-      h('span', {}, h('i', { class: 'cell deny tried' }), 'an agent tried it'), h('span', {}, h('i', { class: 'cell deny sug' }), 'an agent suggested it')),
-    h('div', { class: 'row' }, h('span', { class: 'mut' }, 'Check a path'), tm, tp, tester));
+    h('div', { class: 'scroll' }, h('table', { class: 'tree' }, h('thead', {}, h('tr', {}, h('th', { class: 'pth' }, 'Path'), ...COLS.map(([l]) => h('th', { class: 'm' }, l)))), body)));
+  // Ctrl+Z undoes while the rules are on the page and focus is not in a field
+  const onKey = (e) => {
+    if (!panel.isConnected) { removeEventListener('keydown', onKey); return; }
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '') && history.length) { e.preventDefault(); undo(); }
+  };
+  addEventListener('keydown', onKey);
+  render();
+  return panel;
 }
 
 // ---------- access: agent keys and connected apps ----------
@@ -1433,7 +1680,7 @@ const SIGNIN_APPS = [
     steps: ['Press + Add, then Add custom connector.', 'Paste the URL.', 'Choose OAuth, then sign in and approve.'] },
   { id: 'chatgpt', name: 'ChatGPT', open: ['https://chatgpt.com/plugins', 'Open ChatGPT plugins'],
     steps: ['On chatgpt.com open Plugins, press +, then Add custom MCP server.', 'Paste the URL.', 'Choose OAuth, then sign in and approve.'] },
-  { id: 'other', name: 'Other app', who: 'your app', line: 'Add a remote MCP server with this URL and choose OAuth.' },
+  { id: 'other', name: 'Other OAuth app', who: 'your app', line: 'Add a remote MCP server with this URL and choose OAuth.' },
 ];
 const clean = (t) => (t || '').replaceAll('`', '').replaceAll('**', '');
 const copyBtn = (text, label = 'Copy') => h('button', { class: 'sm', onclick: () => { navigator.clipboard?.writeText(text); toast('Copied'); } }, label);
