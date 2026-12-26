@@ -11,7 +11,7 @@ const TOUR_STEPS = [
   { at: () => $('nav a[href="#/services"]'), title: 'Your APIs live here',
     text: 'Each API you connect is a service. Its key stays on this server, and agents never see it.' },
   { at: () => $('nav a[href="#/access"]'), title: 'Your agents connect here',
-    text: 'Claude, ChatGPT or any MCP client signs in here. No key needed.' },
+    text: 'Claude, ChatGPT or any MCP client signs in here.' },
   { at: () => $('nav a[href="#/approvals"]'), title: 'You stay in charge',
     text: 'Agents can only call what you allow. Calls you set to Ask wait here for your OK.' },
   { at: () => narrowNav() ? $('#more .menu a[href="#/audit"]') : $('nav > a[href="#/audit"]'), more: true, title: 'Every call is logged',
@@ -94,7 +94,6 @@ function startTour(from) {
         h('span', { class: 'mut tour-n', 'aria-hidden': 'true' }, `${i + 1} of ${TOUR_STEPS.length}`),
         h('span', { class: 'sp' }),
         i ? h('button', { class: 'sm ghost', onclick: () => go(i - 1) }, 'Back') : null,
-        s.last ? h('button', { class: 'sm', onclick: () => { close('done'); location.hash = '#/service/new'; } }, 'Add a service myself') : null,
         next));
     card.classList.remove('in'); void card.offsetWidth; card.classList.add('in');
     // the More menu opens a frame later; measure after it has laid out

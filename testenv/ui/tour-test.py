@@ -56,7 +56,7 @@ with sync_playwright() as p:
         shot(pg, f"tour-{n}")
     ok("five steps, Enter moves on", len(set(titles)) == 5, titles)
     ok("last step offers Connect an agent", pg.is_visible(f"{CARD} button:has-text('Connect an agent')"))
-    ok("last step offers Add a service myself", pg.is_visible(f"{CARD} button:has-text('Add a service myself')"))
+    ok("last step has no Add a service myself", not pg.is_visible(f"{CARD} button:has-text('Add a service myself')"))
     pg.keyboard.press("ArrowLeft")
     ok("Back goes one step back", title(pg) == titles[3], title(pg))
     pg.wait_for_timeout(400)  # the spotlight glides between items
