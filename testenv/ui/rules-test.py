@@ -45,9 +45,9 @@ SPEC = {"openapi": "3.0.0", "info": {"title": "media", "version": "1"}, "paths":
 with sync_playwright() as p:
     br = launch(p)
     errs = []
-    def page(phone=False):
+    def page(phone=False, state=None):
         ctx = br.new_context(viewport={"width": 390, "height": 844} if phone else {"width": 1280, "height": 900},
-                             device_scale_factor=2 if phone else 1, is_mobile=phone, has_touch=phone)
+                             device_scale_factor=2 if phone else 1, is_mobile=phone, has_touch=phone, storage_state=state)
         pg = ctx.new_page()
         pg.on("pageerror", lambda e: errs.append(str(e)))
         pg.on("dialog", lambda d: d.accept())
@@ -172,7 +172,7 @@ with sync_playwright() as p:
     ok("saved: GET /System/** allow, others kept", s.get("GET /System/**") == "allow" and s.get("POST /Items/{id}/Refresh") == "ask" and s.get("GET /Plugins?type=audio") == "allow" and len(s) == 6, s)
 
     # phone
-    ph = page(phone=True)
+    ph = page(phone=True, state=pg.context.storage_state())  # same sign-in and tour state
     ph.goto(f"{B}/#/service/{sid}"); ph.wait_for_selector("table.tree tbody tr", timeout=10000)
     ph.evaluate("{ const t = document.querySelector('table.tree'); t.scrollIntoView() }")
     w = ph.evaluate("document.documentElement.scrollWidth")
