@@ -4,6 +4,8 @@ All notable changes are listed here, newest first. Format: [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-26
+
 **Upgrading:** no schema change.
 
 ### Changed
