@@ -1213,18 +1213,29 @@ function rulesPanel(tree) {
   };
   node('');
   const addPath = (p) => { const s = segs(splitQ(p)[0]); return node(s.length ? '/' + s.join('/') : ''); };
+  // a rule with query conditions gets its own row under its path
+  const addQuery = (pat) => {
+    if (nodes.has(pat)) return nodes.get(pat);
+    const parent = addPath(pat);
+    const n = { path: pat, kids: new Set(), ops: {}, tried: {}, hits: 0, exact: true, used: false, query: true };
+    nodes.set(pat, n); parent.kids.add(pat);
+    return n;
+  };
   for (const op of tree.ops) { const n = addPath(op.path); n.exact = true; n.ops[op.method] = op.summary || '-'; }
   for (const x of tree.notes || []) { const n = addPath(x.path); n.exact = true; n.noted = true; }
   for (const d of tree.discovered) { const n = addPath(d.path); n.exact = true; n.tried[d.method] = true; n.hits += d.hits; n.disc = true; }
-  // in use: a rule, a note or a blocked call. A row stays until the page
-  // reloads, so it doesn't vanish while you change it.
+  // in use: a rule, a note or a blocked call (counted as rules stand). A row
+  // once shown stays (seen) until the page reloads, so it doesn't vanish
+  // while you change it.
   const markRules = () => {
-    for (const n of nodes.values()) if (n.noted || n.disc) n.used = true;
+    for (const n of nodes.values()) n.used = !!(n.noted || n.disc);
     for (const r of rules) {
       const s = segs(splitQ(r.pattern)[0]);
       if (s[s.length - 1] === '**') { const n = addPath('/' + s.slice(0, -1).join('/')); n.folderRule = true; n.used = true; }
+      else if (splitQ(r.pattern)[1]) addQuery(r.pattern).used = true;
       else { const n = addPath(r.pattern); n.exact = true; n.used = true; }
     }
+    for (const n of nodes.values()) if (n.used) n.seen = true;
   };
   markRules();
   const hasSpec = tree.ops.length > 0;
@@ -1233,7 +1244,12 @@ function rulesPanel(tree) {
   const under = (pat, path) => { const p = splitQ(pat)[0]; return path === '' ? p.startsWith('/') : p === path || p.startsWith(path + '/'); };
   const explicitIn = (rs, m, pat) => rs.find((r) => r.method === m && r.pattern === pat) || rs.find((r) => r.method === '*' && r.pattern === pat);
   const explicit = (ms, pat, rs = rules) => { const e = ms.map((m) => explicitIn(rs, m, pat)?.effect || null); return e.every((x) => x === e[0]) ? e[0] : 'mixed'; };
-  const eff = (m, probe) => decide(rules, m, probe, fold)?.effect || 'deny';
+  let effMemo = new Map();
+  const eff = (m, probe) => {
+    const key = m + '\u0001' + probe;
+    if (!effMemo.has(key)) effMemo.set(key, decide(rules, m, probe, fold)?.effect || 'deny');
+    return effMemo.get(key);
+  };
   // a '*' rule on these patterns becomes one rule per method, so one method can change alone
   const splitStar = (ms, test) => {
     const out = [];
@@ -1278,20 +1294,28 @@ function rulesPanel(tree) {
     return c;
   };
   // paths (endpoints) and paths in use under a node
+  let pathsMemo = new Map(), usedMemo = new Map();
   const countPaths = (n) => {
-    let t = n.exact && n.path !== '' ? 1 : 0, u = n.exact && n.path !== '' && n.used ? 1 : 0;
+    if (pathsMemo.has(n.path)) return pathsMemo.get(n.path);
+    const ep = n.exact && n.path !== '' && !n.query; // a query rule is not a path of its own
+    let t = ep ? 1 : 0, u = ep && n.used ? 1 : 0;
     for (const k of n.kids) { const [a, b] = countPaths(nodes.get(k)); t += a; u += b; }
+    pathsMemo.set(n.path, [t, u]);
     return [t, u];
   };
-  const usedBelow = (n) => n.used || [...n.kids].some((k) => usedBelow(nodes.get(k)));
+  const usedBelow = (n) => {
+    if (!usedMemo.has(n.path)) usedMemo.set(n.path, n.seen || [...n.kids].some((k) => usedBelow(nodes.get(k))));
+    return usedMemo.get(n.path);
+  };
 
   // ---- changes ----
-  const commit = () => { markRules(); render(); };
+  const commit = () => { winners = null; markRules(); render(); };
   const setRule = (ms, pat, effect) => {
     remember(); cyc = null;
+    const star = rules.find((r) => r.method === '*' && r.pattern === pat);
     splitStar(ms, (p) => p === pat);
     for (const m of ms) {
-      const old = rules.find((r) => r.method === m && r.pattern === pat);
+      const old = rules.find((r) => r.method === m && r.pattern === pat) || star;
       rules = rules.filter((r) => r !== old);
       // A changed effect keeps what the rule is for; inherit drops the rule.
       if (effect) rules.push({ method: m, pattern: pat, effect, purpose: old?.purpose || '', purpose_by: old?.purpose_by || '' });
@@ -1301,15 +1325,11 @@ function rulesPanel(tree) {
   const PATH_CYCLE = [null, 'allow', 'ask', 'deny'];
   const nextOf = (cur, back) => PATH_CYCLE[(PATH_CYCLE.indexOf(cur === 'mixed' ? null : cur) + (back ? 3 : 1)) % 4];
   // A folder switch: allow all / ask all / deny all / reset, then back to how it was if it was mixed.
-  const folderList = (mixed) => mixed ? ['allow', 'ask', 'deny', null, 'restore'] : ['allow', 'ask', 'deny', null];
+  const FOLDER_LIST = ['allow', 'ask', 'deny', null, 'restore'];
   const folderStep = (ms, n, st, back) => {
     const key = ms.join() + '|' + n.path;
     const target = (n.path || '') + '/**';
-    if (!cyc || cyc.key !== key) {
-      const list = folderList(!!st.mixed);
-      const pos = st.mixed ? 4 : (list.indexOf(explicit(ms, target) === 'mixed' ? null : explicit(ms, target)) + 4) % 4;
-      cyc = { key, snap: JSON.stringify(rules), list, pos: pos < 0 ? 3 : pos };
-    }
+    if (!cyc || cyc.key !== key) cyc = { key, snap: JSON.stringify(rules), list: FOLDER_LIST, pos: 4, mixed: !!st.mixed };
     const c = cyc;
     c.pos = (c.pos + (back ? c.list.length - 1 : 1)) % c.list.length;
     remember();
@@ -1318,7 +1338,8 @@ function rulesPanel(tree) {
     if (step !== 'restore') {
       splitStar(ms, (p) => under(p, n.path));
       rules = rules.filter((r) => !(ms.includes(r.method) && under(r.pattern, n.path)));
-      if (step) for (const m of ms) rules.push({ method: m, pattern: target, effect: step, purpose: '', purpose_by: '' });
+      const keep = JSON.parse(c.snap).find((r) => r.pattern === target && (r.method === '*' || ms.includes(r.method)) && r.purpose);
+      if (step) for (const m of ms) rules.push({ method: m, pattern: target, effect: step, purpose: keep?.purpose || '', purpose_by: keep?.purpose_by || '' });
     }
     cyc = c; // remember() and setRule cleared nothing here; keep the round going
     commit();
@@ -1352,11 +1373,12 @@ function rulesPanel(tree) {
     const st = present.length > 1 ? { mixed: new Set(present) } : { eff: present[0] || 'deny', set: !!ex && ex !== 'mixed' };
     st.chg = changedBelow(ms, n.path);
     const key = ms.join() + '|' + n.path;
-    const list = cyc && cyc.key === key ? cyc.list : folderList(!!st.mixed);
-    const pos = cyc && cyc.key === key ? cyc.pos : st.mixed ? 4 : (list.indexOf(ex === 'mixed' ? null : ex) + 4) % 4;
+    const live = cyc && cyc.key === key;
+    const list = FOLDER_LIST, pos = live ? cyc.pos : 4;
     const nx = list[(pos + 1) % list.length], pv = list[(pos + list.length - 1) % list.length];
-    const word = (s) => s === 'restore' ? 'back to mixed' : s ? s + ' all' : 'reset';
-    const k = replacedBelow(ms, n, cyc && cyc.key === key ? JSON.parse(cyc.snap) : rules);
+    const wasMixed = live ? cyc.mixed : !!st.mixed;
+    const word = (s) => s === 'restore' ? (wasMixed ? 'back to mixed' : 'back as it was') : s ? s + ' all' : 'reset';
+    const k = replacedBelow(ms, n, live ? JSON.parse(cyc.snap) : rules);
     const shown = n.path || '/';
     const title = `${col} on ${shown}: ${st.mixed ? 'mixed · ' + present.map((e) => `${c[e]} ${COUNT_WORD[e]}`).join(', ') : st.eff + (st.set ? ' · set here' : ' · from the folder above')}. Click: ${word(nx)}${nx !== 'restore' && k ? ` (replaces ${k} ${k === 1 ? 'rule' : 'rules'} below)` : ''} · Shift-click: ${word(pv)}`;
     const go = (back) => { const s = folderStep(ms, n, st, back); if (narrow()) toast(`${col} on ${shown}: ${word(s)}`); };
@@ -1373,7 +1395,7 @@ function rulesPanel(tree) {
     const edit = h('button', { class: 'why-edit', title: 'Say what this rule is for', 'aria-label': `Say what the rules on ${target} are for`, onclick: () => {
       const v = prompt(`What are the rules on ${target} for? (shown on hover; blank to clear)`, said[0]?.purpose || '');
       if (v === null) return;
-      remember();
+      remember(); cyc = null;
       for (const r of here) { if (r.purpose !== v.trim()) { r.purpose = v.trim().slice(0, 200); r.purpose_by = ''; } }
       commit();
     } }, '✎');
@@ -1409,14 +1431,12 @@ function rulesPanel(tree) {
   };
   // Which spec endpoints the wildcard rules on a row decide, so "/repos/**"
   // isn't a guess. Only endpoints where this exact rule is the one that wins.
+  let winners = null; // the rule that decides each spec op, until the rules change
   const coverChip = (target) => {
     const wild = rules.filter((r) => r.pattern === target && /[*{]/.test(r.pattern));
     if (!wild.length || !hasSpec) return null;
-    const hits = [];
-    for (const op of tree.ops) {
-      const r = decide(rules, op.method, op.path, fold);
-      if (r && wild.includes(r) && op.path !== target) hits.push({ op, r });
-    }
+    if (!winners) winners = tree.ops.map((op) => ({ op, r: decide(rules, op.method, op.path, fold) }));
+    const hits = winners.filter(({ op, r }) => r && wild.includes(r) && op.path !== target);
     if (!hits.length) return null;
     const lines = () => [h('div', { class: 'mut' }, `Spec endpoints these rules decide (${hits.length}):`),
       ...hits.slice(0, 40).map(({ op, r }) => h('div', { class: 'mono' }, h('span', { class: r.effect === 'allow' ? 'ok' : r.effect === 'ask' ? 'warn' : 'bad' }, r.effect.padEnd(5)), ' ', op.method.padEnd(6), ' ', op.path)),
@@ -1485,7 +1505,7 @@ function rulesPanel(tree) {
       n = nodes.get([...n.kids][0]);
     }
     if (!visible(n)) return;
-    const name = n.path === '' ? '/ (everything)' : prefix + '/' + segs(n.path).pop();
+    const name = n.path === '' ? '/ (everything)' : n.query ? '?' + splitQ(n.path)[1] : prefix + '/' + segs(n.path).pop();
     if (!isFolder(n)) { body.append(pathCells(n, name, depth, { target: n.path, probe: n.path })); return; }
     const canOpen = n.kids.size > 0 || (n.exact && n.path !== '');
     const opened = canOpen && (open.has(n.path) || !!filter);
@@ -1514,10 +1534,11 @@ function rulesPanel(tree) {
     if (allOpen) { open.clear(); open.add(''); } else [...nodes.keys()].forEach((k) => open.add(k));
     render();
   } }, 'Expand all');
+  let typing = 0;
   const segBtn = (v, label) => h('button', { 'aria-pressed': String(view === v), onclick: () => { view = v; localStorage.setItem(viewKey, v); render(); } }, label);
   const seg = h('span', { class: 'seg', role: 'group', 'aria-label': 'Which paths to show' });
   const render = () => {
-    memo = new Map();
+    memo = new Map(); effMemo = new Map(); pathsMemo = new Map(); usedMemo = new Map();
     body.replaceChildren();
     const cp = checkPath();
     if (cp) body.append(checkRow(cp));
@@ -1527,7 +1548,7 @@ function rulesPanel(tree) {
     seg.replaceChildren(segBtn('use', `In use ${used}`), segBtn('all', `Full API ${total}`));
     if (!showAll() && total > used) {
       // endpoints the In use view leaves out: nothing in use at or below them
-      const hidden = [...nodes.values()].filter((n) => n.exact && n.path !== '' && !usedBelow(n));
+      const hidden = [...nodes.values()].filter((n) => n.exact && n.path !== '' && !n.query && !usedBelow(n));
       const allDenied = hidden.every((n) => ALL_METHODS.every((m) => !real(n, m) || eff(m, n.path) === 'deny'));
       body.append(h('tr', { class: 'more' }, h('td', { colspan: 5 },
         `${hidden.length} more ${hidden.length === 1 ? 'path' : 'paths'} in the spec${allDenied ? ', all denied by default' : ''}. `,
@@ -1549,6 +1570,11 @@ function rulesPanel(tree) {
     rules = copy(next); commit();
   };
   const save = async () => {
+    try {
+      const now = (await api('GET', `/api/services/${svc.id}/tree`)).rules;
+      const k = (rs) => JSON.stringify(rs.map((r) => [r.method, r.pattern, r.effect, r.purpose || '']).sort());
+      if (k(now) !== k(base) && !confirm('The rules changed elsewhere since this page opened (for example, approved in Review). Save yours over them?')) return;
+    } catch { /* check is best effort; the save below reports errors */ }
     try { await api('PUT', `/api/services/${svc.id}/rules`, rules); base = copy(rules); history.length = 0; cyc = null; render(); toast('Rules saved'); } catch (e) { toast(e.message, 5000); }
   };
   const templates = h('div');
@@ -1569,13 +1595,16 @@ function rulesPanel(tree) {
     legendLine(),
     h('div', { class: 'toolbar' },
       h('div', { class: 'zone' }, seg,
-        h('input', { placeholder: '🔍 filter or check a path', 'aria-label': 'Filter paths, or type a path to check it', class: 'mono', style: 'width:240px', oninput: (e) => { filter = e.target.value.trim(); render(); } }),
+        h('input', { placeholder: '🔍 filter or check a path', 'aria-label': 'Filter paths, or type a path to check it', class: 'mono', style: 'width:240px', oninput: (e) => { clearTimeout(typing); typing = setTimeout(() => { filter = e.target.value.trim(); render(); }, 120); } }),
         expandBtn),
       h('div', { class: 'zone' },
         menu('Presets', [['allow', 'Allow everything'], ['read', 'Read-only (GET)'], ['deny', 'Deny everything'], ['clear', 'Clear all rules']], preset),
         tree.discovered.length ? menu('Tried paths', [['tpl', 'Show {id} templates'], ['forget', 'Forget tried paths']], async (v) => {
           if (v === 'tpl') generalise();
-          if (v === 'forget') { await api('DELETE', `/api/services/${svc.id}/discovered`); route(); }
+          if (v === 'forget') {
+            if (changed() && !confirm('Forget tried paths? This reloads the page and drops your unsaved rule changes.')) return;
+            await api('DELETE', `/api/services/${svc.id}/discovered`); route();
+          }
         }) : null),
       bar),
     templates,

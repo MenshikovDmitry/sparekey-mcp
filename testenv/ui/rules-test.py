@@ -79,7 +79,9 @@ with sync_playwright() as p:
     ok("spec imported", r["status"] == 200, r)
     rules = [{"method": "GET", "pattern": "/Items/**", "effect": "allow"},
              {"method": "POST", "pattern": "/Items/{id}/Refresh", "effect": "ask"},
-             {"method": "GET", "pattern": "/Users/{userId}/Items", "effect": "allow"}]
+             {"method": "GET", "pattern": "/Users/{userId}/Items", "effect": "allow"},
+             {"method": "GET", "pattern": "/Plugins?type=audio", "effect": "allow"},
+             {"method": "DELETE", "pattern": "/Plugins/{id}", "effect": "deny"}]
     r = call(pg, "PUT", f"/api/services/{sid}/rules", rules)
     ok("rules set", r["status"] == 200, r)
 
@@ -89,13 +91,20 @@ with sync_playwright() as p:
     pg.reload(); pg.wait_for_selector("table.tree tbody tr", timeout=10000)
     seg = pg.locator(".rules .seg button")
     ok("two views, In use first", seg.count() == 2 and seg.nth(0).get_attribute("aria-pressed") == "true", seg.all_inner_texts())
-    ok("counts in the view buttons", "In use 3" in seg.nth(0).inner_text() and "Full API 11" in seg.nth(1).inner_text(), seg.all_inner_texts())
+    ok("counts in the view buttons", "In use 4" in seg.nth(0).inner_text() and "Full API 11" in seg.nth(1).inner_text(), seg.all_inner_texts())
     ok("legend has five items, no rings", pg.locator(".rules .keyline > span:not(.sep)").count() == 5 and "agent tried" not in pg.inner_text(".rules .keyline"))
     ok("no Check a path row at the bottom", pg.locator(".rules >> text=Check a path").count() == 0)
     ok("root GET is mixed", "mix" in cls(pg, "/ (everything)", 0), cls(pg, "/ (everything)", 0))
-    ok("root counts what is in use", "3 of 11 in use" in row(pg, "/ (everything)").inner_text(), row(pg, "/ (everything)").inner_text())
+    ok("root counts what is in use", "4 of 11 in use" in row(pg, "/ (everything)").inner_text(), row(pg, "/ (everything)").inner_text())
     ok("in use hides /System", row(pg, "/System").count() == 0)
-    ok("more line counts the rest", "7 more paths in the spec." in pg.inner_text("tr.more"), pg.inner_text("tr.more") if pg.locator("tr.more").count() else "")
+    row(pg, "/Plugins").locator("button.tog").click()
+    ok("query rule has its own row", cls(pg, "?type=audio", 0) == "sw x allow", cls(pg, "?type=audio", 0) if row(pg, "?type=audio").count() else "no row")
+    pb = lambda: row(pg, "/Plugins").locator("td.m").nth(3).locator("button")
+    ok("folder DELETE not mixed", cls(pg, "/Plugins", 3).startswith("sw i deny"), cls(pg, "/Plugins", 3))
+    for _ in range(5): pb().click()
+    ok("a full round keeps the child rule", cls(pg, "/{id}", 3) == "sw x deny" and pg.locator(".savebar").count() == 0, (cls(pg, "/{id}", 3), pg.locator(".savebar").count()))
+    row(pg, "/Plugins").locator("button.tog").click()
+    ok("more line counts the rest", "5 more paths in the spec." in pg.inner_text("tr.more"), pg.inner_text("tr.more") if pg.locator("tr.more").count() else "")
     ok("compact chain /Users/{userId}/Items", row(pg, "/Users/{userId}/Items").count() == 1)
     shot(pg, "rules-1-in-use")
 
@@ -142,16 +151,16 @@ with sync_playwright() as p:
     ok("Discard drops all changes", "mix" in cls(pg, "/Items", 1) and pg.locator(".savebar").count() == 0)
 
     # check a path in the filter box
-    pg.fill(".rules input[aria-label^='Filter']", "/Items/42/Images")
+    pg.fill(".rules input[aria-label^='Filter']", "/Items/42/Images"); pg.wait_for_timeout(300)
     ok("check row shows the verdict", pg.locator("tr.check").count() == 1 and "GET allowed by /Items/**" in pg.inner_text("tr.check .verdict"), pg.inner_text("tr.check") if pg.locator("tr.check").count() else "")
     ok("check row shows the matching chain", row(pg, "/Images").count() == 1 and row(pg, "/System").count() == 0)
     shot(pg, "rules-3-check")
-    pg.fill(".rules input[aria-label^='Filter']", "")
+    pg.fill(".rules input[aria-label^='Filter']", ""); pg.wait_for_timeout(300)
 
     # Full API view
     seg.nth(1).click()
     ok("full API shows /System", row(pg, "/System").count() == 1)
-    ok("full API counts", "11 paths · 3 in use" in row(pg, "/ (everything)").inner_text(), row(pg, "/ (everything)").inner_text())
+    ok("full API counts", "11 paths · 4 in use" in row(pg, "/ (everything)").inner_text(), row(pg, "/ (everything)").inner_text())
     ok("view is remembered", pg.evaluate("localStorage.getItem('sk_rules_view:%s')" % sid) == "all")
     shot(pg, "rules-4-full-api")
 
@@ -160,7 +169,7 @@ with sync_playwright() as p:
     pg.click(".savebar button:has-text('Save rules')")
     pg.wait_for_selector("#toast:has-text('Rules saved')", timeout=8000)
     s = saved(pg, sid)
-    ok("saved: GET /System/** allow", s.get("GET /System/**") == "allow" and s.get("POST /Items/{id}/Refresh") == "ask", s)
+    ok("saved: GET /System/** allow, others kept", s.get("GET /System/**") == "allow" and s.get("POST /Items/{id}/Refresh") == "ask" and s.get("GET /Plugins?type=audio") == "allow" and len(s) == 6, s)
 
     # phone
     ph = page(phone=True)
