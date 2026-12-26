@@ -1,6 +1,6 @@
 # sparekey with Docker Compose. Run from this directory:
 #   mkdir -p secrets
-#   docker run --rm ghcr.io/menshikovdmitry/sparekey-mcp:0.13.0 genkey > secrets/master_key
+#   docker run --rm ghcr.io/menshikovdmitry/sparekey-mcp:0.14.0 genkey > secrets/master_key
 #   printf 'choose-a-long-one' > secrets/admin_password
 #   docker compose up -d
 # The container runs as uid 65532, so the secret files must be readable by it
@@ -8,7 +8,7 @@
 # Back up secrets/master_key: without it the stored tokens can't be decrypted.
 services:
   sparekey:
-    image: ghcr.io/menshikovdmitry/sparekey-mcp:0.13.0   # a release tag; or pin an @sha256 digest
+    image: ghcr.io/menshikovdmitry/sparekey-mcp:0.14.0   # a release tag; or pin an @sha256 digest
     restart: unless-stopped
     environment:
       SPAREKEY_MASTER_KEY_FILE: /run/secrets/master_key
